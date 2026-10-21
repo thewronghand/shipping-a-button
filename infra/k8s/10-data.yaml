@@ -1,0 +1,201 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka
+  namespace: acme-data
+spec:
+  selector: { app: kafka }
+  publishNotReadyAddresses: true
+  ports:
+    - { name: tcp-kafka, port: 9092, targetPort: 9092 }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: kafka
+  namespace: acme-data
+spec:
+  serviceName: kafka
+  replicas: 1
+  selector:
+    matchLabels: { app: kafka }
+  template:
+    metadata:
+      labels: { app: kafka }
+    spec:
+      securityContext: { fsGroup: 1000 }
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: kafka
+          image: apache/kafka:3.9.1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { containerPort: 9092 }
+          env:
+            - { name: CLUSTER_ID, value: "4L6g3nShT-eMCtK--X86sw" }
+            - { name: KAFKA_NODE_ID, value: "1" }
+            - { name: KAFKA_PROCESS_ROLES, value: "broker,controller" }
+            - { name: KAFKA_LISTENERS, value: "PLAINTEXT://:9092,CONTROLLER://:9093" }
+            - { name: KAFKA_ADVERTISED_LISTENERS, value: "PLAINTEXT://kafka.acme-data.svc.cluster.local:9092" }
+            - { name: KAFKA_LISTENER_SECURITY_PROTOCOL_MAP, value: "PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT" }
+            - { name: KAFKA_CONTROLLER_LISTENER_NAMES, value: "CONTROLLER" }
+            - { name: KAFKA_INTER_BROKER_LISTENER_NAME, value: "PLAINTEXT" }
+            - { name: KAFKA_CONTROLLER_QUORUM_VOTERS, value: "1@localhost:9093" }
+            - { name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR, value: "1" }
+            - { name: KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS, value: "1" }
+            - { name: KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR, value: "1" }
+            - { name: KAFKA_TRANSACTION_STATE_LOG_MIN_ISR, value: "1" }
+            - { name: KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS, value: "0" }
+            - { name: KAFKA_NUM_PARTITIONS, value: "1" }
+            - { name: KAFKA_AUTO_CREATE_TOPICS_ENABLE, value: "false" }
+            - { name: KAFKA_LOG_RETENTION_MS, value: "-1" }
+            - { name: KAFKA_LOG_RETENTION_BYTES, value: "-1" }
+            - { name: KAFKA_LOG_SEGMENT_BYTES, value: "16777216" }
+            - { name: KAFKA_LOG_DIRS, value: "/var/lib/kafka/data/logs" }
+            - { name: KAFKA_HEAP_OPTS, value: "-Xms512m -Xmx512m" }
+          resources:
+            requests: { cpu: 250m, memory: 768Mi }
+            limits: { cpu: 1500m, memory: 1280Mi }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/kafka/data }
+          startupProbe:
+            tcpSocket: { port: 9092 }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command: ["/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "localhost:9092", "--list"]
+            periodSeconds: 15
+            timeoutSeconds: 10
+          livenessProbe:
+            tcpSocket: { port: 9092 }
+            periodSeconds: 15
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: { storage: 2Gi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: neo4j
+  namespace: acme-data
+spec:
+  selector: { app: neo4j }
+  ports:
+    - { name: tcp-bolt, port: 7687, targetPort: 7687 }
+    - { name: http-browser, port: 7474, targetPort: 7474 }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: neo4j
+  namespace: acme-data
+spec:
+  serviceName: neo4j
+  replicas: 1
+  selector:
+    matchLabels: { app: neo4j }
+  template:
+    metadata:
+      labels: { app: neo4j }
+    spec:
+      # The Neo4j image turns every NEO4J_* environment variable into a config
+      # setting, and Kubernetes service links inject NEO4J_PORT_7687_TCP_PORT
+      # and friends for a Service named "neo4j". Strict config validation then
+      # refuses to start. Disable service links for this pod.
+      enableServiceLinks: false
+      securityContext: { fsGroup: 7474 }
+      containers:
+        - name: neo4j
+          image: neo4j:5.26-community
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { containerPort: 7687 }
+            - { containerPort: 7474 }
+          env:
+            - { name: NEO4J_AUTH, value: "none" }
+            - { name: NEO4J_server_memory_heap_initial__size, value: "256m" }
+            - { name: NEO4J_server_memory_heap_max__size, value: "512m" }
+            - { name: NEO4J_server_memory_pagecache_size, value: "256m" }
+            - { name: NEO4J_server_default__listen__address, value: "0.0.0.0" }
+          resources:
+            requests: { cpu: 250m, memory: 768Mi }
+            limits: { cpu: "1", memory: 1536Mi }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+          startupProbe:
+            tcpSocket: { port: 7687 }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket: { port: 7687 }
+          livenessProbe:
+            tcpSocket: { port: 7687 }
+            periodSeconds: 15
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: { storage: 1Gi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dgraph
+  namespace: acme-data
+spec:
+  selector: { app: dgraph }
+  ports:
+    - { name: http-dgraph, port: 8080, targetPort: 8080 }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: dgraph
+  namespace: acme-data
+spec:
+  serviceName: dgraph
+  replicas: 1
+  selector:
+    matchLabels: { app: dgraph }
+  template:
+    metadata:
+      labels: { app: dgraph }
+    spec:
+      containers:
+        - name: dgraph
+          image: dgraph/standalone:v23.1.1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { containerPort: 8080 }
+          env:
+            # dgraph/standalone runs two Go processes (zero and alpha) in this one
+            # container. GOMEMLIMIT applies to each of them separately, so it must
+            # be well under half the container limit. 2 GiB was OOMKilled.
+            - { name: DGRAPH_ALPHA_CACHE, value: "size-mb=256;" }
+            - { name: GOMEMLIMIT, value: "1024MiB" }
+            - { name: GOMAXPROCS, value: "2" }
+          resources:
+            requests: { cpu: 250m, memory: 1536Mi }
+            limits: { cpu: 1500m, memory: 3Gi }
+          volumeMounts:
+            - { name: data, mountPath: /dgraph }
+          startupProbe:
+            httpGet: { path: /health, port: 8080 }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /health, port: 8080 }
+          livenessProbe:
+            httpGet: { path: /health, port: 8080 }
+            periodSeconds: 15
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: { storage: 2Gi }

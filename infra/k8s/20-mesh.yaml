@@ -1,0 +1,97 @@
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: chapter-1-strict
+  namespace: acme
+spec:
+  mtls: { mode: STRICT }
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: chapter-1-services
+  namespace: acme
+spec:
+  host: "*.acme.svc.cluster.local"
+  trafficPolicy:
+    tls: { mode: ISTIO_MUTUAL }
+---
+# These three destinations deliberately live outside the mesh.
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: chapter-1-kafka
+  namespace: acme
+spec:
+  host: kafka.acme-data.svc.cluster.local
+  trafficPolicy:
+    tls: { mode: DISABLE }
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: chapter-1-neo4j
+  namespace: acme
+spec:
+  host: neo4j.acme-data.svc.cluster.local
+  trafficPolicy:
+    tls: { mode: DISABLE }
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: chapter-1-dgraph
+  namespace: acme
+spec:
+  host: dgraph.acme-data.svc.cluster.local
+  trafficPolicy:
+    tls: { mode: DISABLE }
+---
+# Preserve the request target so dot segments cannot bypass the application's allow-list.
+apiVersion: networking.istio.io/v1alpha3
+kind: EnvoyFilter
+metadata:
+  name: chapter-1-raw-paths
+  namespace: istio-system
+spec:
+  workloadSelector:
+    labels: { istio: ingressgateway }
+  configPatches:
+    - applyTo: NETWORK_FILTER
+      match:
+        context: GATEWAY
+        listener:
+          filterChain:
+            filter: { name: envoy.filters.network.http_connection_manager }
+      patch:
+        operation: MERGE
+        value:
+          name: envoy.filters.network.http_connection_manager
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+            normalize_path: false
+            merge_slashes: false
+            path_with_escaped_slashes_action: KEEP_UNCHANGED
+---
+apiVersion: networking.istio.io/v1alpha3
+kind: EnvoyFilter
+metadata:
+  name: chapter-1-raw-paths
+  namespace: acme
+spec:
+  configPatches:
+    - applyTo: NETWORK_FILTER
+      match:
+        context: SIDECAR_INBOUND
+        listener:
+          filterChain:
+            filter: { name: envoy.filters.network.http_connection_manager }
+      patch:
+        operation: MERGE
+        value:
+          name: envoy.filters.network.http_connection_manager
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+            normalize_path: false
+            merge_slashes: false
+            path_with_escaped_slashes_action: KEEP_UNCHANGED

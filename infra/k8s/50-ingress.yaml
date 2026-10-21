@@ -1,0 +1,36 @@
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata:
+  name: chapter-1
+  namespace: acme
+spec:
+  selector: { istio: ingressgateway }
+  servers:
+    - port: { number: 80, name: http, protocol: HTTP }
+      hosts: ["*"]
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: chapter-1
+  namespace: acme
+spec:
+  hosts: ["*"]
+  gateways: [chapter-1]
+  http:
+    - name: statements
+      match:
+        - uri: { regex: '^/m/M[0-9]{3}/[0-9]{4}-[0-9]{2}\.csv$' }
+      retries: { attempts: 0 }
+      route:
+        - destination: { host: button.acme.svc.cluster.local, port: { number: 8080 } }
+    - name: beacons
+      match:
+        - uri: { prefix: /i/ }
+      retries: { attempts: 0 }
+      route:
+        - destination: { host: interactions.acme.svc.cluster.local, port: { number: 8080 } }
+    - name: portal
+      retries: { attempts: 0 }
+      route:
+        - destination: { host: portal.acme.svc.cluster.local, port: { number: 8080 } }

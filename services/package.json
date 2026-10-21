@@ -1,0 +1,13 @@
+{
+  "name": "shipping-a-button-services",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24 <25" },
+  "workspaces": ["kernel", "ingest", "hierarchy", "settlement", "button", "counter", "interactions", "portal"],
+  "scripts": {
+    "pretest": "node kernel/src/prepare-fixtures.ts",
+    "test": "node --test kernel/src/*.test.ts button/src/*.test.ts interactions/src/*.test.ts portal/src/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": { "@types/node": "24.10.1", "typescript": "5.9.3" }
+}

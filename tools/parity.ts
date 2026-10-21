@@ -1,0 +1,197 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFile, readdir } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { connect } from "node:net";
+import type { Socket } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
+
+interface Counter { total: number; by_merchant: Record<string, number> }
+interface Summary { transactions: number; amount: number; fee: number; payout: number }
+const repository = new URL("../", import.meta.url);
+
+function options(): { base: string; settlement: string; downloads: number } {
+  if (process.argv.includes("--help")) {
+    console.log("Usage: node tools/parity.ts --base-url http://127.0.0.1:8098 --settlement-url http://127.0.0.1:18080 [--downloads 3]\nRun perl baseline/button.pl build first. Run against a fresh counter with no other traffic.");
+    process.exit(0);
+  }
+  const values = new Map<string, string>();
+  for (let index = 2; index < process.argv.length; index += 2) {
+    const key = process.argv[index];
+    const value = process.argv[index + 1];
+    if (!["--base-url", "--settlement-url", "--downloads"].includes(key) || value === undefined) throw new Error(`Invalid option: ${key}`);
+    values.set(key, value);
+  }
+  const base = (values.get("--base-url") ?? "http://127.0.0.1:8098").replace(/\/$/, "");
+  const settlement = values.get("--settlement-url")?.replace(/\/$/, "");
+  if (!settlement) throw new Error("--settlement-url is required (see docs/architecture/chapter-1.md)");
+  for (const url of [base, settlement]) {
+    const parsed = new URL(url);
+    if (!["http:", "https:"].includes(parsed.protocol) || parsed.pathname !== "/" || parsed.search) throw new Error("Use an HTTP(S) origin URL without a path or query");
+  }
+  const downloads = Number(values.get("--downloads") ?? "3");
+  if (!Number.isSafeInteger(downloads) || downloads < 1) throw new Error("--downloads must be a positive integer");
+  return { base, settlement, downloads };
+}
+
+async function bytes(url: string): Promise<Buffer> {
+  const response = await fetch(url, { signal: AbortSignal.timeout(15_000), redirect: "manual" });
+  assert.equal(response.status, 200, url + ": " + await (response.status === 200 ? Promise.resolve("") : response.text()));
+  return Buffer.from(await response.arrayBuffer());
+}
+
+async function jsonValue(url: string): Promise<unknown> { return JSON.parse((await bytes(url)).toString("utf8")) as unknown; }
+function withoutCountedAt(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutCountedAt);
+  if (value !== null && typeof value === "object") return Object.fromEntries(Object.entries(value).filter(([key]) => key !== "counted_at").map(([key, entry]) => [key, withoutCountedAt(entry)]));
+  return value;
+}
+
+async function apiPaths(directory = "baseline/out/api", prefix = "/api"): Promise<string[]> {
+  const paths: string[] = [];
+  for (const entry of await readdir(new URL(directory + "/", repository), { withFileTypes: true })) {
+    if (entry.isDirectory()) paths.push(...await apiPaths(directory + "/" + entry.name, prefix + "/" + entry.name));
+    else if (entry.name.endsWith(".json")) paths.push(prefix + "/" + entry.name);
+  }
+  return paths.sort();
+}
+
+// The HTTP request options preserve raw paths; fetch/URL would normalize dot segments.
+async function rawStatus(base: string, path: string): Promise<{ status: number; location?: string }> {
+  const url = new URL(base);
+  return new Promise((resolve, reject) => {
+    const request = (url.protocol === "https:" ? httpsRequest : httpRequest)({
+      hostname: url.hostname, port: url.port, method: "GET", path, headers: { Connection: "close" },
+    }, (response) => {
+      response.resume();
+      response.on("end", () => resolve({ status: response.statusCode ?? 0, location: response.headers.location }));
+      response.on("error", reject);
+    });
+    request.on("error", reject);
+    request.setTimeout(15_000, () => request.destroy(new Error("Raw request timed out")));
+    request.end();
+  });
+}
+
+async function openSocket(base: string): Promise<Socket> {
+  const url = new URL(base);
+  // TCP reset cases deliberately target the task's local HTTP ingress.
+  if (url.protocol !== "http:") throw new Error("Counter reset scenarios require a direct HTTP ingress URL");
+  return new Promise((resolve, reject) => {
+    const socket = connect({ host: url.hostname, port: Number(url.port || 80) });
+    socket.once("error", reject);
+    socket.once("connect", () => {
+      socket.removeListener("error", reject);
+      socket.on("error", () => {});
+      socket.pause();
+      resolve(socket);
+    });
+  });
+}
+
+async function reset(socket: Socket): Promise<void> {
+  if (socket.destroyed) return;
+  await new Promise<void>((resolve) => { socket.once("close", () => resolve()); socket.resetAndDestroy(); });
+}
+
+async function main(): Promise<void> {
+  const { base, settlement, downloads } = options();
+  const goldenHashes = await readFile(new URL("golden/statements.sha256", repository), "utf8");
+  const goldenSummary = await readFile(new URL("golden/summary.tsv", repository), "utf8");
+  let hashes = "";
+  let summary = "merchant_id\tperiod\ttransactions\tamount\tfee\tpayout\n";
+  let statements = 0;
+  for (const line of goldenHashes.trimEnd().split("\n")) {
+    const match = /^([a-f0-9]{64})  m\/(M\d{3})\/(\d{4}-\d{2})\.csv$/.exec(line);
+    assert.ok(match, "Malformed golden statement hash");
+    const [, hash, mid, period] = match;
+    const path = `/internal/m/${mid}/${period}`;
+    const csv = await bytes(settlement + path + "/statement.csv");
+    const actual = createHash("sha256").update(csv).digest("hex");
+    assert.equal(actual, hash, `${mid}/${period} CSV`);
+    hashes += `${actual}  m/${mid}/${period}.csv\n`;
+    const s = await jsonValue(settlement + path + "/summary") as Summary;
+    summary += `${mid}\t${period}\t${s.transactions}\t${s.amount}\t${s.fee}\t${s.payout}\n`;
+    statements++;
+  }
+  assert.equal(statements, 54);
+  assert.equal(hashes, goldenHashes);
+  assert.equal(summary, goldenSummary);
+  console.log("PASS: 54 internal statements and summary.tsv are byte-exact; no button was pressed by these checks.");
+
+  const paths = await apiPaths();
+  assert.equal(paths.length, 111, "Build the full baseline API before parity");
+  for (const path of paths) {
+    const reference = JSON.parse(await readFile(new URL("baseline/out" + path, repository), "utf8")) as unknown;
+    assert.deepEqual(withoutCountedAt(await jsonValue(base + path)), withoutCountedAt(reference), path);
+  }
+  console.log("PASS: all 111 FR-5 JSON endpoints equal baseline/out/api (ignoring counted_at).");
+  assert.deepEqual(await rawStatus(base, "/m/M001"), { status: 301, location: "/m/M001/" });
+
+  const counter = async (): Promise<Counter> => await jsonValue(base + "/api/counter.json") as Counter;
+  const before = await counter();
+  const mid = "M001";
+  const statement = `/m/${mid}/2026-07.csv`;
+  let expected = 0;
+  const waitForCounter = async (): Promise<Counter> => {
+    const deadline = Date.now() + 30_000;
+    while (Date.now() < deadline) {
+      const current = await counter();
+      assert.ok(current.total <= before.total + expected, `Extra presses: expected ${before.total + expected}, got ${current.total}`);
+      if (current.total === before.total + expected) return current;
+      await delay(100);
+    }
+    throw new Error(`Counter did not reach expected delta ${expected}`);
+  };
+  const download = async (suffix: string): Promise<void> => {
+    const response = await fetch(base + statement + suffix, { signal: AbortSignal.timeout(15_000) });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "text/csv; charset=utf-8");
+    assert.equal(response.headers.get("content-disposition"), `attachment; filename="acme-statement-${mid}-2026-07.csv"`);
+    assert.equal(createHash("sha256").update(Buffer.from(await response.arrayBuffer())).digest("hex"), goldenHashes.split(" ", 1)[0]);
+    expected++;
+  };
+  for (let index = 0; index < downloads; index++) await download("");
+  console.log(`CASE normal downloads: +${downloads}; canonical GETs completed with 200 and a complete CSV.`);
+  for (const length of [3_000, 6_000]) {
+    await download("?q=" + "x".repeat(length));
+    console.log(`CASE query length ${length}: +1; query is allowed and never truncated before route matching.`);
+  }
+  await waitForCounter();
+
+  for (const path of ["/M/M001/2026-07.csv", "/m/m001/2026-07.csv", "/m/M001/2026-07.CSV", "/m/M001/2026-07.csv/", "/m/M999/2026-07.csv", "/m/M001/2026-13.csv", "/m/M001/./2026-07.csv", "/m/M001/../M001/2026-07.csv", "/m//M001/2026-07.csv", "/m%2fM001/2026-07.csv"]) {
+    assert.equal((await rawStatus(base, path)).status, 404, path);
+    console.log(`CASE ${path}: +0; not an existing, exactly allow-listed statement path (404).`);
+  }
+  assert.equal((await fetch(base + "/i/button-pressed", { method: "POST", body: "{}" })).status, 404);
+
+  const incomplete = await openSocket(base);
+  try {
+    incomplete.write(`GET ${statement} HTTP/1.1\r\nHost: ${new URL(base).host}\r\nX-Incomplete: value`);
+    await delay(50);
+  } finally { await reset(incomplete); }
+  console.log("CASE RST before completing headers, no reads: +0; Chapter 0 never answers an incomplete header block.");
+
+  // Leave a complete request open without reading. Wait for the write-derived event,
+  // then reset: this ordering makes the no-read RST scenario deterministic in a mesh.
+  const unread = await openSocket(base);
+  try {
+    unread.write(`GET ${statement} HTTP/1.1\r\nHost: ${new URL(base).host}\r\nConnection: close\r\n\r\n`);
+    expected++;
+    await waitForCounter();
+    assert.equal(unread.readableFlowing, false);
+  } finally { await reset(unread); }
+  console.log("CASE complete headers, no response reads, RST after confirmed server write: +1; client reads are irrelevant to Chapter 0's rule.");
+  console.log("NOTE an immediate RST after complete headers races the application/Envoy write. Its 0/1 result cannot be predicted from client timing; the two ordered RST cases above have definite expectations.");
+
+  await delay(1_000);
+  const after = await waitForCounter();
+  assert.equal(after.total - before.total, expected);
+  const merchants = new Set([...Object.keys(before.by_merchant), ...Object.keys(after.by_merchant)]);
+  for (const merchant of merchants) assert.equal((after.by_merchant[merchant] ?? 0) - (before.by_merchant[merchant] ?? 0), merchant === mid ? expected : 0, merchant);
+  console.log(`PASS: counter delta ${after.total - before.total} = ${downloads} normal + 2 long queries + 1 successful no-read write; all rejected paths and incomplete-header reset counted zero.`);
+}
+
+try { await main(); }
+catch (error: unknown) { console.error(error); process.exitCode = 1; }

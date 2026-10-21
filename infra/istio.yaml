@@ -27,6 +27,13 @@ spec:
                 port: 80
                 targetPort: 8080
                 nodePort: 30098
+  meshConfig:
+    # Istio normalises request paths by default (BASE: RFC 3986 dot-segment
+    # removal), so /m/M001/./2026-07.csv would reach the button as
+    # /m/M001/2026-07.csv, be answered 200 and counted as a press. Chapter 0
+    # answers 404 for it. Turn normalisation off so routing sees raw paths.
+    pathNormalization:
+      normalization: NONE
   values:
     global:
       proxy:

@@ -1,0 +1,9 @@
+.git
+.claude
+.DS_Store
+**/node_modules
+baseline/out
+baseline/logs
+baseline/.build.lock
+docs
+services/**/src/*.test.ts

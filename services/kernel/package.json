@@ -1,0 +1,13 @@
+{
+  "name": "@acme/kernel",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./http": "./src/http.ts",
+    "./kafka": "./src/kafka.ts"
+  },
+  "dependencies": { "kafkajs": "2.2.4" },
+  "scripts": { "test": "node --test src/*.test.ts" }
+}

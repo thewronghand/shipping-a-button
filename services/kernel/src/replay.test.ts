@@ -23,3 +23,55 @@ test("an empty interaction topic is ready only after joining the consumer group"
   replay.joined = true;
   assert.equal(replay.ready(), true);
 });
+
+test("offset deduplication keeps constant space and a shortened source log fails closed", () => {
+  const replay = new ReplayProgress(new Map([["presses", 0n]]));
+  replay.applied("presses", 200_000n);
+  assert.equal(replay.includes("presses", 199_999n), true);
+  assert.throws(() => replay.checkEnd("presses", 0n), /log was truncated/);
+  // New records reaching the old offset cannot prove that deleted history
+  // was restored; this process must stay failed even after the log regrows.
+  assert.throws(() => replay.checkEnd("presses", 200_001n), /log was truncated/);
+  replay.joined = true;
+  replay.failure = null;
+  assert.equal(replay.ready(), false);
+});
+
+test("an admin offset response is compared with the applied position before its request", async () => {
+  const replay = new ReplayProgress(new Map([["presses", 0n]]));
+  replay.joined = true;
+  replay.applied("presses", 0n);
+  const captured = replay.nextOffset("presses");
+  const sampledEnd = Promise.resolve(1n);
+  replay.applied("presses", 1n);
+  replay.checkEnd("presses", await sampledEnd, captured);
+  assert.equal(replay.ready(), true);
+});
+
+test("reconnection verifies the old prefix in constant space before readiness or applying new records", () => {
+  const replay = new ReplayProgress(new Map([["presses", 0n]]));
+  const first = Buffer.from("original-press-1");
+  const second = Buffer.from("original-press-2");
+  replay.applied("presses", 0n, first);
+  replay.applied("presses", 1n, second);
+  replay.beginReplay();
+  replay.joined = true;
+  assert.equal(replay.ready(), false);
+  assert.equal(replay.shouldApply("presses", 0n, first), false);
+  assert.equal(replay.ready(), false);
+  assert.equal(replay.shouldApply("presses", 1n, second), false);
+  assert.equal(replay.ready(), true);
+  assert.equal(replay.shouldApply("presses", 2n, Buffer.from("new-press")), true);
+});
+
+test("a recreated topic at the old length cannot replace an applied prefix even if no shrink was sampled", () => {
+  const replay = new ReplayProgress(new Map([["presses", 0n]]));
+  replay.applied("presses", 0n, Buffer.from("old-event"));
+  replay.beginReplay();
+  replay.joined = true;
+  replay.checkEnd("presses", 1n);
+  assert.throws(() => replay.shouldApply("presses", 0n, Buffer.from("different-event")), /prefix changed/);
+  replay.failure = null;
+  assert.equal(replay.ready(), false);
+  assert.throws(() => replay.beginReplay(), /prefix changed/);
+});

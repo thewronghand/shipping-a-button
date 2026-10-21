@@ -3,7 +3,7 @@ kind: Service
 metadata: { name: hierarchy, namespace: acme }
 spec:
   selector: { app: hierarchy }
-  ports: [{ name: http, port: 8080, targetPort: 8080 }]
+  ports: [{ name: http, port: 8080, targetPort: 8080 }, { name: http-probes, port: 8081, targetPort: 8081 }]
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -17,9 +17,10 @@ spec:
     metadata:
       labels: { app: hierarchy }
       annotations:
+        sidecar.istio.io/rewriteAppHTTPProbers: "true"
         proxy.istio.io/config: '{"holdApplicationUntilProxyStarts":true}'
         sidecar.istio.io/proxyCPU: "10m"
-        sidecar.istio.io/proxyCPULimit: "250m"
+        sidecar.istio.io/proxyCPULimit: "100m"
         sidecar.istio.io/proxyMemory: "64Mi"
         sidecar.istio.io/proxyMemoryLimit: "128Mi"
     spec:
@@ -28,19 +29,19 @@ spec:
         - name: hierarchy
           image: acme/hierarchy:chapter-1
           imagePullPolicy: Never
-          ports: [{ containerPort: 8080 }]
+          ports: [{ containerPort: 8080 }, { containerPort: 8081 }]
           resources:
             requests: { cpu: 50m, memory: 64Mi }
             limits: { cpu: 250m, memory: 256Mi }
           startupProbe:
-            httpGet: { path: /healthz, port: 8080 }
+            httpGet: { path: /healthz, port: 8081 }
             periodSeconds: 5
             failureThreshold: 60
           readinessProbe:
-            httpGet: { path: /readyz, port: 8080 }
+            httpGet: { path: /readyz, port: 8081 }
             periodSeconds: 2
           livenessProbe:
-            httpGet: { path: /healthz, port: 8080 }
+            httpGet: { path: /healthz, port: 8081 }
             periodSeconds: 15
 ---
 apiVersion: v1
@@ -48,7 +49,7 @@ kind: Service
 metadata: { name: settlement, namespace: acme }
 spec:
   selector: { app: settlement }
-  ports: [{ name: http, port: 8080, targetPort: 8080 }]
+  ports: [{ name: http, port: 8080, targetPort: 8080 }, { name: http-probes, port: 8081, targetPort: 8081 }]
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -62,9 +63,10 @@ spec:
     metadata:
       labels: { app: settlement }
       annotations:
+        sidecar.istio.io/rewriteAppHTTPProbers: "true"
         proxy.istio.io/config: '{"holdApplicationUntilProxyStarts":true}'
         sidecar.istio.io/proxyCPU: "10m"
-        sidecar.istio.io/proxyCPULimit: "250m"
+        sidecar.istio.io/proxyCPULimit: "100m"
         sidecar.istio.io/proxyMemory: "64Mi"
         sidecar.istio.io/proxyMemoryLimit: "128Mi"
     spec:
@@ -73,19 +75,19 @@ spec:
         - name: settlement
           image: acme/settlement:chapter-1
           imagePullPolicy: Never
-          ports: [{ containerPort: 8080 }]
+          ports: [{ containerPort: 8080 }, { containerPort: 8081 }]
           resources:
             requests: { cpu: 50m, memory: 64Mi }
             limits: { cpu: 250m, memory: 256Mi }
           startupProbe:
-            httpGet: { path: /healthz, port: 8080 }
+            httpGet: { path: /healthz, port: 8081 }
             periodSeconds: 5
             failureThreshold: 60
           readinessProbe:
-            httpGet: { path: /readyz, port: 8080 }
+            httpGet: { path: /readyz, port: 8081 }
             periodSeconds: 2
           livenessProbe:
-            httpGet: { path: /healthz, port: 8080 }
+            httpGet: { path: /healthz, port: 8081 }
             periodSeconds: 15
 ---
 apiVersion: v1
@@ -93,7 +95,7 @@ kind: Service
 metadata: { name: button, namespace: acme }
 spec:
   selector: { app: button }
-  ports: [{ name: http, port: 8080, targetPort: 8080 }]
+  ports: [{ name: http, port: 8080, targetPort: 8080 }, { name: http-probes, port: 8081, targetPort: 8081 }]
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -107,9 +109,10 @@ spec:
     metadata:
       labels: { app: button }
       annotations:
+        sidecar.istio.io/rewriteAppHTTPProbers: "true"
         proxy.istio.io/config: '{"holdApplicationUntilProxyStarts":true}'
         sidecar.istio.io/proxyCPU: "10m"
-        sidecar.istio.io/proxyCPULimit: "250m"
+        sidecar.istio.io/proxyCPULimit: "100m"
         sidecar.istio.io/proxyMemory: "64Mi"
         sidecar.istio.io/proxyMemoryLimit: "128Mi"
     spec:
@@ -118,19 +121,19 @@ spec:
         - name: button
           image: acme/button:chapter-1
           imagePullPolicy: Never
-          ports: [{ containerPort: 8080 }]
+          ports: [{ containerPort: 8080 }, { containerPort: 8081 }]
           resources:
             requests: { cpu: 50m, memory: 64Mi }
             limits: { cpu: 250m, memory: 256Mi }
           startupProbe:
-            httpGet: { path: /healthz, port: 8080 }
+            httpGet: { path: /healthz, port: 8081 }
             periodSeconds: 5
             failureThreshold: 60
           readinessProbe:
-            httpGet: { path: /readyz, port: 8080 }
+            httpGet: { path: /readyz, port: 8081 }
             periodSeconds: 2
           livenessProbe:
-            httpGet: { path: /healthz, port: 8080 }
+            httpGet: { path: /healthz, port: 8081 }
             periodSeconds: 15
 ---
 apiVersion: v1
@@ -138,7 +141,7 @@ kind: Service
 metadata: { name: counter, namespace: acme }
 spec:
   selector: { app: counter }
-  ports: [{ name: http, port: 8080, targetPort: 8080 }]
+  ports: [{ name: http, port: 8080, targetPort: 8080 }, { name: http-probes, port: 8081, targetPort: 8081 }]
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -152,9 +155,10 @@ spec:
     metadata:
       labels: { app: counter }
       annotations:
+        sidecar.istio.io/rewriteAppHTTPProbers: "true"
         proxy.istio.io/config: '{"holdApplicationUntilProxyStarts":true}'
         sidecar.istio.io/proxyCPU: "10m"
-        sidecar.istio.io/proxyCPULimit: "250m"
+        sidecar.istio.io/proxyCPULimit: "100m"
         sidecar.istio.io/proxyMemory: "64Mi"
         sidecar.istio.io/proxyMemoryLimit: "128Mi"
     spec:
@@ -163,19 +167,19 @@ spec:
         - name: counter
           image: acme/counter:chapter-1
           imagePullPolicy: Never
-          ports: [{ containerPort: 8080 }]
+          ports: [{ containerPort: 8080 }, { containerPort: 8081 }]
           resources:
             requests: { cpu: 50m, memory: 64Mi }
             limits: { cpu: 250m, memory: 256Mi }
           startupProbe:
-            httpGet: { path: /healthz, port: 8080 }
+            httpGet: { path: /healthz, port: 8081 }
             periodSeconds: 5
             failureThreshold: 60
           readinessProbe:
-            httpGet: { path: /readyz, port: 8080 }
+            httpGet: { path: /readyz, port: 8081 }
             periodSeconds: 2
           livenessProbe:
-            httpGet: { path: /healthz, port: 8080 }
+            httpGet: { path: /healthz, port: 8081 }
             periodSeconds: 15
 ---
 apiVersion: v1
@@ -183,7 +187,7 @@ kind: Service
 metadata: { name: interactions, namespace: acme }
 spec:
   selector: { app: interactions }
-  ports: [{ name: http, port: 8080, targetPort: 8080 }]
+  ports: [{ name: http, port: 8080, targetPort: 8080 }, { name: http-probes, port: 8081, targetPort: 8081 }]
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -197,9 +201,10 @@ spec:
     metadata:
       labels: { app: interactions }
       annotations:
+        sidecar.istio.io/rewriteAppHTTPProbers: "true"
         proxy.istio.io/config: '{"holdApplicationUntilProxyStarts":true}'
         sidecar.istio.io/proxyCPU: "10m"
-        sidecar.istio.io/proxyCPULimit: "250m"
+        sidecar.istio.io/proxyCPULimit: "100m"
         sidecar.istio.io/proxyMemory: "64Mi"
         sidecar.istio.io/proxyMemoryLimit: "128Mi"
     spec:
@@ -208,19 +213,19 @@ spec:
         - name: interactions
           image: acme/interactions:chapter-1
           imagePullPolicy: Never
-          ports: [{ containerPort: 8080 }]
+          ports: [{ containerPort: 8080 }, { containerPort: 8081 }]
           resources:
             requests: { cpu: 50m, memory: 64Mi }
             limits: { cpu: 250m, memory: 256Mi }
           startupProbe:
-            httpGet: { path: /healthz, port: 8080 }
+            httpGet: { path: /healthz, port: 8081 }
             periodSeconds: 5
             failureThreshold: 60
           readinessProbe:
-            httpGet: { path: /readyz, port: 8080 }
+            httpGet: { path: /readyz, port: 8081 }
             periodSeconds: 2
           livenessProbe:
-            httpGet: { path: /healthz, port: 8080 }
+            httpGet: { path: /healthz, port: 8081 }
             periodSeconds: 15
 ---
 apiVersion: v1
@@ -228,7 +233,7 @@ kind: Service
 metadata: { name: portal, namespace: acme }
 spec:
   selector: { app: portal }
-  ports: [{ name: http, port: 8080, targetPort: 8080 }]
+  ports: [{ name: http, port: 8080, targetPort: 8080 }, { name: http-probes, port: 8081, targetPort: 8081 }]
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -242,9 +247,10 @@ spec:
     metadata:
       labels: { app: portal }
       annotations:
+        sidecar.istio.io/rewriteAppHTTPProbers: "true"
         proxy.istio.io/config: '{"holdApplicationUntilProxyStarts":true}'
         sidecar.istio.io/proxyCPU: "10m"
-        sidecar.istio.io/proxyCPULimit: "250m"
+        sidecar.istio.io/proxyCPULimit: "100m"
         sidecar.istio.io/proxyMemory: "64Mi"
         sidecar.istio.io/proxyMemoryLimit: "128Mi"
     spec:
@@ -253,18 +259,18 @@ spec:
         - name: portal
           image: acme/portal:chapter-1
           imagePullPolicy: Never
-          ports: [{ containerPort: 8080 }]
+          ports: [{ containerPort: 8080 }, { containerPort: 8081 }]
           resources:
             requests: { cpu: 50m, memory: 64Mi }
             limits: { cpu: 250m, memory: 256Mi }
           startupProbe:
-            httpGet: { path: /healthz, port: 8080 }
+            httpGet: { path: /healthz, port: 8081 }
             periodSeconds: 5
             failureThreshold: 60
           readinessProbe:
-            httpGet: { path: /readyz, port: 8080 }
+            httpGet: { path: /readyz, port: 8081 }
             periodSeconds: 5
             timeoutSeconds: 5
           livenessProbe:
-            httpGet: { path: /healthz, port: 8080 }
+            httpGet: { path: /healthz, port: 8081 }
             periodSeconds: 15

@@ -1,33 +1,59 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import kafkajs from "kafkajs";
 import type { Admin, Producer } from "kafkajs";
-import { decodeEvent, inputCounts, topics } from "./events.ts";
+import { beaconTypes, decodeEvent, inputCounts, topics } from "./events.ts";
 import type { Event, Topic } from "./events.ts";
 import { ReplayProgress } from "./replay.ts";
 
 const { Kafka, logLevel } = kafkajs;
+const healthInterval = 2_000;
+const healthMaxAge = 5_000;
 
 export function kafkaClient(name: string): InstanceType<typeof Kafka> {
   return new Kafka({
     clientId: name,
     brokers: (process.env.KAFKA_BROKERS ?? "kafka.acme-data.svc.cluster.local:9092").split(","),
-    logLevel: logLevel.WARN,
+    logLevel: logLevel.WARN, requestTimeout: 5_000,
     retry: { retries: 10, initialRetryTime: 300, maxRetryTime: 5_000 },
   });
 }
 
-export async function ensureTopics(admin: Admin): Promise<void> {
-  await admin.createTopics({
+export function topicConfiguration(topic: Topic): { name: string; value: string }[] {
+  const beacon = beaconTypes.some((type) => topics[type] === topic);
+  return [
+    { name: "retention.ms", value: beacon ? "86400000" : "-1" },
+    { name: "retention.bytes", value: beacon ? "268435456" : "-1" },
+    { name: "cleanup.policy", value: "delete" },
+    { name: "segment.ms", value: "3600000" },
+    { name: "segment.bytes", value: "16777216" },
+  ];
+}
+
+type TopicAdmin = Pick<Admin, "listTopics" | "createTopics" | "alterConfigs">;
+export async function ensureTopics(admin: TopicAdmin, configure = true): Promise<Topic[]> {
+  const existing = new Set(await admin.listTopics());
+  const missing = Object.values(topics).filter((topic) => !existing.has(topic));
+  if (missing.length) await admin.createTopics({
     waitForLeaders: true,
-    topics: Object.values(topics).map((topic) => ({
-      topic, numPartitions: 1, replicationFactor: 1,
-      configEntries: [
-        { name: "retention.ms", value: "-1" },
-        { name: "retention.bytes", value: "-1" },
-        { name: "cleanup.policy", value: "delete" },
-      ],
-    })),
+    topics: missing.map((topic) => ({ topic, numPartitions: 1, replicationFactor: 1, configEntries: topicConfiguration(topic) })),
   });
+  // Also migrate topics created by round 1, whose beacon retention was infinite.
+  if (configure) await admin.alterConfigs({
+    validateOnly: false,
+    resources: Object.values(topics).map((topic) => ({ type: 2, name: topic, configEntries: topicConfiguration(topic) })),
+  });
+  return missing;
+}
+
+export async function retryKafka<T>(operation: () => Promise<T>, label: string): Promise<T> {
+  for (;;) {
+    try { return await operation(); }
+    catch (error: unknown) {
+      console.warn(`${label}: retrying in 1s`, error);
+      await delay(1_000);
+    }
+  }
 }
 
 export async function endOffset(admin: Admin, topic: string): Promise<bigint> {
@@ -51,16 +77,34 @@ export async function publisher(name: string): Promise<{
   stop: () => Promise<void>;
 }> {
   const producer = idempotentProducer(name);
+  const admin = kafkaClient(`${name}-admin`).admin();
   let connected = false;
+  let healthyAt = 0;
   producer.on(producer.events.CONNECT, () => { connected = true; });
-  producer.on(producer.events.DISCONNECT, () => { connected = false; });
-  await producer.connect();
+  producer.on(producer.events.DISCONNECT, () => { connected = false; healthyAt = 0; });
+  await retryKafka(async () => { await admin.connect(); await ensureTopics(admin); await producer.connect(); }, `${name} startup`);
+  healthyAt = Date.now();
+  const abort = new AbortController();
+  const monitor = (async () => {
+    while (!abort.signal.aborted) {
+      try {
+        await ensureTopics(admin, false);
+        if (!connected) await producer.connect();
+        healthyAt = Date.now();
+      } catch (error: unknown) { healthyAt = 0; console.warn(`${name} broker unavailable`, error); }
+      await delay(healthInterval, undefined, { signal: abort.signal }).catch(() => {});
+    }
+  })();
   return {
-    ready: () => connected,
+    ready: () => connected && Date.now() - healthyAt <= healthMaxAge,
     publish: async (topic, event, key) => {
-      await producer.send({ topic, acks: -1, messages: [{ key: key ?? event.event_id, value: JSON.stringify(event) }] });
+      // Keep the same producer session and event ID throughout retries.
+      await retryKafka(async () => {
+        try { await producer.send({ topic, acks: -1, messages: [{ key: key ?? event.event_id, value: JSON.stringify(event) }] }); }
+        catch (error: unknown) { healthyAt = 0; await ensureTopics(admin, false); throw error; }
+      }, `${name} publish`);
     },
-    stop: () => producer.disconnect(),
+    stop: async () => { abort.abort(); await monitor; await producer.disconnect(); await admin.disconnect(); },
   };
 }
 
@@ -71,42 +115,88 @@ export async function startProjection(name: string, sourceTopics: readonly Topic
 }> {
   const kafka = kafkaClient(name);
   const admin = kafka.admin();
-  await admin.connect();
-  const startup = new Map<string, bigint>();
-  try {
-    for (const topic of sourceTopics) startup.set(topic, await endOffset(admin, topic));
-  } finally { await admin.disconnect(); }
+  const startup = await retryKafka(async () => {
+    await admin.connect();
+    await ensureTopics(admin);
+    const offsets = new Map<string, bigint>();
+    for (const topic of sourceTopics) offsets.set(topic, await endOffset(admin, topic));
+    return offsets;
+  }, `${name} startup`);
   const progress = new ReplayProgress(startup, inputCounts);
-  // Every process owns a complete projection; a reused group would resume in the middle.
+  // A fresh group starts at zero; per-partition positions skip repeated offsets.
   const consumer = kafka.consumer({
     groupId: `${name}-${randomUUID()}`, allowAutoTopicCreation: false,
     sessionTimeout: 30_000, maxBytesPerPartition: 1_048_576,
+    retry: { retries: 10, maxRetryTime: 5_000, restartOnFailure: async () => false },
   });
+  let needsRestart = true;
+  let applyingFailed = false;
+  let healthyAt = 0;
   consumer.on(consumer.events.GROUP_JOIN, () => { progress.joined = true; });
   consumer.on(consumer.events.CRASH, (event) => {
     progress.failure = String(event.payload.error);
-    console.error("Projection failed", event.payload.error);
-    // Restart with empty memory and replay rather than expose a damaged projection.
-    setTimeout(() => process.exit(1), 100).unref();
+    progress.joined = false;
+    needsRestart = true;
+    console.error("Projection interrupted", event.payload.error);
+    if (applyingFailed) {
+      // An application failure may have partially mutated memory; replay cleanly.
+      setTimeout(() => process.exit(1), 100).unref();
+    }
   });
   consumer.on(consumer.events.DISCONNECT, () => { progress.joined = false; });
-  await consumer.connect();
-  await consumer.subscribe({ topics: [...sourceTopics], fromBeginning: true });
-  await consumer.run({
-    autoCommit: false, eachBatchAutoResolve: false, partitionsConsumedConcurrently: 1,
-    eachBatch: async ({ batch, resolveOffset, heartbeat, isRunning, isStale }) => {
-      for (const message of batch.messages) {
-        if (!isRunning() || isStale()) return;
-        const offset = BigInt(message.offset);
-        if (!progress.includes(batch.topic, offset)) {
-          if (message.value === null) throw new Error("Event store contains a tombstone");
-          await apply(decodeEvent(batch.topic, message.value.toString("utf8")));
-          progress.applied(batch.topic, offset);
+  const abort = new AbortController();
+  const monitor = (async () => {
+    while (!abort.signal.aborted) {
+      try {
+        const created = await ensureTopics(admin, false);
+        if (created.some((topic) => sourceTopics.includes(topic))) needsRestart = true;
+        for (const topic of sourceTopics) {
+          // Consumption can advance while the admin response is in flight.
+          const appliedBeforeRequest = progress.nextOffset(topic);
+          progress.checkEnd(topic, await endOffset(admin, topic), appliedBeforeRequest);
         }
-        resolveOffset(message.offset);
-        await heartbeat();
+        if (needsRestart) {
+          await consumer.disconnect();
+          // Topic deletion cannot restore lost history. Refuse to bless a log
+          // shorter than the already applied prefix while retrying recovery.
+          progress.beginReplay();
+          await consumer.connect();
+          await consumer.subscribe({ topics: [...sourceTopics], fromBeginning: true });
+          needsRestart = false;
+          progress.failure = null;
+          await consumer.run({
+            autoCommit: false, eachBatchAutoResolve: false, partitionsConsumedConcurrently: 1,
+            eachBatch: async ({ batch, resolveOffset, heartbeat, isRunning, isStale }) => {
+              for (const message of batch.messages) {
+                if (!isRunning() || isStale()) return;
+                const offset = BigInt(message.offset);
+                if (message.value === null) { applyingFailed = true; throw new Error("Event store contains a tombstone"); }
+                if (progress.shouldApply(batch.topic, offset, message.value)) {
+                  try {
+                    await apply(decodeEvent(batch.topic, message.value.toString("utf8")));
+                    progress.applied(batch.topic, offset, message.value);
+                  } catch (error: unknown) { applyingFailed = true; throw error; }
+                }
+                resolveOffset(message.offset);
+                await heartbeat();
+              }
+            },
+          });
+        }
+        healthyAt = Date.now();
+      } catch (error: unknown) {
+        needsRestart = true;
+        progress.joined = false;
+        progress.failure = String(error);
+        healthyAt = 0;
+        console.warn(`${name} recovery: retrying`, error);
       }
-    },
-  });
-  return { ready: () => progress.ready(), status: () => progress.status(), stop: () => consumer.disconnect() };
+      await delay(healthInterval, undefined, { signal: abort.signal }).catch(() => {});
+    }
+  })();
+  return {
+    ready: () => progress.ready() && Date.now() - healthyAt <= healthMaxAge,
+    status: () => progress.status(),
+    stop: async () => { abort.abort(); await monitor; await consumer.disconnect(); await admin.disconnect(); },
+  };
 }

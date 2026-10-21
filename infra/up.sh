@@ -1,12 +1,36 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
 
 repository_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repository_dir"
 context=kind-shipping-a-button
 cluster=shipping-a-button
+k() { kubectl --context "$context" "$@"; }
 
-for tool in perl node npm docker kind kubectl; do command -v "$tool" >/dev/null; done
+# Every timeout (including Istio, PVC migration and Jobs) reaches this trap.
+# Show pod identity/status, current/previous logs and scheduling/probe events.
+diagnostics() {
+  local namespace=$1 pod container
+  k --request-timeout=10s -n "$namespace" get pods -o wide >&2 || return 0
+  for pod in $(k --request-timeout=10s -n "$namespace" get pods -o name); do
+    k --request-timeout=10s -n "$namespace" describe "$pod" >&2 || true
+    for container in $(k --request-timeout=10s -n "$namespace" get "$pod" -o 'jsonpath={.spec.initContainers[*].name} {.spec.containers[*].name}'); do
+      k --request-timeout=10s -n "$namespace" logs "$pod" -c "$container" --tail=80 --timestamps >&2 || true
+      k --request-timeout=10s -n "$namespace" logs "$pod" -c "$container" --previous --tail=80 --timestamps >&2 || true
+    done
+    k --request-timeout=10s -n "$namespace" get events --field-selector "involvedObject.name=${pod#pod/}" --sort-by=.metadata.creationTimestamp >&2 || true
+  done
+}
+failed() {
+  trap - ERR
+  set +e
+  echo "Bootstrap failed at line $1: $2" >&2
+  for namespace in istio-system acme-data acme; do diagnostics "$namespace"; done
+  exit 1
+}
+trap 'failed "$LINENO" "$BASH_COMMAND"' ERR
+
+for tool in perl node npm docker kind kubectl istioctl; do command -v "$tool" >/dev/null; done
 [[ $(node -p 'process.versions.node.split(".")[0]') == 24 ]] || { echo 'Node 24 is required' >&2; exit 1; }
 
 perl baseline/button.pl generate
@@ -18,17 +42,34 @@ const actual = ['merchants.csv', 'transactions.csv'].map((file) =>
   `${createHash('sha256').update(readFileSync(`baseline/data/${file}`)).digest('hex')}  data/${file}\n`).join('');
 assert.equal(actual, readFileSync('golden/data.sha256', 'utf8'), 'Generated data differs from golden');
 JS
-
 (cd services && npm ci --no-audit --no-fund && npm test && npx tsc --noEmit)
 
-# Load images into the kind node. `kind load` imports with --all-platforms, which
-# fails when Docker's containerd image store holds only the host platform's
-# layers of a multi-arch image; importing without that flag works.
+# A fresh machine needs only the listed tools and a running Docker daemon.
+cluster_present=false
+clusters=$(kind get clusters)
+while IFS= read -r existing; do
+  if [[ "$existing" == "$cluster" ]]; then cluster_present=true; fi
+done <<< "$clusters"
+if [[ "$cluster_present" == false ]]; then
+  kind create cluster --config infra/kind.yaml
+fi
+istioctl install --context "$context" --skip-confirmation -f infra/istio.yaml
+k apply -f infra/mtls.yaml
+# runtimeValues are bootstrap settings; restart an existing gateway to pick up
+# fragment rejection as well as any new resource settings.
+k -n istio-system rollout restart deployment/istio-ingressgateway
+for deployment in istiod istio-ingressgateway; do
+  k -n istio-system rollout status "deployment/$deployment" --timeout=300s
+done
+
+# Docker 29's containerd store may hold just the host platform's layers.
+# Import without kind load's --all-platforms (O-1).
 load_image() {
   docker save "$1" | docker exec --privileged -i "$cluster-control-plane" \
     ctr --namespace=k8s.io images import --snapshotter=overlayfs - >/dev/null
 }
-for image in apache/kafka:3.9.1 neo4j:5.26-community dgraph/standalone:v23.1.1; do
+for image in apache/kafka:3.9.1 neo4j:5.26-community dgraph/standalone:v23.1.1 node:24-slim; do
+  if ! docker image inspect "$image" >/dev/null 2>&1; then docker pull "$image"; fi
   load_image "$image"
 done
 for service in ingest hierarchy settlement button counter interactions portal; do
@@ -38,25 +79,62 @@ for service in ingest hierarchy settlement button counter interactions portal; d
   load_image "acme/$service:chapter-1"
 done
 
-kubectl --context "$context" apply -f infra/k8s/00-namespaces.yaml
-kubectl --context "$context" apply -f infra/k8s/10-data.yaml
-kubectl --context "$context" apply -f infra/k8s/20-mesh.yaml
+k apply -f infra/k8s/00-namespaces.yaml
+# Remove objects that a plain kubectl apply would leave from round 1. Auto
+# mTLS plus the mesh-wide STRICT policy now protect both namespaces.
+k -n acme delete destinationrule chapter-1-services chapter-1-kafka chapter-1-neo4j chapter-1-dgraph --ignore-not-found
+k -n acme delete peerauthentication chapter-1-strict --ignore-not-found
+for namespace in acme istio-system; do
+  k -n "$namespace" delete envoyfilter chapter-1-raw-paths --ignore-not-found
+done
+k apply -f infra/k8s/20-mesh.yaml
+
+# StatefulSet claim templates and a Service's clusterIP are immutable. Upgrade
+# Kafka without deleting history; kind's local-path provisioner cannot expand
+# a bound claim in place. The copy Job is local disk I/O and has no network.
+claim=$(k -n acme-data get statefulset kafka --ignore-not-found -o 'jsonpath={.spec.volumeClaimTemplates[0].metadata.name}')
+legacy=$(k -n acme-data get pvc data-kafka-0 --ignore-not-found -o name)
+if [[ "$claim" != log && -n "$legacy" ]]; then
+  if [[ -n "$claim" ]]; then
+    k -n acme-data scale statefulset kafka --replicas=0
+    if [[ -n $(k -n acme-data get pod kafka-0 --ignore-not-found -o name) ]]; then
+      k -n acme-data wait --for=delete pod/kafka-0 --timeout=300s
+    fi
+  fi
+  k -n acme-data delete job kafka-volume-migration --ignore-not-found --wait=true
+  k apply -f infra/k8s/15-kafka-volume-migration.yaml
+  k -n acme-data wait --for=condition=complete job/kafka-volume-migration --timeout=600s
+  k -n acme-data delete job kafka-volume-migration --wait=true
+fi
+if [[ -n "$claim" && "$claim" != log ]]; then
+  k -n acme-data delete statefulset kafka --cascade=orphan --wait=true
+fi
+cluster_ip=$(k -n acme-data get service kafka --ignore-not-found -o 'jsonpath={.spec.clusterIP}')
+if [[ -n "$cluster_ip" && "$cluster_ip" != None ]]; then
+  k -n acme-data delete service kafka --wait=true
+fi
+k apply -f infra/k8s/10-data.yaml
 for store in kafka neo4j dgraph; do
-  kubectl --context "$context" -n acme-data rollout status "statefulset/$store" --timeout=300s
+  generation=$(k -n acme-data get "statefulset/$store" -o 'jsonpath={.metadata.generation}')
+  k -n acme-data wait "statefulset/$store" --for="jsonpath={.status.observedGeneration}=$generation" --timeout=60s
+  desired=$(k -n acme-data get "statefulset/$store" -o 'jsonpath={.status.updateRevision}')
+  current=$(k -n acme-data get "pod/$store-0" --ignore-not-found -o 'jsonpath={.metadata.labels.controller-revision-hash}')
+  if [[ -n "$current" && "$current" != "$desired" ]]; then
+    # OrderedReady can wait forever on the old crash-looping revision (O-2).
+    k -n acme-data delete "pod/$store-0" --ignore-not-found --wait=true
+  fi
+  k -n acme-data rollout status "statefulset/$store" --timeout=600s
 done
 
-# The Job checks existing input counts before writing, including on a repeat up.
-kubectl --context "$context" -n acme delete job ingest --ignore-not-found --wait=true
-kubectl --context "$context" apply -f infra/k8s/30-ingest.yaml
-if ! kubectl --context "$context" -n acme wait --for=condition=complete job/ingest --timeout=600s; then
-  kubectl --context "$context" -n acme logs job/ingest -c ingest >&2 || true
-  exit 1
-fi
-kubectl --context "$context" apply -f infra/k8s/40-services.yaml
-# The local tag is intentionally fixed; restart running Pods to pick up a rebuilt image.
-kubectl --context "$context" -n acme rollout restart deployment/hierarchy deployment/settlement deployment/button deployment/counter deployment/interactions deployment/portal
+# The Job validates existing input counts before writing on every repeat up.
+k -n acme delete job ingest --ignore-not-found --wait=true
+k apply -f infra/k8s/30-ingest.yaml
+k -n acme wait --for=condition=complete job/ingest --timeout=600s
+k apply -f infra/k8s/40-services.yaml
+# Fixed local tags require fresh Pods after an image rebuild.
+k -n acme rollout restart deployment/hierarchy deployment/settlement deployment/button deployment/counter deployment/interactions deployment/portal
 for service in hierarchy settlement button counter interactions portal; do
-  kubectl --context "$context" -n acme rollout status "deployment/$service" --timeout=300s
+  k -n acme rollout status "deployment/$service" --timeout=600s
 done
-kubectl --context "$context" apply -f infra/k8s/50-ingress.yaml
+k apply -f infra/k8s/50-ingress.yaml
 echo 'Chapter 1 ready: http://127.0.0.1:8098/'

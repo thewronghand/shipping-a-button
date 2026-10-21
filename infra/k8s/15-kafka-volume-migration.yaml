@@ -1,0 +1,46 @@
+# Applied only by up.sh when upgrading the round-1 data-kafka-0 claim.
+# Kafka is stopped before this copy; the old PVC is retained as a backup.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: log-kafka-0, namespace: acme-data }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: { storage: 16Gi }
+---
+apiVersion: batch/v1
+kind: Job
+metadata: { name: kafka-volume-migration, namespace: acme-data }
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels: { app: kafka-volume-migration }
+      annotations:
+        sidecar.istio.io/inject: "false"
+    spec:
+      restartPolicy: Never
+      securityContext: { runAsUser: 0 }
+      containers:
+        - name: copy
+          image: apache/kafka:3.9.1
+          imagePullPolicy: IfNotPresent
+          command: [bash, -ec]
+          args:
+            - |
+              if [[ ! -f /new/.chapter-1-migrated ]]; then
+                cp -a /old/. /new/
+                touch /new/.chapter-1-migrated
+              fi
+          resources:
+            requests: { cpu: 10m, memory: 64Mi }
+            limits: { cpu: 100m, memory: 128Mi }
+          volumeMounts:
+            - { name: old, mountPath: /old, readOnly: true }
+            - { name: new, mountPath: /new }
+      volumes:
+        - name: old
+          persistentVolumeClaim: { claimName: data-kafka-0 }
+        - name: new
+          persistentVolumeClaim: { claimName: log-kafka-0 }

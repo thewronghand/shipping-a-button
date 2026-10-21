@@ -10,4 +10,4 @@ kind: Namespace
 metadata:
   name: acme-data
   labels:
-    istio-injection: disabled
+    istio-injection: enabled

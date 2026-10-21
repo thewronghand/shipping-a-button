@@ -1,14 +1,19 @@
 import { randomUUID } from "node:crypto";
 import { beaconEventTypes, identifier, isBeaconType, topics } from "@acme/kernel";
 import type { BeaconEvent, Topic } from "@acme/kernel";
-import { HttpError, readJson, requestPath, writeResponse } from "@acme/kernel/http";
+import { HttpError, readJson, requestPath, requireGet, writeResponse } from "@acme/kernel/http";
 import type { Handler } from "@acme/kernel/http";
 
 export function interactionHandler(publish: (topic: Topic, event: BeaconEvent, key?: string) => Promise<void>): Handler {
   return async (request, response) => {
+    // Chapter 0 checks the method before looking at the path. Only known POST
+    // beacons extend that rule; GET remains an unknown baseline route.
+    if (request.method !== "POST") {
+      requireGet(request);
+      throw new HttpError(404, "not found");
+    }
     const match = /^\/i\/([a-z-]+)$/.exec(requestPath(request));
-    if (!match || !isBeaconType(match[1])) throw new HttpError(404, "not found");
-    if (request.method !== "POST") throw new HttpError(405, "POST only");
+    if (!match || !isBeaconType(match[1])) throw new HttpError(405, "GET only");
     const type = match[1];
     const input = await readJson(request);
     let merchant_id: string | undefined;

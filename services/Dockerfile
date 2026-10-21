@@ -2,6 +2,7 @@ FROM node:24-slim AS dependencies
 WORKDIR /app/services
 COPY services/package.json services/package-lock.json ./
 COPY services/kernel/package.json ./kernel/package.json
+COPY services/kernel/src/patch-kafkajs.ts ./kernel/src/patch-kafkajs.ts
 COPY services/ingest/package.json ./ingest/package.json
 COPY services/hierarchy/package.json ./hierarchy/package.json
 COPY services/settlement/package.json ./settlement/package.json
@@ -19,7 +20,7 @@ WORKDIR /app/services/${SERVICE}
 COPY --from=dependencies /app/services/node_modules /app/services/node_modules
 COPY services /app/services
 USER node
-EXPOSE 8080
+EXPOSE 8080 8081
 CMD ["node", "src/main.ts"]
 
 FROM runtime AS ingest

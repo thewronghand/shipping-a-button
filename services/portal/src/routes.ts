@@ -6,6 +6,13 @@ export type Route =
   | { type: "api-list"; name: "merchants" | "periods" | "counter" }
   | { type: "api-figure"; mid: string; period: string; name: "summary" | "daily" };
 
+export function dependencies(found: Route): ("hierarchy" | "settlement" | "counter")[] {
+  if (found.type === "index" || found.type === "slash") return ["hierarchy"];
+  if (found.type === "api-list") return [found.name === "merchants" ? "hierarchy" : found.name === "periods" ? "settlement" : "counter"];
+  if (found.type === "api-figure") return ["settlement"];
+  return found.type === "merchant" ? ["hierarchy", "settlement"] : ["hierarchy", "settlement", "counter"];
+}
+
 export function route(path: string): Route | undefined {
   if (path === "/" || path === "/index.html") return { type: "index" };
   let match = /^\/m\/(M\d{3})$/.exec(path);

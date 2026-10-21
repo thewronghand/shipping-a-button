@@ -60,7 +60,7 @@ export async function upstream(base: string, path: string): Promise<Response> {
   catch { throw new HttpError(502, `Unavailable upstream: ${base}`); }
   if (!response.ok) {
     const detail = (await response.text()).trim();
-    throw new HttpError(response.status === 404 ? 404 : 502, `Upstream ${response.status}: ${detail}`);
+    throw new HttpError(response.status === 404 ? 404 : response.status === 503 ? 503 : 502, `Upstream ${response.status}: ${detail}`);
   }
   return response;
 }
@@ -69,17 +69,31 @@ export async function getJson<T>(base: string, path: string): Promise<T> {
   return await (await upstream(base, path)).json() as T;
 }
 
-export function serve(handler: Handler, ready: () => boolean | Promise<boolean>, cleanup: () => Promise<void> = async () => {}): Server {
+export function cachedReadiness(check: () => Promise<boolean>, ttlMs = 2_000): () => Promise<boolean> {
+  let expires = 0;
+  let value = false;
+  let pending: Promise<boolean> | undefined;
+  return async () => {
+    if (Date.now() < expires) return value;
+    pending ??= check().catch(() => false).then((ok) => {
+      value = ok;
+      expires = Date.now() + ttlMs;
+      pending = undefined;
+      return ok;
+    });
+    return pending;
+  };
+}
+
+export function httpServers(handler: Handler, ready: () => boolean | Promise<boolean>): { application: Server; probes: Server; drain: () => Promise<void> } {
   const active = new Set<Promise<void>>();
-  const server = createServer({ maxHeaderSize: 8_192, headersTimeout: 5_000, requestTimeout: 5_000, connectionsCheckingInterval: 1_000 }, (request, response) => {
+  const application = createServer({ maxHeaderSize: 8_192, headersTimeout: 5_000, requestTimeout: 5_000, connectionsCheckingInterval: 1_000 }, (request, response) => {
     const work = (async () => {
       try {
         const path = requestPath(request);
         if (path === "/healthz" || path === "/readyz") {
           requireGet(request);
-          const ok = path === "/healthz" || await ready();
-          await writeResponse(response, ok ? 200 : 503, ok ? "ok\n" : "replaying or unavailable\n");
-          return;
+          throw new HttpError(404, "not found");
         }
         if (!await ready()) throw new HttpError(503, "replaying or unavailable");
         await handler(request, response);
@@ -92,21 +106,36 @@ export function serve(handler: Handler, ready: () => boolean | Promise<boolean>,
     active.add(work);
     void work.finally(() => active.delete(work));
   });
-  server.listen(Number(process.env.PORT ?? 8080), "0.0.0.0");
+  const probes = createServer((request, response) => {
+    void (async () => {
+      const path = requestPath(request);
+      if (request.method !== "GET") { await writeResponse(response, 405, "GET only\n"); return; }
+      if (path !== "/healthz" && path !== "/readyz") { await writeResponse(response, 404, "not found\n"); return; }
+      const ok = path === "/healthz" || await ready();
+      await writeResponse(response, ok ? 200 : 503, ok ? "ok\n" : "replaying or unavailable\n");
+    })().catch(async () => { await writeResponse(response, 503, "unavailable\n"); });
+  });
+  return { application, probes, drain: async () => { await Promise.all(active); } };
+}
+
+export function serve(handler: Handler, ready: () => boolean | Promise<boolean>, cleanup: () => Promise<void> = async () => {}): Server {
+  const { application, probes, drain } = httpServers(handler, ready);
+  application.listen(Number(process.env.PORT ?? 8080), "0.0.0.0");
+  probes.listen(Number(process.env.PROBE_PORT ?? 8081), "0.0.0.0");
   let stopping = false;
   const shutdown = async (): Promise<void> => {
     if (stopping) return;
     stopping = true;
     const deadline = setTimeout(() => process.exit(1), 20_000);
     deadline.unref();
-    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-    await Promise.all(active);
+    await Promise.all([application, probes].map((server) => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))));
+    await drain();
     await cleanup();
     clearTimeout(deadline);
     process.exit(0);
   };
   for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => { void shutdown().catch((error: unknown) => { console.error(error); process.exit(1); }); });
-  return server;
+  return application;
 }
 
 export function utcTimestamp(): string { return new Date().toISOString().replace("T", " ").slice(0, 19) + " UTC"; }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
+import { createServer, request as rawRequest } from "node:http";
 import type { AddressInfo } from "node:net";
 import { connect } from "node:net";
 import { once } from "node:events";
@@ -39,9 +39,15 @@ test("only a successfully written, canonical GET publishes a press; long queries
       assert.equal(await response.text(), "statement\n");
     }
     for (const path of ["/M/M001/2026-07.csv", "/m/m001/2026-07.csv", "/m/M001/2026-07.CSV", "/m/M001/2026-07.csv/", "/m/M999/2026-07.csv", "/m/M001/./2026-07.csv"]) {
-      // fetch normalizes dot segments, so use a raw request for that spelling below.
-      if (path.includes("/./")) continue;
-      assert.equal((await fetch(base + path)).status, 404);
+      const status = await new Promise<number>((resolve, reject) => {
+        const request = rawRequest({ hostname: "127.0.0.1", port, path }, (response) => {
+          response.resume();
+          response.on("end", () => resolve(response.statusCode ?? 0));
+        });
+        request.on("error", reject);
+        request.end();
+      });
+      assert.equal(status, 404, path);
     }
     assert.equal((await fetch(base + "/m/M001/2026-07.csv", { method: "POST" })).status, 405);
     const socket = connect(port, "127.0.0.1");

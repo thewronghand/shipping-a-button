@@ -1,19 +1,28 @@
 import { publicMerchant } from "@acme/kernel";
 import type { Counter, Day, Merchant, Summary } from "@acme/kernel";
-import { getJson, HttpError, json, requestPath, requireGet, serve, utcTimestamp, writeResponse } from "@acme/kernel/http";
+import { cachedReadiness, getJson, HttpError, json, requestPath, requireGet, serve, utcTimestamp, writeResponse } from "@acme/kernel/http";
 import { indexPage, periodPage, redirectPage } from "./pages.ts";
-import { route } from "./routes.ts";
+import { dependencies, route } from "./routes.ts";
 
 const hierarchy = process.env.HIERARCHY_URL ?? "http://hierarchy.acme.svc.cluster.local:8080";
 const settlement = process.env.SETTLEMENT_URL ?? "http://settlement.acme.svc.cluster.local:8080";
 const counterUrl = process.env.COUNTER_URL ?? "http://counter.acme.svc.cluster.local:8080";
 const getPeriods = async (): Promise<string[]> => (await getJson<{ periods: string[] }>(settlement, "/internal/periods")).periods;
 const getCounter = (): Promise<Counter> => getJson<Counter>(counterUrl, "/internal/counter");
+const downstream = { hierarchy, settlement, counter: counterUrl };
+const available = Object.fromEntries(Object.entries(downstream).map(([name, url]) => [name, cachedReadiness(async () => {
+  const probe = new URL("/readyz", url);
+  probe.port = "8081";
+  const response = await fetch(probe, { signal: AbortSignal.timeout(1_000) });
+  await response.arrayBuffer();
+  return response.ok;
+})]));
 
 serve(async (request, response) => {
   requireGet(request);
   const found = route(requestPath(request));
   if (!found) throw new HttpError(404, "not found");
+  if (!(await Promise.all(dependencies(found).map((name) => available[name]()))).every(Boolean)) throw new HttpError(503, "route dependencies unavailable");
   if (found.type === "index") {
     await writeResponse(response, 200, indexPage(await getJson<Merchant[]>(hierarchy, "/internal/merchants")), "text/html; charset=utf-8");
     return;
@@ -44,10 +53,4 @@ serve(async (request, response) => {
     getJson<Summary>(settlement, path + "/summary"), getJson<Day[]>(settlement, path + "/daily"), getCounter(),
   ]);
   await writeResponse(response, 200, periodPage(merchant, found.period, periods, days, summary, counter, utcTimestamp()), "text/html; charset=utf-8");
-}, async () => {
-  try {
-    const responses = await Promise.all([hierarchy, settlement, counterUrl].map((url) => fetch(url + "/readyz", { signal: AbortSignal.timeout(2_000) })));
-    for (const response of responses) await response.arrayBuffer();
-    return responses.every((response) => response.ok);
-  } catch { return false; }
-});
+}, () => true);

@@ -13,7 +13,7 @@ const repository = new URL("../", import.meta.url);
 
 function options(): { base: string; settlement: string; downloads: number } {
   if (process.argv.includes("--help")) {
-    console.log("Usage: node tools/parity.ts --base-url http://127.0.0.1:8098 --settlement-url http://127.0.0.1:18080 [--downloads 3]\nRun perl baseline/button.pl build first. Run against a fresh counter with no other traffic.");
+    console.log("Usage: node tools/parity.ts --base-url http://127.0.0.1:8098 --settlement-url http://127.0.0.1:18080 [--downloads 3]\nRun perl baseline/button.pl build first. Historical presses are allowed; use no concurrent button traffic.");
     process.exit(0);
   }
   const values = new Map<string, string>();
@@ -48,6 +48,19 @@ function withoutCountedAt(value: unknown): unknown {
   return value;
 }
 
+function counterShape(value: unknown): void {
+  assert.ok(value !== null && typeof value === "object" && !Array.isArray(value));
+  const row = value as Record<string, unknown>;
+  assert.deepEqual(Object.keys(row).sort(), ["by_merchant", "counted_at", "total"]);
+  assert.ok(typeof row.total === "number" && Number.isSafeInteger(row.total) && row.total >= 0);
+  assert.equal(typeof row.counted_at, "string");
+  assert.ok(row.by_merchant !== null && typeof row.by_merchant === "object" && !Array.isArray(row.by_merchant));
+  for (const [mid, count] of Object.entries(row.by_merchant)) {
+    assert.match(mid, /^M\d{3}$/);
+    assert.ok(typeof count === "number" && Number.isSafeInteger(count) && count >= 0);
+  }
+}
+
 async function apiPaths(directory = "baseline/out/api", prefix = "/api"): Promise<string[]> {
   const paths: string[] = [];
   for (const entry of await readdir(new URL(directory + "/", repository), { withFileTypes: true })) {
@@ -58,11 +71,11 @@ async function apiPaths(directory = "baseline/out/api", prefix = "/api"): Promis
 }
 
 // The HTTP request options preserve raw paths; fetch/URL would normalize dot segments.
-async function rawStatus(base: string, path: string): Promise<{ status: number; location?: string }> {
+async function rawStatus(base: string, path: string, method = "GET"): Promise<{ status: number; location?: string }> {
   const url = new URL(base);
   return new Promise((resolve, reject) => {
     const request = (url.protocol === "https:" ? httpsRequest : httpRequest)({
-      hostname: url.hostname, port: url.port, method: "GET", path, headers: { Connection: "close" },
+      hostname: url.hostname, port: url.port, method, path, headers: { Connection: "close" },
     }, (response) => {
       response.resume();
       response.on("end", () => resolve({ status: response.statusCode ?? 0, location: response.headers.location }));
@@ -123,10 +136,11 @@ async function main(): Promise<void> {
   const paths = await apiPaths();
   assert.equal(paths.length, 111, "Build the full baseline API before parity");
   for (const path of paths) {
+    if (path === "/api/counter.json") { counterShape(await jsonValue(base + path)); continue; }
     const reference = JSON.parse(await readFile(new URL("baseline/out" + path, repository), "utf8")) as unknown;
     assert.deepEqual(withoutCountedAt(await jsonValue(base + path)), withoutCountedAt(reference), path);
   }
-  console.log("PASS: all 111 FR-5 JSON endpoints equal baseline/out/api (ignoring counted_at).");
+  console.log("PASS: 110 FR-5 JSON endpoints equal baseline/out/api; counter JSON matches shape and is checked by deltas below.");
   assert.deepEqual(await rawStatus(base, "/m/M001"), { status: 301, location: "/m/M001/" });
 
   const counter = async (): Promise<Counter> => await jsonValue(base + "/api/counter.json") as Counter;
@@ -160,11 +174,33 @@ async function main(): Promise<void> {
   }
   await waitForCounter();
 
-  for (const path of ["/M/M001/2026-07.csv", "/m/m001/2026-07.csv", "/m/M001/2026-07.CSV", "/m/M001/2026-07.csv/", "/m/M999/2026-07.csv", "/m/M001/2026-13.csv", "/m/M001/./2026-07.csv", "/m/M001/../M001/2026-07.csv", "/m//M001/2026-07.csv", "/m%2fM001/2026-07.csv"]) {
+  for (const path of ["/M/M001/2026-07.csv", "/m/m001/2026-07.csv", "/m/M001/2026-07.CSV", "/m/M001/2026-07.csv/", "/m/M999/2026-07.csv", "/m/M001/2026-13.csv", "/m/M001/./2026-07.csv", "/m/M001/../M001/2026-07.csv", "/m//M001/2026-07.csv", "/m%2fM001/2026-07.csv", "/m%2FM001/2026-07.csv", "/m%5cM001/2026-07.csv", "/healthz", "/readyz"]) {
     assert.equal((await rawStatus(base, path)).status, 404, path);
     console.log(`CASE ${path}: +0; not an existing, exactly allow-listed statement path (404).`);
   }
-  assert.equal((await fetch(base + "/i/button-pressed", { method: "POST", body: "{}" })).status, 404);
+  for (const extension of ["html", "csv"]) {
+    for (const authority of [new URL(base).host, "evil.example"]) {
+      const target = `http://${authority}/m/M001/2026-07.${extension}`;
+      assert.equal((await rawStatus(base, target)).status, 404, target);
+      console.log(`CASE absolute-form ${target}: 404, +0; ingress HTTP/1 codec leaves a non-relative target for rejection.`);
+    }
+    const target = `/m/M001/2026-07.${extension}#frag`;
+    assert.equal((await rawStatus(base, target)).status, 400, target);
+    console.log(`CASE fragment ${target}: 400, +0; README C-12 records Chapter 0's 404 versus gateway rejection.`);
+    const queryFragment = `/m/M001/2026-07.${extension}?q=x#frag`;
+    assert.equal((await rawStatus(base, queryFragment)).status, 400, queryFragment);
+    console.log(`CASE fragment in query ${queryFragment}: 400, +0; README C-12 records Chapter 0's 200 (${extension === "csv" ? "+1 press" : "+0 presses"}).`);
+  }
+  for (const path of ["/i/page-viewed", "/i/period-selected", "/i/button-hovered", "/i/unknown", "/i/button-pressed", "/i/", "/i/unknown/nested"]) {
+    for (const method of ["GET", "HEAD", "PUT"]) {
+      const status = method === "GET" ? 404 : 405;
+      assert.equal((await rawStatus(base, path, method)).status, status, `${method} ${path}`);
+      console.log(`CASE ${method} ${path}: ${status}, +0; baseline method check precedes route lookup.`);
+    }
+    const known = ["/i/page-viewed", "/i/period-selected", "/i/button-hovered"].includes(path);
+    assert.equal((await fetch(base + path, { method: "POST", body: "{}" })).status, known ? 204 : 405, `POST ${path}`);
+    console.log(`CASE POST ${path}: ${known ? 204 : 405}, +0; ${known ? "deliberate beacon addition (README C-11)" : "baseline rejects non-GET before routing"}.`);
+  }
 
   const incomplete = await openSocket(base);
   try {

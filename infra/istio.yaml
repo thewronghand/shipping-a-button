@@ -9,14 +9,20 @@ spec:
   components:
     pilot:
       k8s:
+        replicaCount: 1
+        hpaSpec: { minReplicas: 1, maxReplicas: 1 }
         resources:
           requests: { cpu: 100m, memory: 256Mi }
+          limits: { cpu: 300m, memory: 512Mi }
     ingressGateways:
       - name: istio-ingressgateway
         enabled: true
         k8s:
+          replicaCount: 1
+          hpaSpec: { minReplicas: 1, maxReplicas: 1 }
           resources:
             requests: { cpu: 50m, memory: 128Mi }
+            limits: { cpu: 200m, memory: 256Mi }
           service:
             type: NodePort
             ports:
@@ -34,8 +40,15 @@ spec:
     # answers 404 for it. Turn normalisation off so routing sees raw paths.
     pathNormalization:
       normalization: NONE
+    defaultConfig:
+      holdApplicationUntilProxyStarts: true
+      runtimeValues:
+        # Istio otherwise overrides Envoy's default rejection with fragment
+        # stripping, independently of pathNormalization (README C-12).
+        envoy.reloadable_features.http_reject_path_with_fragment: "true"
   values:
     global:
       proxy:
         resources:
           requests: { cpu: 10m, memory: 64Mi }
+          limits: { cpu: 100m, memory: 128Mi }

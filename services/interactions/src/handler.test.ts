@@ -18,9 +18,14 @@ test("beacons each own a topic, and presses cannot be submitted by the browser",
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   try {
     for (const type of beaconTypes) assert.equal((await fetch(base + "/i/" + type, { method: "POST", body: JSON.stringify({ merchant_id: "M001", period: "2026-07" }) })).status, 204);
-    for (const type of ["button-pressed", "unknown", "Page-Viewed"]) assert.equal((await fetch(base + "/i/" + type, { method: "POST", body: "{}" })).status, 404);
+    for (const path of ["/i/page-viewed", "/i/unknown", "/i/button-pressed", "/i/", "/i/unknown/nested"]) {
+      assert.equal((await fetch(base + path)).status, 404, `GET ${path}`);
+      for (const method of ["HEAD", "PUT", "DELETE"]) assert.equal((await fetch(base + path, { method })).status, 405, `${method} ${path}`);
+    }
+    for (const type of ["button-pressed", "unknown", "Page-Viewed", "", "unknown/nested"]) assert.equal((await fetch(base + "/i/" + type, { method: "POST", body: "{}" })).status, 405);
     assert.equal((await fetch(base + "/i/page-viewed", { method: "POST", body: "invalid" })).status, 400);
     assert.equal((await fetch(base + "/i/page-viewed", { method: "POST", body: '{"merchant_id":"m001"}' })).status, 400);
+    assert.equal((await fetch(base + "/i/page-viewed", { method: "POST", body: "x".repeat(4_097) })).status, 413);
     assert.deepEqual(sent, beaconTypes.map((type) => ({ topic: topics[type], key: "M001" })));
   } finally { await new Promise<void>((resolve) => server.close(() => resolve())); }
 });

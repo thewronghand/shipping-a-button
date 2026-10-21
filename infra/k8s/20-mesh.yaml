@@ -1,57 +1,12 @@
-apiVersion: security.istio.io/v1
-kind: PeerAuthentication
-metadata:
-  name: chapter-1-strict
-  namespace: acme
-spec:
-  mtls: { mode: STRICT }
----
-apiVersion: networking.istio.io/v1
-kind: DestinationRule
-metadata:
-  name: chapter-1-services
-  namespace: acme
-spec:
-  host: "*.acme.svc.cluster.local"
-  trafficPolicy:
-    tls: { mode: ISTIO_MUTUAL }
----
-# These three destinations deliberately live outside the mesh.
-apiVersion: networking.istio.io/v1
-kind: DestinationRule
-metadata:
-  name: chapter-1-kafka
-  namespace: acme
-spec:
-  host: kafka.acme-data.svc.cluster.local
-  trafficPolicy:
-    tls: { mode: DISABLE }
----
-apiVersion: networking.istio.io/v1
-kind: DestinationRule
-metadata:
-  name: chapter-1-neo4j
-  namespace: acme
-spec:
-  host: neo4j.acme-data.svc.cluster.local
-  trafficPolicy:
-    tls: { mode: DISABLE }
----
-apiVersion: networking.istio.io/v1
-kind: DestinationRule
-metadata:
-  name: chapter-1-dgraph
-  namespace: acme
-spec:
-  host: dgraph.acme-data.svc.cluster.local
-  trafficPolicy:
-    tls: { mode: DISABLE }
----
-# Preserve the request target so dot segments cannot bypass the application's allow-list.
+# Path normalization is controlled solely by infra/istio.yaml. This filter
+# only disables HTTP/1 absolute-form decoding on the ingress gateway.
+# Envoy retains the absolute target as :path, then rejects its non-relative
+# path with 404 before routing (rather than turning it into a counted CSV).
+# https://www.envoyproxy.io/docs/envoy/v1.35.4/api-v3/config/core/v3/protocol.proto#config-core-v3-http1protocoloptions
 apiVersion: networking.istio.io/v1alpha3
 kind: EnvoyFilter
 metadata:
-  name: chapter-1-raw-paths
+  name: chapter-1-origin-form
   namespace: istio-system
 spec:
   workloadSelector:
@@ -69,29 +24,5 @@ spec:
           name: envoy.filters.network.http_connection_manager
           typed_config:
             "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
-            normalize_path: false
-            merge_slashes: false
-            path_with_escaped_slashes_action: KEEP_UNCHANGED
----
-apiVersion: networking.istio.io/v1alpha3
-kind: EnvoyFilter
-metadata:
-  name: chapter-1-raw-paths
-  namespace: acme
-spec:
-  configPatches:
-    - applyTo: NETWORK_FILTER
-      match:
-        context: SIDECAR_INBOUND
-        listener:
-          filterChain:
-            filter: { name: envoy.filters.network.http_connection_manager }
-      patch:
-        operation: MERGE
-        value:
-          name: envoy.filters.network.http_connection_manager
-          typed_config:
-            "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
-            normalize_path: false
-            merge_slashes: false
-            path_with_escaped_slashes_action: KEEP_UNCHANGED
+            http_protocol_options:
+              allow_absolute_url: false

@@ -1,0 +1,12 @@
+# Chapter 1 (S-01): a local Kubernetes cluster for the microservices.
+# Host port 8098 reaches the Istio ingress gateway (NodePort 30098).
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: shipping-a-button
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - containerPort: 30098
+        hostPort: 8098
+        listenAddress: "127.0.0.1"
+        protocol: TCP

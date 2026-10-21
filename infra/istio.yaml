@@ -1,0 +1,34 @@
+# Chapter 1 (S-01): a service mesh, so that mTLS handshakes may be debugged.
+# Istio's default profile (istiod + ingress gateway), trimmed for a laptop.
+# The ingress gateway is exposed on NodePort 30098, which kind maps to
+# 127.0.0.1:8098 (see kind.yaml).
+apiVersion: install.istio.io/v1alpha1
+kind: IstioOperator
+spec:
+  profile: default
+  components:
+    pilot:
+      k8s:
+        resources:
+          requests: { cpu: 100m, memory: 256Mi }
+    ingressGateways:
+      - name: istio-ingressgateway
+        enabled: true
+        k8s:
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+          service:
+            type: NodePort
+            ports:
+              - name: status-port
+                port: 15021
+                targetPort: 15021
+              - name: http2
+                port: 80
+                targetPort: 8080
+                nodePort: 30098
+  values:
+    global:
+      proxy:
+        resources:
+          requests: { cpu: 10m, memory: 64Mi }

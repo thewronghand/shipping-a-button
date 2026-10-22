@@ -107,6 +107,7 @@ export function rawCases(authority: string): RawCase[] {
     add("contract", `${target}: Expect 100-continue`, bytes(request(target, "Expect: 100-continue\r\n")), 200, delta).bodyPath = target;
     add("contract", `${target}: 150 small headers below 8192 bytes`, bytes(request(target, Array.from({ length: 150 }, (_, index) => `X-${index}: x\r\n`).join(""))), 200, delta);
     add("C-14", `${target}: version-less request line`, bytes(`GET ${target}\r\n\r\n`), 200, delta, 400, 0);
+    add("C-14", `${target}: leading empty line before HTTP/2.0`, bytes(`\r\nGET ${target} HTTP/2.0\r\nHost: ${authority}\r\n\r\n`), 400, 0);
     for (const byte of [0x80, 0xff, 0x7f]) {
       const label = `0x${byte.toString(16)}`;
       add("C-14", `${target}: ${label} in query`, bytes(request(`${target}?q=${String.fromCharCode(byte)}`)), 400, 0, 200, delta);
@@ -121,5 +122,6 @@ export function rawCases(authority: string): RawCase[] {
   add("contract", "CSV query: exactly 8192 client header bytes", bytes(request(csv + "?q=" + "x".repeat(8_192 - queryHead.length))), 200, 1);
   add("contract", "incomplete CSV headers: 408 after 5s", bytes(`GET ${csv} HTTP/1.1\r\nHost: ${authority}\r\nX-Incomplete: value`), 408, 0).timeout = true;
   for (const target of ["/missing", csv, "host.example:443"]) add("C-14", `CONNECT ${target}`, bytes(request(target, "", "CONNECT")), target.startsWith("/") ? 400 : 404, 0, 405, 0);
+  add("C-14", "OPTIONS * HTTP/1.1", bytes(request("*", "", "OPTIONS")), 404, 0, 405, 0);
   return cases;
 }

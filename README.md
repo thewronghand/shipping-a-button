@@ -177,17 +177,18 @@ Under P-2, most apparent conflicts resolve into acceptance: S-01 mandated micros
 | C-13 | S-01's Istio mesh HTTP/1 codec and S-07's permissive request parser differ for Host-less HTTP/1.1 and unrecognized method tokens. | With Istio 1.31.2 (Envoy 1.39), raw `GET /api/periods.json HTTP/1.1` and `GET /m/M001/2026-07.html HTTP/1.1` without Host: Chapter 0 **200/+0**, Chapter 1 **400/+0**. Raw `GET /m/M001/2026-07.csv HTTP/1.1` without Host: Chapter 0 **200/+1**, Chapter 1 **400/+0**. Each of `FOO` and lowercase `get`, targeting either `/m/M001/2026-07.csv` or `/missing`, over either HTTP/1.0 or HTTP/1.1 with Host: Chapter 0 **405/+0**, Chapter 1 **400/+0**. Envoy's supported HTTP/1 options provide no HTTP/1.1 default authority or custom-method admission; its `allow_custom_methods` field is hidden and marked work in progress. See [version-specific evidence](docs/architecture/chapter-1.md#where-the-mesh-changed-the-contract). HTTP/1.0 GETs with or without Host are enabled and preserve Chapter 0's status and press delta. | P-2 (1): S-01 and S-07 cannot both be satisfied literally for these request forms |
 | C-14 | S-01's mesh parser and S-07's deliberately lenient parser cannot both be reproduced literally for malformed input. | Chapter 0's parser is deliberately lenient (it reads only the request line and never parses headers); malformed input is outside the reproduced contract. Known cases are listed below. Well-formed oversized headers and unsupported HTTP versions are contract cases, not C-14 exceptions. | P-2 (1) |
 
-The required boundary is well-formed HTTP/1.x requests (RFC 9112 origin-form with a version): reproduce Chapter 0's status, statement bytes and press delta. Malformed input is not chased byte by byte; it is registered once. Existing C-11–C-13 remain registered. **Round 4 was deployed and verified on 2026-10-22: parity passed 147 cases with +21 presses.** Round-3 soak: **35 minutes, 0 non-200 / 1,236 requests, 0 Kafka evictions, 0 unmatched responses and 0 restarts**. Round-4 soak, measured resources/latency and the 200,001-user run remain outstanding.
+The required boundary is well-formed HTTP/1.x requests (RFC 9112 origin-form with a version): reproduce Chapter 0's status, statement bytes and press delta. Malformed input is not chased byte by byte; it is registered once. Existing C-11–C-13 remain registered. **Round 5 was deployed and verified on 2026-10-22: parity passed 174 cases with +22 presses; independent review PASS (0 CRITICAL / 0 HIGH).** Round-3 soak: **35 minutes, 0 non-200 / 1,236 requests, 0 Kafka evictions, 0 unmatched responses and 0 restarts**. A fresh soak, measured resources/latency and the 200,001-user run remain outstanding.
 
-**Round 5 is pending orchestrator deployment.** It rejects versions other than 1.0/1.1 before the ingress HTTP codec, ignores every upgrade token at ingress/inbound, suppresses interim 100 responses and restores the raw 8,192-byte header limit. The ingress uses 8 KiB; only inbound sidecars (24 KiB) and Node (32 KiB) reserve forwarding overhead. The streaming network guard enforces the raw byte boundary as well; no residual oversized-admission band or new well-formed exception is expected. Raw fixtures cover 8,191/8,192 (200; CSV +1) and 8,193/8,194/12,000/32,768 (400/+0), pending cluster confirmation. See [version-specific evidence and implementation](docs/architecture/chapter-1.md#round-5-ingress-envelope).
+Round 5 rejects versions other than 1.0/1.1 before the ingress HTTP codec, ignores every upgrade token at ingress/inbound, suppresses interim 100 responses and restores the raw 8,192-byte header limit. The ingress uses 8 KiB; only inbound sidecars (24 KiB) and Node (32 KiB) reserve forwarding overhead. Deployed parity confirmed 8,191/8,192 (200; CSV +1) and 8,193/8,194/12,000/32,768 (400/+0), with no residual oversized-admission band. **Round 6 is pending orchestrator deployment:** it rejects a leading empty line, isolates guard host-call failures to one connection and makes the embedded Wasm build independent of the checkout path. Its four added raw cases expect 178 cases / +22 with `--downloads 3`. See [version-specific evidence and implementation](docs/architecture/chapter-1.md#round-5-ingress-envelope).
 
 ### C-14 known cases
 
-All GET rows cover `/api/periods.json`, `/m/M001/2026-07.html` and `/m/M001/2026-07.csv` unless stated otherwise. Each cell is **status / press delta**; API and HTML have the same result. Chapter 0 expectations are checked against an unmodified temporary copy of its parser. These malformed-input rows passed round-4 deployed parity on 2026-10-22; round 5 must preserve them. Every row is represented by raw socket fixtures in `tools/raw-http.ts`, run by `tools/parity.ts`.
+All GET rows cover `/api/periods.json`, `/m/M001/2026-07.html` and `/m/M001/2026-07.csv` unless stated otherwise. Each cell is **status / press delta**; API and HTML have the same result. Chapter 0 expectations are checked against an unmodified temporary copy of its parser. Existing rows passed round-5 deployed parity on 2026-10-22; the leading-empty-line and asterisk-form rows are added in round 6 and pending deployment. Every row is represented by raw socket fixtures in `tools/raw-http.ts`, run by `tools/parity.ts`.
 
 | Request form | Chapter 0 API / HTML | Chapter 0 CSV | Chapter 1 API / HTML | Chapter 1 CSV |
 |---|---|---|---|---|
 | Version-less `GET <target>\r\n\r\n` | 400 / +0 | 400 / +0 | 200 / +0 | 200 / +1 |
+| Leading `\r\n` before `GET <target> HTTP/2.0` (error bodies may differ) | 400 / +0 | 400 / +0 | 400 / +0 | 400 / +0 |
 | Query contains byte `0x80`, `0xff` or DEL (`0x7f`) | 200 / +0 | 200 / +1 | 400 / +0 | 400 / +0 |
 | Path contains byte `0x80`, `0xff` or DEL (`0x7f`) | 404 / +0 | 404 / +0 | 400 / +0 | 400 / +0 |
 | Header line without a colon | 200 / +0 | 200 / +1 | 400 / +0 | 400 / +0 |
@@ -195,13 +196,14 @@ All GET rows cover `/api/periods.json`, `/m/M001/2026-07.html` and `/m/M001/2026
 | `Content-Length: 0` with `Transfer-Encoding: chunked` | 200 / +0 | 200 / +1 | 400 / +0 | 400 / +0 |
 | Target without a leading slash | 404 / +0 | 404 / +0 | 400 / +0 | 400 / +0 |
 
-| CONNECT request form | Chapter 0 | Chapter 1 |
+| Other request form | Chapter 0 | Chapter 1 |
 |---|---|---|
 | `CONNECT /missing HTTP/1.1` | 405 / +0 | 400 / +0 |
 | `CONNECT /m/M001/2026-07.csv HTTP/1.1` | 405 / +0 | 400 / +0 |
 | `CONNECT host.example:443 HTTP/1.1` | 405 / +0 | 404 / +0 |
+| Asterisk-form `OPTIONS * HTTP/1.1` | 405 / +0 | 404 / +0 |
 
-Envoy's supported [`accept_http_10`](https://www.envoyproxy.io/docs/envoy/v1.39.0/api-v3/config/core/v3/protocol.proto#config-core-v3-http1protocoloptions) accepts HTTP/1.0 and version-less input together. Round 5's raw guard rejects explicit unsupported versions while leaving the registered version-less form unchanged. Its CSV remains a press, as recorded above. The round-4 oversized-header rows were misclassified and are removed from C-14: they are well-formed contract inputs, now expected to return 400/+0 above 8,192 bytes. There is no new P-2 exception for sizes or versions; deployment must verify the fix.
+Envoy's supported [`accept_http_10`](https://www.envoyproxy.io/docs/envoy/v1.39.0/api-v3/config/core/v3/protocol.proto#config-core-v3-http1protocoloptions) accepts HTTP/1.0 and version-less input together. Round 5's raw guard rejects explicit unsupported versions while leaving the registered version-less form unchanged. Its CSV remains a press, as recorded above. The round-4 oversized-header rows were misclassified and are removed from C-14: they are well-formed contract inputs returning 400/+0 above 8,192 bytes. Round-5 deployed parity verified these size and version expectations; no new P-2 exception is registered for them.
 
 ## 7. Projected Complexity Cascade
 
@@ -250,7 +252,7 @@ Chapters are delivered sequentially; each builds on the last. Each chapter is ti
 | Ch | Title | Stakeholders | Status | Report |
 |---|---|---|---|---|
 | 0 | Baseline | S-07 | ✅ Shipped (frozen) | [PDR-000](docs/chapters/00-baseline.md) |
-| 1 | Architecture | S-01 | In progress: round 4 deployed 2026-10-22 (147 parity cases, +21); round 5 pending deployment | [Architecture record](docs/architecture/chapter-1.md) |
+| 1 | Architecture | S-01 | In progress: round 5 deployed and verified 2026-10-22 (174 parity cases, +22; independent review PASS); round 6 pending deployment | [Architecture record](docs/architecture/chapter-1.md) |
 | 2 | Stack & Runtime | S-02 | Not started | — |
 | 3 | Maintenance | S-03, S-04 | Not started | — |
 | 4 | Build | S-05 | Not started | — |

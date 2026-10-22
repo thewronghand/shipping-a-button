@@ -255,6 +255,7 @@ async function main(): Promise<void> {
     await waitForCounter();
     console.log(`CASE ${scenario.group} ${scenario.name}: ${scenario.status}, +${scenario.delta}; Chapter 0 ${scenario.baselineStatus}, +${scenario.baselineDelta}.`);
   }
+  console.log(`PASS: ${additionalCases.length} raw contract/C-14 cases matched their expected statuses and press deltas.`);
 
   for (const path of ["/M/M001/2026-07.csv", "/m/m001/2026-07.csv", "/m/M001/2026-07.CSV", "/m/M001/2026-07.csv/", "/m/M999/2026-07.csv", "/m/M001/2026-13.csv", "/m/M001/./2026-07.csv", "/m/M001/../M001/2026-07.csv", "/m//M001/2026-07.csv", "/m%2fM001/2026-07.csv", "/m%2FM001/2026-07.csv", "/m%5cM001/2026-07.csv", "/healthz", "/readyz"]) {
     assert.equal((await rawStatus(base, path)).status, 404, path);

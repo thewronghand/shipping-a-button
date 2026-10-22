@@ -19,7 +19,7 @@ test("raw fixtures measure client bytes, preserve forbidden bytes and partition 
     if (byte) assert.ok(scenario.request.includes(Number(byte[1])), scenario.name);
   }
   assert.equal(cases.filter((scenario) => scenario.group === "contract").length, 57);
-  assert.equal(cases.filter((scenario) => scenario.group === "C-14").length, 42);
+  assert.equal(cases.filter((scenario) => scenario.group === "C-14").length, 46);
   assert.equal(cases.reduce((total, scenario) => total + scenario.delta, 0), 14);
   assert.equal(cases.filter((scenario) => scenario.bodyPath !== undefined).length, 9);
   assert.ok(cases.filter((scenario) => scenario.group === "C-14").every((scenario) => !/client header bytes/.test(scenario.name)));

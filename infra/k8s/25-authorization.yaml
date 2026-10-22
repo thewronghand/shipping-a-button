@@ -1,0 +1,116 @@
+# Empty ALLOW policies deny every inbound request unless an explicit rule below
+# admits the authenticated caller and destination port. Kubelet probes are
+# rewritten to the local Istio agent; they need no unauthenticated exception.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: default-deny, namespace: acme-data }
+spec: {}
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: default-deny, namespace: acme }
+spec: {}
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: kafka-callers, namespace: acme-data }
+spec:
+  selector:
+    matchLabels: { app: kafka }
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/acme/sa/ingest
+              - cluster.local/ns/acme/sa/hierarchy
+              - cluster.local/ns/acme/sa/settlement
+              - cluster.local/ns/acme/sa/counter
+              - cluster.local/ns/acme/sa/button
+              - cluster.local/ns/acme/sa/interactions
+              - cluster.local/ns/acme/sa/portal
+      to:
+        - operation: { ports: ["9092"] }
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: neo4j-callers, namespace: acme-data }
+spec:
+  selector:
+    matchLabels: { app: neo4j }
+  action: ALLOW
+  rules:
+    - from:
+        - source: { principals: [cluster.local/ns/acme/sa/hierarchy] }
+      to:
+        - operation: { ports: ["7687"] }
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: dgraph-callers, namespace: acme-data }
+spec:
+  selector:
+    matchLabels: { app: dgraph }
+  action: ALLOW
+  rules:
+    - from:
+        - source: { principals: [cluster.local/ns/acme/sa/hierarchy] }
+      to:
+        - operation: { ports: ["8080"] }
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: hierarchy-callers, namespace: acme }
+spec:
+  selector:
+    matchLabels: { app: hierarchy }
+  action: ALLOW
+  rules:
+    - from:
+        - source: { principals: [cluster.local/ns/acme/sa/portal] }
+      to:
+        - operation: { ports: ["8080", "8081"] }
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: settlement-callers, namespace: acme }
+spec:
+  selector:
+    matchLabels: { app: settlement }
+  action: ALLOW
+  rules:
+    - from:
+        - source: { principals: [cluster.local/ns/acme/sa/portal] }
+      to:
+        - operation: { ports: ["8080", "8081"] }
+    - from:
+        - source: { principals: [cluster.local/ns/acme/sa/button] }
+      to:
+        - operation: { ports: ["8080"] }
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: counter-callers, namespace: acme }
+spec:
+  selector:
+    matchLabels: { app: counter }
+  action: ALLOW
+  rules:
+    - from:
+        - source: { principals: [cluster.local/ns/acme/sa/portal] }
+      to:
+        - operation: { ports: ["8080", "8081"] }
+---
+# The gateway's dedicated account is supplied by the pinned Istio profile.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: public-callers, namespace: acme }
+spec:
+  selector:
+    matchLabels: { public: "true" }
+  action: ALLOW
+  rules:
+    - from:
+        - source: { principals: [cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account] }
+      to:
+        - operation: { ports: ["8080"] }

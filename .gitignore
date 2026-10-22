@@ -12,3 +12,6 @@ baseline/data/
 baseline/out/
 baseline/logs/
 baseline/.build.lock
+
+# Chapter 1 dependencies
+node_modules/

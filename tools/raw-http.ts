@@ -1,0 +1,129 @@
+import { connect } from "node:net";
+
+export interface RawCase {
+  name: string;
+  group: "contract" | "C-14";
+  request: Buffer;
+  status: number;
+  delta: number;
+  baselineStatus: number;
+  baselineDelta: number;
+  followups?: Buffer[];
+  timeout?: boolean;
+  bodyPath?: string;
+}
+
+export interface RawResponse { status: number; headers: string; body: Buffer }
+
+export function parseResponses(bytes: Buffer): RawResponse[] {
+  const responses: RawResponse[] = [];
+  let position = 0;
+  while (position < bytes.length) {
+    const boundary = bytes.indexOf("\r\n\r\n", position);
+    if (boundary < 0) break;
+    const headers = bytes.toString("latin1", position, boundary);
+    const status = /^HTTP\/1\.[01] (\d{3}) /.exec(headers);
+    const length = /^content-length:\s*(\d+)\s*$/im.exec(headers);
+    if (!status || !length) throw new Error("Raw parity requires a framed HTTP/1.x response with Content-Length");
+    const end = boundary + 4 + Number(length[1]);
+    if (end > bytes.length) break;
+    responses.push({ status: Number(status[1]), headers, body: bytes.subarray(boundary + 4, end) });
+    position = end;
+  }
+  return responses;
+}
+
+export async function rawSocketCase(base: string, scenario: RawCase): Promise<{ responses: RawResponse[]; elapsed: number }> {
+  const url = new URL(base);
+  if (url.protocol !== "http:") throw new Error("Raw parity requires a direct HTTP ingress URL");
+  return new Promise((resolve, reject) => {
+    const socket = connect({ host: url.hostname, port: Number(url.port || 80) });
+    const chunks: Buffer[] = [];
+    let sent = 0;
+    let started = 0;
+    let failure: Error | undefined;
+    socket.setTimeout(scenario.timeout ? 8_000 : 15_000, () => {
+      failure = new Error(`Raw socket timed out: ${scenario.name}`);
+      socket.destroy();
+    });
+    socket.once("connect", () => { started = Date.now(); socket.write(scenario.request); });
+    socket.on("data", (chunk: Buffer) => {
+      chunks.push(chunk);
+      try {
+        // A sequential keep-alive client attempts its next request only after
+        // reading the complete preceding response. Closing must stop the chain.
+        const completed = parseResponses(Buffer.concat(chunks)).length;
+        if (scenario.followups && completed > sent && sent < scenario.followups.length && !socket.destroyed) {
+          socket.write(scenario.followups[sent++]);
+        }
+      } catch (error: unknown) { failure = error instanceof Error ? error : new Error(String(error)); socket.destroy(); }
+    });
+    socket.on("error", (error: NodeJS.ErrnoException) => {
+      // A peer may reset after delivering its first response while discarding
+      // the next keep-alive write. Its completed response is still observable.
+      if (error.code !== "ECONNRESET" && error.code !== "EPIPE") failure = error;
+    });
+    socket.once("close", () => {
+      if (failure) { reject(failure); return; }
+      try {
+        const bytes = Buffer.concat(chunks);
+        const responses = parseResponses(bytes);
+        const framedLength = responses.reduce((total, response) => total + Buffer.byteLength(response.headers, "latin1") + 4 + response.body.length, 0);
+        if (responses.length === 0 || framedLength !== bytes.length) throw new Error(`Incomplete raw response: ${scenario.name}`);
+        resolve({ responses, elapsed: Date.now() - started });
+      } catch (error: unknown) { reject(error); }
+    });
+  });
+}
+
+export function rawCases(authority: string): RawCase[] {
+  const cases: RawCase[] = [];
+  const paths = ["/api/periods.json", "/m/M001/2026-07.html", "/m/M001/2026-07.csv"];
+  const csv = paths[2];
+  const bytes = (text: string): Buffer => Buffer.from(text, "latin1");
+  const request = (target: string, headers = "", method = "GET"): string => `${method} ${target} HTTP/1.1\r\nHost: ${authority}\r\n${headers}\r\n`;
+  const sized = (target: string, size: number): Buffer => {
+    const head = request(target, "X-Pad: \r\n");
+    if (head.length > size) throw new Error("Authority exceeds raw header fixture size");
+    return bytes(request(target, `X-Pad: ${"x".repeat(size - head.length)}\r\n`));
+  };
+  const add = (group: RawCase["group"], name: string, wire: Buffer, status: number, delta: number, baselineStatus = status, baselineDelta = delta): RawCase => {
+    const scenario = { group, name, request: wire, status, delta, baselineStatus, baselineDelta };
+    cases.push(scenario);
+    return scenario;
+  };
+  for (const version of ["1.0", "1.1"]) {
+    const wire = bytes(`GET ${csv} HTTP/${version}\r\nHost: ${authority}\r\nConnection: keep-alive\r\n\r\n`);
+    add("contract", `HTTP/${version} three pipelined CSV requests`, Buffer.concat([wire, wire, wire]), 200, 1);
+    add("contract", `HTTP/${version} three sequential keep-alive CSV attempts`, wire, 200, 1).followups = [wire, wire];
+  }
+  for (const target of paths) {
+    const delta = target === csv ? 1 : 0;
+    for (const size of [7_851, 7_852, 8_191, 8_192]) add("contract", `${target}: ${size} client header bytes`, sized(target, size), 200, delta);
+    for (const size of [8_193, 8_194, 12_000, 32_768]) add("contract", `${target}: ${size} client header bytes`, sized(target, size), 400, 0);
+    for (const version of ["1.2", "1.9", "2.0", "0.9"]) add("contract", `${target}: unsupported HTTP/${version}`, bytes(`GET ${target} HTTP/${version}\r\nHost: ${authority}\r\n\r\n`), 400, 0);
+    add("contract", `${target}: unsupported HTTP/1.2 without Host`, bytes(`GET ${target} HTTP/1.2\r\n\r\n`), 400, 0);
+    for (const token of ["websocket", "foo"]) add("contract", `${target}: Upgrade ${token}`, bytes(request(target, `Connection: Upgrade\r\nUpgrade: ${token}\r\n`)), 200, delta).bodyPath = target;
+    add("contract", `${target}: Expect 100-continue`, bytes(request(target, "Expect: 100-continue\r\n")), 200, delta).bodyPath = target;
+    add("contract", `${target}: 150 small headers below 8192 bytes`, bytes(request(target, Array.from({ length: 150 }, (_, index) => `X-${index}: x\r\n`).join(""))), 200, delta);
+    add("C-14", `${target}: version-less request line`, bytes(`GET ${target}\r\n\r\n`), 200, delta, 400, 0);
+    add("C-14", `${target}: leading empty line before HTTP/2.0`, bytes(`\r\nGET ${target} HTTP/2.0\r\nHost: ${authority}\r\n\r\n`), 400, 0);
+    // Same outcome as Chapter 0 (400/+0) for supported versions too; guards against a regression to Envoy's skip-leading-CRLF behaviour.
+    for (const version of ["1.0", "1.1"]) for (const [label, eol] of [["CRLF", "\r\n"], ["LF", "\n"]]) add("C-14", `${target}: leading ${label} before HTTP/${version}`, bytes(`${eol}GET ${target} HTTP/${version}\r\nHost: ${authority}\r\n\r\n`), 400, 0);
+    for (const byte of [0x80, 0xff, 0x7f]) {
+      const label = `0x${byte.toString(16)}`;
+      add("C-14", `${target}: ${label} in query`, bytes(request(`${target}?q=${String.fromCharCode(byte)}`)), 400, 0, 200, delta);
+      add("C-14", `${target}: ${label} in path`, bytes(request(`${target}${String.fromCharCode(byte)}`)), 400, 0, 404, 0);
+    }
+    add("C-14", `${target}: header without colon`, bytes(request(target, "X-Broken\r\n")), 400, 0, 200, delta);
+    for (const byte of [0x00, 0x01, 0x7f]) add("C-14", `${target}: control 0x${byte.toString(16).padStart(2, "0")} in header`, bytes(request(target, `X-Control: a${String.fromCharCode(byte)}b\r\n`)), 400, 0, 200, delta);
+    add("C-14", `${target}: Content-Length with Transfer-Encoding`, bytes(request(target, "Content-Length: 0\r\nTransfer-Encoding: chunked\r\n") + "0\r\n\r\n"), 400, 0, 200, delta);
+    add("C-14", `${target}: target without leading slash`, bytes(request(target.slice(1))), 400, 0, 404, 0);
+  }
+  const queryHead = request(csv + "?q=");
+  add("contract", "CSV query: exactly 8192 client header bytes", bytes(request(csv + "?q=" + "x".repeat(8_192 - queryHead.length))), 200, 1);
+  add("contract", "incomplete CSV headers: 408 after 5s", bytes(`GET ${csv} HTTP/1.1\r\nHost: ${authority}\r\nX-Incomplete: value`), 408, 0).timeout = true;
+  for (const target of ["/missing", csv, "host.example:443"]) add("C-14", `CONNECT ${target}`, bytes(request(target, "", "CONNECT")), target.startsWith("/") ? 400 : 404, 0, 405, 0);
+  add("C-14", "OPTIONS * HTTP/1.1", bytes(request("*", "", "OPTIONS")), 404, 0, 405, 0);
+  return cases;
+}

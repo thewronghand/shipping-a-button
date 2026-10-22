@@ -1,0 +1,59 @@
+# Chapter 1 (S-01): a service mesh, so that mTLS handshakes may be debugged.
+# Istio's default profile (istiod + ingress gateway), trimmed for a laptop.
+# The ingress gateway is exposed on NodePort 30098, which kind maps to
+# 127.0.0.1:8098 (see kind.yaml).
+apiVersion: install.istio.io/v1alpha1
+kind: IstioOperator
+spec:
+  profile: default
+  components:
+    pilot:
+      k8s:
+        replicaCount: 1
+        hpaSpec: { minReplicas: 1, maxReplicas: 1 }
+        resources:
+          requests: { cpu: 100m, memory: 256Mi }
+          limits: { cpu: 300m, memory: 512Mi }
+    ingressGateways:
+      - name: istio-ingressgateway
+        enabled: true
+        k8s:
+          replicaCount: 1
+          hpaSpec: { minReplicas: 1, maxReplicas: 1 }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { cpu: 200m, memory: 256Mi }
+          service:
+            type: NodePort
+            ports:
+              - name: status-port
+                port: 15021
+                targetPort: 15021
+              - name: http2
+                port: 80
+                targetPort: 8080
+                nodePort: 30098
+  meshConfig:
+    # Istio normalises request paths by default (BASE: RFC 3986 dot-segment
+    # removal), so /m/M001/./2026-07.csv would reach the button as
+    # /m/M001/2026-07.csv, be answered 200 and counted as a press. Chapter 0
+    # answers 404 for it. Turn normalisation off so routing sees raw paths.
+    pathNormalization:
+      normalization: NONE
+    defaultConfig:
+      holdApplicationUntilProxyStarts: true
+      runtimeValues:
+        # Istio otherwise overrides Envoy's default rejection with fragment
+        # stripping, independently of pathNormalization (README C-12).
+        envoy.reloadable_features.http_reject_path_with_fragment: "true"
+  values:
+    pilot:
+      image: docker.io/istio/pilot:1.31.2@sha256:cc1376dfd15b82c2e1a5dae72c3064503391bc20969805c7901ed823dad94e94
+    global:
+      proxy_init:
+        image: docker.io/istio/proxyv2:1.31.2@sha256:de2028fe8f4cd36231f1a903218800f1ea2bdda7b8de49fb602d0bb399598256
+      proxy:
+        image: docker.io/istio/proxyv2:1.31.2@sha256:de2028fe8f4cd36231f1a903218800f1ea2bdda7b8de49fb602d0bb399598256
+        resources:
+          requests: { cpu: 10m, memory: 64Mi }
+          limits: { cpu: 100m, memory: 128Mi }

@@ -1,0 +1,197 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+repository_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$repository_dir"
+context=kind-shipping-a-button
+cluster=shipping-a-button
+k() { kubectl --context "$context" "$@"; }
+
+# Every timeout (including Istio, PVC migration and Jobs) reaches this trap.
+# Show pod identity/status, current/previous logs and scheduling/probe events.
+diagnostics() {
+  local namespace=$1 pod container
+  k --request-timeout=10s -n "$namespace" get pods -o wide >&2 || return 0
+  for pod in $(k --request-timeout=10s -n "$namespace" get pods -o name); do
+    k --request-timeout=10s -n "$namespace" describe "$pod" >&2 || true
+    for container in $(k --request-timeout=10s -n "$namespace" get "$pod" -o 'jsonpath={.spec.initContainers[*].name} {.spec.containers[*].name}'); do
+      k --request-timeout=10s -n "$namespace" logs "$pod" -c "$container" --tail=80 --timestamps >&2 || true
+      k --request-timeout=10s -n "$namespace" logs "$pod" -c "$container" --previous --tail=80 --timestamps >&2 || true
+    done
+    k --request-timeout=10s -n "$namespace" get events --field-selector "involvedObject.name=${pod#pod/}" --sort-by=.metadata.creationTimestamp >&2 || true
+  done
+}
+failed() {
+  trap - ERR
+  set +e
+  echo "Bootstrap failed at line $1: $2" >&2
+  for namespace in istio-system acme-data acme; do diagnostics "$namespace"; done
+  exit 1
+}
+trap 'failed "$LINENO" "$BASH_COMMAND"' ERR
+
+for tool in perl node npm docker kind kubectl istioctl; do command -v "$tool" >/dev/null; done
+[[ $(node -p 'process.versions.node.split(".")[0]') == 24 ]] || { echo 'Node 24 is required' >&2; exit 1; }
+
+assert_istio_version() {
+  node --input-type=module -e '
+    import { readFileSync } from "node:fs";
+    import assert from "node:assert/strict";
+    const version = JSON.parse(readFileSync(0, "utf8"));
+    const supported = (value) => value === "1.31.2";
+    assert.ok(supported(version.clientVersion?.version), "istioctl client must be exactly 1.31.2");
+    if (["mesh", "proxies"].includes(process.argv[1])) {
+      assert.ok(Array.isArray(version.meshVersion) && version.meshVersion.length > 0, "No Istio control plane reported");
+      for (const component of version.meshVersion) {
+        assert.ok(supported(component.Info?.version), "Every Istio control plane must be exactly 1.31.2");
+      }
+    }
+    if (process.argv[1] === "proxies") {
+      assert.ok(Array.isArray(version.dataPlaneVersion) && version.dataPlaneVersion.length >= 10, "Expected ingress, three store and six application proxies");
+      for (const proxy of version.dataPlaneVersion) {
+        assert.ok(supported(proxy.IstioVersion), `Proxy ${proxy.ID} must be exactly 1.31.2`);
+      }
+      const ids = version.dataPlaneVersion.map((proxy) => proxy.ID);
+      for (const store of ["kafka", "neo4j", "dgraph"]) assert.ok(ids.includes(`${store}-0.acme-data`), `Missing ${store} proxy`);
+      for (const service of ["hierarchy", "settlement", "button", "counter", "interactions", "portal", "istio-ingressgateway"]) {
+        const namespace = service === "istio-ingressgateway" ? "istio-system" : "acme";
+        assert.ok(ids.some((id) => id.startsWith(`${service}-`) && id.endsWith(`.${namespace}`)), `Missing ${service} proxy`);
+      }
+    }
+  ' "$1"
+}
+istioctl version --remote=false --output=json | assert_istio_version client
+
+perl baseline/button.pl generate
+node --input-type=module <<'JS'
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+const actual = ['merchants.csv', 'transactions.csv'].map((file) =>
+  `${createHash('sha256').update(readFileSync(`baseline/data/${file}`)).digest('hex')}  data/${file}\n`).join('');
+assert.equal(actual, readFileSync('golden/data.sha256', 'utf8'), 'Generated data differs from golden');
+JS
+(cd services && npm ci --no-audit --no-fund && npm test && npx tsc --noEmit)
+
+# A fresh machine needs only the listed tools and a running Docker daemon.
+cluster_present=false
+clusters=$(kind get clusters)
+while IFS= read -r existing; do
+  if [[ "$existing" == "$cluster" ]]; then cluster_present=true; fi
+done <<< "$clusters"
+if [[ "$cluster_present" == false ]]; then
+  kind_node_image=kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
+  docker pull "$kind_node_image"
+  kind create cluster --config infra/kind.yaml --image "$kind_node_image"
+fi
+# Check an existing control plane before install can mutate it. A fresh cluster
+# has none; check the newly installed plane before the first kubectl apply.
+control_planes=$(k -n istio-system get deployments -l app=istiod -o name)
+if [[ -n "$control_planes" ]]; then
+  istioctl version --context "$context" --output=json | assert_istio_version mesh
+fi
+istioctl install --context "$context" --skip-confirmation -f infra/istio.yaml
+k -n istio-system rollout status deployment/istiod --timeout=300s
+istioctl version --context "$context" --output=json | assert_istio_version mesh
+k apply -f infra/mtls.yaml
+# runtimeValues are bootstrap settings; restart an existing gateway to pick up
+# fragment rejection as well as any new resource settings.
+k -n istio-system rollout restart deployment/istio-ingressgateway
+for deployment in istiod istio-ingressgateway; do
+  k -n istio-system rollout status "deployment/$deployment" --timeout=300s
+done
+
+# Docker 29's containerd store may hold just the host platform's layers.
+# Import without kind load's --all-platforms (O-1).
+load_image() {
+  docker save "$1" | docker exec --privileged -i "$cluster-control-plane" \
+    ctr --namespace=k8s.io images import --snapshotter=overlayfs - >/dev/null
+}
+for image in docker.io/istio/pilot:1.31.2@sha256:cc1376dfd15b82c2e1a5dae72c3064503391bc20969805c7901ed823dad94e94 docker.io/istio/proxyv2:1.31.2@sha256:de2028fe8f4cd36231f1a903218800f1ea2bdda7b8de49fb602d0bb399598256 docker.io/apache/kafka:3.9.1@sha256:4ceccc577f03f51f6af8dbfda55194d0d892f4fa7913ffbded567ce3895622ed docker.io/library/neo4j:5.26-community@sha256:eaee4488d580749ce332bd028f5be3917edf91f562d76c5443a51c08ec347b1f docker.io/dgraph/standalone:v23.1.1@sha256:6528847c4a9cb94c3329d798ced4da5d5cfd38cd0d39f84ab66f845391456054; do
+  docker pull "$image"
+  # Pull the original registry manifest into kind too. Docker-save archives
+  # can rewrite manifest/index metadata and cannot preserve a registry pin.
+  registry_repository=${image%@*}
+  registry_pin="${registry_repository%:*}@${image#*@}"
+  docker exec --privileged "$cluster-control-plane" ctr --namespace=k8s.io images pull "$registry_pin"
+done
+docker pull node:24.11.1-slim@sha256:48abc13a19400ca3985071e287bd405a1d99306770eb81d61202fb6b65cf0b57
+for service in ingest hierarchy settlement button counter interactions portal; do
+  target=service
+  [[ "$service" != ingest ]] || target=ingest
+  docker build --build-arg "SERVICE=$service" --target "$target" -f services/Dockerfile -t "acme/$service:chapter-1" .
+  load_image "acme/$service:chapter-1"
+done
+
+k apply -f infra/k8s/00-namespaces.yaml
+k apply -f infra/k8s/05-identities.yaml
+k apply -f infra/k8s/25-authorization.yaml
+# Remove objects that a plain kubectl apply would leave from round 1. Auto
+# mTLS plus the mesh-wide STRICT policy now protect both namespaces.
+k -n acme delete destinationrule chapter-1-services chapter-1-kafka chapter-1-neo4j chapter-1-dgraph --ignore-not-found
+k -n acme delete peerauthentication chapter-1-strict --ignore-not-found
+for namespace in acme istio-system; do
+  k -n "$namespace" delete envoyfilter chapter-1-raw-paths --ignore-not-found
+done
+k apply -f infra/k8s/20-mesh.yaml
+
+# StatefulSet claim templates and a Service's clusterIP are immutable. Upgrade
+# Kafka without deleting history; kind's local-path provisioner cannot expand
+# a bound claim in place. The copy Job is local disk I/O and has no network.
+claim=$(k -n acme-data get statefulset kafka --ignore-not-found -o 'jsonpath={.spec.volumeClaimTemplates[0].metadata.name}')
+legacy=$(k -n acme-data get pvc data-kafka-0 --ignore-not-found -o name)
+if [[ "$claim" != log && -n "$legacy" ]]; then
+  if [[ -n "$claim" ]]; then
+    k -n acme-data scale statefulset kafka --replicas=0
+    if [[ -n $(k -n acme-data get pod kafka-0 --ignore-not-found -o name) ]]; then
+      k -n acme-data wait --for=delete pod/kafka-0 --timeout=300s
+    fi
+  fi
+  k -n acme-data delete job kafka-volume-migration --ignore-not-found --wait=true
+  k apply -f infra/k8s/15-kafka-volume-migration.yaml
+  k -n acme-data wait --for=condition=complete job/kafka-volume-migration --timeout=600s
+  k -n acme-data delete job kafka-volume-migration --wait=true
+fi
+if [[ -n "$claim" && "$claim" != log ]]; then
+  k -n acme-data delete statefulset kafka --cascade=orphan --wait=true
+fi
+cluster_ip=$(k -n acme-data get service kafka --ignore-not-found -o 'jsonpath={.spec.clusterIP}')
+if [[ -n "$cluster_ip" && "$cluster_ip" != None ]]; then
+  k -n acme-data delete service kafka --wait=true
+fi
+k apply -f infra/k8s/10-data.yaml
+for store in kafka neo4j dgraph; do
+  generation=$(k -n acme-data get "statefulset/$store" -o 'jsonpath={.metadata.generation}')
+  k -n acme-data wait "statefulset/$store" --for="jsonpath={.status.observedGeneration}=$generation" --timeout=60s
+  desired=$(k -n acme-data get "statefulset/$store" -o 'jsonpath={.status.updateRevision}')
+  current=$(k -n acme-data get "pod/$store-0" --ignore-not-found -o 'jsonpath={.metadata.labels.controller-revision-hash}')
+  if [[ -n "$current" && "$current" != "$desired" ]]; then
+    # OrderedReady can wait forever on the old crash-looping revision (O-2).
+    k -n acme-data delete "pod/$store-0" --ignore-not-found --wait=true
+  fi
+  k -n acme-data rollout status "statefulset/$store" --timeout=600s
+done
+# A StatefulSet's application template may be unchanged while its injected
+# proxy image changed. Recreate only pods still running a different proxy pin.
+proxy_image=docker.io/istio/proxyv2:1.31.2@sha256:de2028fe8f4cd36231f1a903218800f1ea2bdda7b8de49fb602d0bb399598256
+for store in kafka neo4j dgraph; do
+  current_proxy=$(k -n acme-data get "pod/$store-0" -o 'jsonpath={.spec.containers[?(@.name=="istio-proxy")].image}{.spec.initContainers[?(@.name=="istio-proxy")].image}')
+  if [[ "$current_proxy" != "$proxy_image" ]]; then
+    k -n acme-data delete "pod/$store-0" --wait=true
+    k -n acme-data rollout status "statefulset/$store" --timeout=600s
+  fi
+done
+
+# The Job validates existing input counts before writing on every repeat up.
+k -n acme delete job ingest --ignore-not-found --wait=true
+k apply -f infra/k8s/30-ingest.yaml
+k -n acme wait --for=condition=complete job/ingest --timeout=600s
+k apply -f infra/k8s/40-services.yaml
+# Fixed local tags require fresh Pods after an image rebuild.
+k -n acme rollout restart deployment/hierarchy deployment/settlement deployment/button deployment/counter deployment/interactions deployment/portal
+for service in hierarchy settlement button counter interactions portal; do
+  k -n acme rollout status "deployment/$service" --timeout=600s
+done
+k apply -f infra/k8s/50-ingress.yaml
+istioctl version --context "$context" --output=json | assert_istio_version proxies
+echo 'Chapter 1 ready: http://127.0.0.1:8098/'

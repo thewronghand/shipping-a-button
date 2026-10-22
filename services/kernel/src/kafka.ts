@@ -14,7 +14,8 @@ export function kafkaClient(name: string): InstanceType<typeof Kafka> {
   return new Kafka({
     clientId: name,
     brokers: (process.env.KAFKA_BROKERS ?? "kafka.acme-data.svc.cluster.local:9092").split(","),
-    logLevel: logLevel.WARN, requestTimeout: 5_000,
+    // One-second fetch waits leave 29 seconds for broker work and two sidecars.
+    logLevel: logLevel.WARN, requestTimeout: 30_000,
     retry: { retries: 10, initialRetryTime: 300, maxRetryTime: 5_000 },
   });
 }
@@ -71,6 +72,15 @@ export function idempotentProducer(name: string): Producer {
   });
 }
 
+export async function publishEvent(producer: Pick<Producer, "send">, topic: Topic, event: Event, key?: string, recover: () => Promise<unknown> = async () => {}): Promise<void> {
+  // Freeze the wire value before retrying, including across producer sessions.
+  const message = { key: key ?? event.event_id, value: JSON.stringify(event) };
+  await retryKafka(async () => {
+    try { await producer.send({ topic, acks: -1, messages: [message] }); }
+    catch (error: unknown) { await recover(); throw error; }
+  }, `${event.type} publish`);
+}
+
 export async function publisher(name: string): Promise<{
   ready: () => boolean;
   publish: (topic: Topic, event: Event, key?: string) => Promise<void>;
@@ -98,11 +108,7 @@ export async function publisher(name: string): Promise<{
   return {
     ready: () => connected && Date.now() - healthyAt <= healthMaxAge,
     publish: async (topic, event, key) => {
-      // Keep the same producer session and event ID throughout retries.
-      await retryKafka(async () => {
-        try { await producer.send({ topic, acks: -1, messages: [{ key: key ?? event.event_id, value: JSON.stringify(event) }] }); }
-        catch (error: unknown) { healthyAt = 0; await ensureTopics(admin, false); throw error; }
-      }, `${name} publish`);
+      await publishEvent(producer, topic, event, key, async () => { healthyAt = 0; await ensureTopics(admin, false); });
     },
     stop: async () => { abort.abort(); await monitor; await producer.disconnect(); await admin.disconnect(); },
   };
@@ -123,16 +129,25 @@ export async function startProjection(name: string, sourceTopics: readonly Topic
     return offsets;
   }, `${name} startup`);
   const progress = new ReplayProgress(startup, inputCounts);
-  // A fresh group starts at zero; per-partition positions skip repeated offsets.
+  // Every group assignment starts a verified replay, even KafkaJS-internal joins.
   const consumer = kafka.consumer({
     groupId: `${name}-${randomUUID()}`, allowAutoTopicCreation: false,
-    sessionTimeout: 30_000, maxBytesPerPartition: 1_048_576,
+    sessionTimeout: 60_000, maxWaitTimeInMs: 1_000, maxBytesPerPartition: 1_048_576,
     retry: { retries: 10, maxRetryTime: 5_000, restartOnFailure: async () => false },
   });
   let needsRestart = true;
   let applyingFailed = false;
   let healthyAt = 0;
-  consumer.on(consumer.events.GROUP_JOIN, () => { progress.joined = true; });
+  consumer.on(consumer.events.REBALANCING, () => { progress.joined = false; });
+  consumer.on(consumer.events.GROUP_JOIN, () => {
+    try { progress.groupJoined((topic, offset) => consumer.seek({ topic, partition: 0, offset })); }
+    catch (error: unknown) {
+      progress.failure = String(error);
+      progress.joined = false;
+      needsRestart = true;
+      console.error("Projection re-join failed", error);
+    }
+  });
   consumer.on(consumer.events.CRASH, (event) => {
     progress.failure = String(event.payload.error);
     progress.joined = false;
@@ -156,10 +171,8 @@ export async function startProjection(name: string, sourceTopics: readonly Topic
           progress.checkEnd(topic, await endOffset(admin, topic), appliedBeforeRequest);
         }
         if (needsRestart) {
+          progress.joined = false;
           await consumer.disconnect();
-          // Topic deletion cannot restore lost history. Refuse to bless a log
-          // shorter than the already applied prefix while retrying recovery.
-          progress.beginReplay();
           await consumer.connect();
           await consumer.subscribe({ topics: [...sourceTopics], fromBeginning: true });
           needsRestart = false;
@@ -168,7 +181,7 @@ export async function startProjection(name: string, sourceTopics: readonly Topic
             autoCommit: false, eachBatchAutoResolve: false, partitionsConsumedConcurrently: 1,
             eachBatch: async ({ batch, resolveOffset, heartbeat, isRunning, isStale }) => {
               for (const message of batch.messages) {
-                if (!isRunning() || isStale()) return;
+                if (!isRunning() || isStale() || !progress.joined) return;
                 const offset = BigInt(message.offset);
                 if (message.value === null) { applyingFailed = true; throw new Error("Event store contains a tombstone"); }
                 if (progress.shouldApply(batch.topic, offset, message.value)) {

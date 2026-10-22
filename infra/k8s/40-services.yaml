@@ -24,6 +24,7 @@ spec:
         sidecar.istio.io/proxyMemory: "64Mi"
         sidecar.istio.io/proxyMemoryLimit: "128Mi"
     spec:
+      serviceAccountName: hierarchy
       terminationGracePeriodSeconds: 30
       containers:
         - name: hierarchy
@@ -70,6 +71,7 @@ spec:
         sidecar.istio.io/proxyMemory: "64Mi"
         sidecar.istio.io/proxyMemoryLimit: "128Mi"
     spec:
+      serviceAccountName: settlement
       terminationGracePeriodSeconds: 30
       containers:
         - name: settlement
@@ -107,7 +109,7 @@ spec:
     matchLabels: { app: button }
   template:
     metadata:
-      labels: { app: button }
+      labels: { app: button, public: "true" }
       annotations:
         sidecar.istio.io/rewriteAppHTTPProbers: "true"
         proxy.istio.io/config: '{"holdApplicationUntilProxyStarts":true}'
@@ -116,6 +118,7 @@ spec:
         sidecar.istio.io/proxyMemory: "64Mi"
         sidecar.istio.io/proxyMemoryLimit: "128Mi"
     spec:
+      serviceAccountName: button
       terminationGracePeriodSeconds: 30
       containers:
         - name: button
@@ -162,6 +165,7 @@ spec:
         sidecar.istio.io/proxyMemory: "64Mi"
         sidecar.istio.io/proxyMemoryLimit: "128Mi"
     spec:
+      serviceAccountName: counter
       terminationGracePeriodSeconds: 30
       containers:
         - name: counter
@@ -199,7 +203,7 @@ spec:
     matchLabels: { app: interactions }
   template:
     metadata:
-      labels: { app: interactions }
+      labels: { app: interactions, public: "true" }
       annotations:
         sidecar.istio.io/rewriteAppHTTPProbers: "true"
         proxy.istio.io/config: '{"holdApplicationUntilProxyStarts":true}'
@@ -208,6 +212,7 @@ spec:
         sidecar.istio.io/proxyMemory: "64Mi"
         sidecar.istio.io/proxyMemoryLimit: "128Mi"
     spec:
+      serviceAccountName: interactions
       terminationGracePeriodSeconds: 30
       containers:
         - name: interactions
@@ -245,7 +250,7 @@ spec:
     matchLabels: { app: portal }
   template:
     metadata:
-      labels: { app: portal }
+      labels: { app: portal, public: "true" }
       annotations:
         sidecar.istio.io/rewriteAppHTTPProbers: "true"
         proxy.istio.io/config: '{"holdApplicationUntilProxyStarts":true}'
@@ -254,6 +259,7 @@ spec:
         sidecar.istio.io/proxyMemory: "64Mi"
         sidecar.istio.io/proxyMemoryLimit: "128Mi"
     spec:
+      serviceAccountName: portal
       terminationGracePeriodSeconds: 30
       containers:
         - name: portal

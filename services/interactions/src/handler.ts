@@ -1,20 +1,20 @@
 import { randomUUID } from "node:crypto";
-import { beaconEventTypes, identifier, isBeaconType, topics } from "@acme/kernel";
+import type { IncomingMessage } from "node:http";
+import { identifier, topics } from "@acme/kernel";
 import type { BeaconEvent, Topic } from "@acme/kernel";
 import { HttpError, readJson, requestPath, requireGet, writeResponse } from "@acme/kernel/http";
 import type { Handler } from "@acme/kernel/http";
 
+export function requireInteractionMethod(request: IncomingMessage): void {
+  if (request.method === "POST" && requestPath(request) === "/i/button-hovered") return;
+  requireGet(request);
+}
+
 export function interactionHandler(publish: (topic: Topic, event: BeaconEvent, key?: string) => Promise<void>): Handler {
   return async (request, response) => {
-    // Chapter 0 checks the method before looking at the path. Only known POST
-    // beacons extend that rule; GET remains an unknown baseline route.
-    if (request.method !== "POST") {
-      requireGet(request);
-      throw new HttpError(404, "not found");
-    }
-    const match = /^\/i\/([a-z-]+)$/.exec(requestPath(request));
-    if (!match || !isBeaconType(match[1])) throw new HttpError(405, "GET only");
-    const type = match[1];
+    // Only hover is observable exclusively in the browser (README C-11).
+    requireInteractionMethod(request);
+    if (request.method === "GET") throw new HttpError(404, "not found");
     const input = await readJson(request);
     let merchant_id: string | undefined;
     let period: string | undefined;
@@ -23,10 +23,10 @@ export function interactionHandler(publish: (topic: Topic, event: BeaconEvent, k
       if (input.period !== undefined) period = identifier(input.period, /^\d{4}-\d{2}$/);
     } catch { throw new HttpError(400, "invalid beacon context"); }
     const event: BeaconEvent = {
-      schema_version: 1, event_id: randomUUID(), type: beaconEventTypes[type], occurred_at: new Date().toISOString(),
+      schema_version: 1, event_id: randomUUID(), type: "ButtonHovered", occurred_at: new Date().toISOString(),
       ...(merchant_id === undefined ? {} : { merchant_id }), ...(period === undefined ? {} : { period }),
     };
-    await publish(topics[type], event, merchant_id);
+    await publish(topics["button-hovered"], event, merchant_id);
     await writeResponse(response, 204, "");
   };
 }

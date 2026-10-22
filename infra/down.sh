@@ -13,4 +13,6 @@ kubectl --context "$context" delete -f infra/k8s/10-data.yaml --ignore-not-found
 # All application history is local to these three claims; down resets the experiment.
 kubectl --context "$context" -n acme-data delete job kafka-volume-migration --ignore-not-found --wait=true
 kubectl --context "$context" -n acme-data delete pvc log-kafka-0 data-kafka-0 data-neo4j-0 data-dgraph-0 --ignore-not-found --wait=true
+kubectl --context "$context" delete -f infra/k8s/25-authorization.yaml --ignore-not-found
+kubectl --context "$context" delete -f infra/k8s/05-identities.yaml --ignore-not-found
 kubectl --context "$context" delete namespace acme-data --ignore-not-found

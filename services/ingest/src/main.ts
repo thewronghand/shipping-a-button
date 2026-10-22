@@ -75,10 +75,3 @@ async function main(): Promise<void> {
 
 try { await main(); }
 catch (error: unknown) { console.error(error); process.exitCode = 1; }
-finally {
-  // A classic injected sidecar otherwise keeps a completed Job alive indefinitely.
-  if (process.env.ISTIO_QUIT_ON_EXIT === "true") {
-    try { await fetch("http://127.0.0.1:15020/quitquitquit", { method: "POST", signal: AbortSignal.timeout(5_000) }); }
-    catch (error: unknown) { console.error("Could not stop the Job sidecar", error); process.exitCode = 1; }
-  }
-}

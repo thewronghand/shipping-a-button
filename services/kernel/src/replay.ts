@@ -9,16 +9,19 @@ function fingerprint(hash: Hash, offset: bigint, payload: Uint8Array): void {
 export class ReplayProgress {
   private targets = new Map<string, bigint>();
   private positions = new Map<string, bigint>();
+  private ends: Map<string, bigint>;
+  private exactCounts: Readonly<Record<string, number>>;
   private sourceFailure: Error | undefined;
   private hashes = new Map<string, Hash>();
   private verifying = new Map<string, { end: bigint; expected: string; hash: Hash; next: bigint }>();
   joined = false;
   failure: string | null = null;
 
-  constructor(startup: ReadonlyMap<string, bigint>, minimums: Readonly<Record<string, number>> = {}) {
+  constructor(startup: ReadonlyMap<string, bigint>, exactCounts: Readonly<Record<string, number>> = {}) {
+    this.ends = new Map(startup);
+    this.exactCounts = exactCounts;
     for (const [topic, end] of startup) {
-      const minimum = BigInt(minimums[topic] ?? 0);
-      this.targets.set(topic, end > minimum ? end : minimum);
+      this.targets.set(topic, exactCounts[topic] === undefined ? end : BigInt(exactCounts[topic]));
       this.positions.set(topic, 0n);
       this.hashes.set(topic, createHash("sha256"));
     }
@@ -32,6 +35,13 @@ export class ReplayProgress {
     this.positions.set(topic, offset + 1n);
   }
   nextOffset(topic: string): bigint { return this.positions.get(topic) ?? 0n; }
+  groupJoined(seek: (topic: string, offset: string) => void): void {
+    // KafkaJS replaces its offset manager on every join, including internal
+    // rebalances. Seek explicitly so the retained prefix is always verified.
+    this.beginReplay();
+    for (const topic of this.positions.keys()) seek(topic, "0");
+    this.joined = true;
+  }
   beginReplay(): void {
     if (this.sourceFailure) throw this.sourceFailure;
     this.joined = false;
@@ -43,7 +53,19 @@ export class ReplayProgress {
   shouldApply(topic: string, offset: bigint, payload: Uint8Array): boolean {
     if (this.sourceFailure) throw this.sourceFailure;
     const prefix = this.verifying.get(topic);
-    if (!prefix) return !this.includes(topic, offset);
+    if (!prefix) {
+      const expected = this.exactCounts[topic];
+      if (expected !== undefined && offset >= BigInt(expected)) {
+        this.sourceFailure = new Error(`${topic}: log exceeds the exact input count ${expected}`);
+        throw this.sourceFailure;
+      }
+      if (this.includes(topic, offset)) return false;
+      if (offset !== this.nextOffset(topic)) {
+        this.sourceFailure = new Error(`${topic}: log skipped an unapplied offset`);
+        throw this.sourceFailure;
+      }
+      return true;
+    }
     if (offset < prefix.next) return false;
     if (offset !== prefix.next) {
       this.sourceFailure = new Error(`${topic}: replay skipped the old prefix; restart after restoring history`);
@@ -61,18 +83,23 @@ export class ReplayProgress {
     return false;
   }
   checkEnd(topic: string, end: bigint, appliedBeforeRequest = this.nextOffset(topic)): void {
+    this.ends.set(topic, end);
     if (end < appliedBeforeRequest) this.sourceFailure ??= new Error(`${topic}: log was truncated; restore history or acknowledge a reset, then restart this projection`);
+    const expected = this.exactCounts[topic];
+    if (expected !== undefined && end > BigInt(expected)) this.sourceFailure ??= new Error(`${topic}: log exceeds the exact input count ${expected}`);
     if (this.sourceFailure) throw this.sourceFailure;
   }
   ready(): boolean {
     return this.joined && this.failure === null && this.sourceFailure === undefined && this.verifying.size === 0
-      && [...this.targets].every(([topic, end]) => (this.positions.get(topic) ?? 0n) >= end);
+      && [...this.targets].every(([topic, end]) => this.exactCounts[topic] === undefined
+        ? this.nextOffset(topic) >= end
+        : this.ends.get(topic) === end && this.nextOffset(topic) === end);
   }
   status(): unknown {
     return { joined: this.joined, failure: this.sourceFailure?.message ?? this.failure,
       verifying: [...this.verifying].map(([topic, prefix]) => ({ topic, next: prefix.next.toString(), end: prefix.end.toString() })),
       topics: [...this.targets].map(([topic, end]) => ({
-      topic, target: end.toString(), next: (this.positions.get(topic) ?? 0n).toString(),
+      topic, target: end.toString(), end: this.ends.get(topic)?.toString(), next: this.nextOffset(topic).toString(),
     })) };
   }
 }

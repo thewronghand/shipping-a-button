@@ -35,8 +35,8 @@ test("routing is a raw, case-sensitive allow-list", () => {
   for (const path of ["/", "/index.html", "/m/M001", "/m/M001/", "/m/M001/index.html", "/m/M001/2026-07.html", "/api/counter.json", "/api/m/M001/2026-07/daily.json"]) assert.ok(route(path), path);
   for (const path of ["/M/M001/", "/m/m001/", "/m/M001/2026-07.HTML", "/m/M0001/", "/m/M001/./2026-07.html", "/m/M001/../", "//", "/api/COUNTER.json", "/api/m/M001/2026-07/daily.JSON", "/m/M001/2026-07.csv"]) assert.equal(route(path), undefined, path);
   assert.equal(escapeHtml('<a href="x">&'), "&lt;a href=&quot;x&quot;&gt;&amp;");
-  assert.ok(beaconScript.includes("send('page-viewed')"));
-  assert.ok(beaconScript.includes("send('period-selected'"));
-  assert.ok(beaconScript.includes("send('button-hovered')"));
+  assert.equal(beaconScript.includes("page-viewed"), false);
+  assert.equal(beaconScript.includes("period-selected"), false);
+  assert.ok(beaconScript.includes("sendBeacon('/i/button-hovered'"));
   assert.equal(beaconScript.includes("button-pressed"), false);
 });

@@ -7,7 +7,7 @@
   "scripts": {
     "postinstall": "node kernel/src/patch-kafkajs.ts",
     "pretest": "node kernel/src/prepare-fixtures.ts",
-    "test": "node --test kernel/src/*.test.ts hierarchy/src/*.test.ts button/src/*.test.ts interactions/src/*.test.ts portal/src/*.test.ts",
+    "test": "node --test kernel/src/*.test.ts hierarchy/src/*.test.ts button/src/*.test.ts counter/src/*.test.ts interactions/src/*.test.ts portal/src/*.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": { "@types/node": "24.10.1", "typescript": "5.9.3" }

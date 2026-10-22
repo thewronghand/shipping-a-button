@@ -108,6 +108,29 @@ async function reset(socket: Socket): Promise<void> {
   await new Promise<void>((resolve) => { socket.once("close", () => resolve()); socket.resetAndDestroy(); });
 }
 
+// A socket preserves HTTP versions, absent Host and method case. Node's HTTP
+// client would synthesize Host and cannot send a raw HTTP/1.0 request line.
+async function rawExchange(base: string, requestLine: string, withHost: boolean): Promise<{ status: number; body: Buffer }> {
+  const socket = await openSocket(base);
+  try {
+    return await new Promise((resolve, reject) => {
+      const chunks: Buffer[] = [];
+      socket.on("data", (chunk: Buffer) => chunks.push(chunk));
+      socket.once("error", reject);
+      socket.setTimeout(15_000, () => socket.destroy(new Error(`Raw socket timed out: ${requestLine}`)));
+      socket.once("end", () => {
+        const bytes = Buffer.concat(chunks);
+        const boundary = bytes.indexOf("\r\n\r\n");
+        const match = /^HTTP\/1\.[01] (\d{3}) /.exec(bytes.toString("latin1", 0, boundary < 0 ? bytes.length : boundary));
+        if (boundary < 0 || !match) { reject(new Error(`Invalid raw response: ${requestLine}`)); return; }
+        resolve({ status: Number(match[1]), body: bytes.subarray(boundary + 4) });
+      });
+      socket.resume();
+      socket.write(`${requestLine}\r\n${withHost ? `Host: ${new URL(base).host}\r\n` : ""}Connection: close\r\n\r\n`);
+    });
+  } finally { socket.destroy(); }
+}
+
 async function main(): Promise<void> {
   const { base, settlement, downloads } = options();
   const goldenHashes = await readFile(new URL("golden/statements.sha256", repository), "utf8");
@@ -174,6 +197,32 @@ async function main(): Promise<void> {
   }
   await waitForCounter();
 
+  const protocolPaths = ["/api/periods.json", "/m/M001/2026-07.html", statement];
+  for (const path of protocolPaths) {
+    for (const withHost of [true, false]) {
+      const requestLine = `GET ${path} HTTP/1.0`;
+      const result = await rawExchange(base, requestLine, withHost);
+      assert.equal(result.status, 200, `${requestLine}; Host=${withHost}`);
+      const delta = path === statement ? 1 : 0;
+      if (delta) assert.equal(createHash("sha256").update(result.body).digest("hex"), goldenHashes.split(" ", 1)[0]);
+      expected += delta;
+      console.log(`CASE ${requestLine}, ${withHost ? "with Host" : "without Host"}: 200, +${delta}; baseline HTTP/1.0 behavior.`);
+      await waitForCounter();
+    }
+    const requestLine = `GET ${path} HTTP/1.1`;
+    assert.equal((await rawExchange(base, requestLine, false)).status, 400, `${requestLine}; no Host`);
+    console.log(`CASE ${requestLine}, without Host: 400, +0; README C-13 records Chapter 0's 200, +${path === statement ? 1 : 0}.`);
+  }
+  for (const method of ["FOO", "get"]) {
+    for (const version of ["1.0", "1.1"]) {
+      for (const path of [statement, "/missing"]) {
+        const requestLine = `${method} ${path} HTTP/${version}`;
+        assert.equal((await rawExchange(base, requestLine, true)).status, 400, requestLine);
+        console.log(`CASE ${requestLine}, with Host: 400, +0; README C-13 records Chapter 0's 405, +0.`);
+      }
+    }
+  }
+
   for (const path of ["/M/M001/2026-07.csv", "/m/m001/2026-07.csv", "/m/M001/2026-07.CSV", "/m/M001/2026-07.csv/", "/m/M999/2026-07.csv", "/m/M001/2026-13.csv", "/m/M001/./2026-07.csv", "/m/M001/../M001/2026-07.csv", "/m//M001/2026-07.csv", "/m%2fM001/2026-07.csv", "/m%2FM001/2026-07.csv", "/m%5cM001/2026-07.csv", "/healthz", "/readyz"]) {
     assert.equal((await rawStatus(base, path)).status, 404, path);
     console.log(`CASE ${path}: +0; not an existing, exactly allow-listed statement path (404).`);
@@ -197,9 +246,13 @@ async function main(): Promise<void> {
       assert.equal((await rawStatus(base, path, method)).status, status, `${method} ${path}`);
       console.log(`CASE ${method} ${path}: ${status}, +0; baseline method check precedes route lookup.`);
     }
-    const known = ["/i/page-viewed", "/i/period-selected", "/i/button-hovered"].includes(path);
+    const known = path === "/i/button-hovered";
     assert.equal((await fetch(base + path, { method: "POST", body: "{}" })).status, known ? 204 : 405, `POST ${path}`);
     console.log(`CASE POST ${path}: ${known ? 204 : 405}, +0; ${known ? "deliberate beacon addition (README C-11)" : "baseline rejects non-GET before routing"}.`);
+  }
+  for (const [body, status] of [["invalid", 400], ['{"merchant_id":"m001"}', 400], ["x".repeat(4_097), 413]] as const) {
+    assert.equal((await fetch(base + "/i/button-hovered", { method: "POST", body })).status, status);
+    console.log(`CASE POST /i/button-hovered ${status === 413 ? "oversized payload" : body === "invalid" ? "malformed JSON" : "invalid context"}: ${status}, +0; README C-11.`);
   }
 
   const incomplete = await openSocket(base);
@@ -226,7 +279,7 @@ async function main(): Promise<void> {
   assert.equal(after.total - before.total, expected);
   const merchants = new Set([...Object.keys(before.by_merchant), ...Object.keys(after.by_merchant)]);
   for (const merchant of merchants) assert.equal((after.by_merchant[merchant] ?? 0) - (before.by_merchant[merchant] ?? 0), merchant === mid ? expected : 0, merchant);
-  console.log(`PASS: counter delta ${after.total - before.total} = ${downloads} normal + 2 long queries + 1 successful no-read write; all rejected paths and incomplete-header reset counted zero.`);
+  console.log(`PASS: counter delta ${after.total - before.total} = ${downloads} normal + 2 long queries + 2 HTTP/1.0 downloads + 1 successful no-read write; all rejected paths and incomplete-header reset counted zero.`);
 }
 
 try { await main(); }

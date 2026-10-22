@@ -85,11 +85,12 @@ export function cachedReadiness(check: () => Promise<boolean>, ttlMs = 2_000): (
   };
 }
 
-export function httpServers(handler: Handler, ready: () => boolean | Promise<boolean>): { application: Server; probes: Server; drain: () => Promise<void> } {
+export function httpServers(handler: Handler, ready: () => boolean | Promise<boolean>, checkMethod: (request: IncomingMessage) => void = requireGet): { application: Server; probes: Server; drain: () => Promise<void> } {
   const active = new Set<Promise<void>>();
   const application = createServer({ maxHeaderSize: 8_192, headersTimeout: 5_000, requestTimeout: 5_000, connectionsCheckingInterval: 1_000 }, (request, response) => {
     const work = (async () => {
       try {
+        checkMethod(request);
         const path = requestPath(request);
         if (path === "/healthz" || path === "/readyz") {
           requireGet(request);
@@ -118,8 +119,8 @@ export function httpServers(handler: Handler, ready: () => boolean | Promise<boo
   return { application, probes, drain: async () => { await Promise.all(active); } };
 }
 
-export function serve(handler: Handler, ready: () => boolean | Promise<boolean>, cleanup: () => Promise<void> = async () => {}): Server {
-  const { application, probes, drain } = httpServers(handler, ready);
+export function serve(handler: Handler, ready: () => boolean | Promise<boolean>, cleanup: () => Promise<void> = async () => {}, checkMethod: (request: IncomingMessage) => void = requireGet): Server {
+  const { application, probes, drain } = httpServers(handler, ready, checkMethod);
   application.listen(Number(process.env.PORT ?? 8080), "0.0.0.0");
   probes.listen(Number(process.env.PROBE_PORT ?? 8081), "0.0.0.0");
   let stopping = false;

@@ -18,15 +18,9 @@ export const beaconScript = `<script>
   const merchant = /^\\/m\\/(M\\d{3})(?:\\/|$)/.exec(location.pathname);
   const match = /^\\/m\\/(M\\d{3})\\/(\\d{4}-\\d{2})\\.html$/.exec(location.pathname);
   const context = { ...(merchant ? { merchant_id: merchant[1] } : {}), ...(match ? { period: match[2] } : {}) };
-  const send = (type, extra = {}) => navigator.sendBeacon('/i/' + type,
-    new Blob([JSON.stringify({ ...context, ...extra })], { type: 'application/json' }));
-  send('page-viewed');
-  document.querySelectorAll('nav a').forEach((link) => {
-    const period = /^(\\d{4}-\\d{2})\\.html$/.exec(link.getAttribute('href') || '');
-    if (period) link.addEventListener('click', () => send('period-selected', { period: period[1] }));
-  });
   const button = document.querySelector('.button');
-  if (button) button.addEventListener('mouseenter', () => send('button-hovered'));
+  if (button) button.addEventListener('mouseenter', () => navigator.sendBeacon('/i/button-hovered',
+    new Blob([JSON.stringify(context)], { type: 'application/json' })));
 })();
 </script>
 `;

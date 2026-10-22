@@ -27,6 +27,7 @@ spec:
         proxy.istio.io/config: '{"holdApplicationUntilProxyStarts":true}'
         sidecar.istio.io/rewriteAppHTTPProbers: "true"
     spec:
+      serviceAccountName: kafka
       securityContext: { fsGroup: 1000 }
       terminationGracePeriodSeconds: 30
       containers:
@@ -115,6 +116,7 @@ spec:
         proxy.istio.io/config: '{"holdApplicationUntilProxyStarts":true}'
         sidecar.istio.io/rewriteAppHTTPProbers: "true"
     spec:
+      serviceAccountName: neo4j
       # The Neo4j image turns every NEO4J_* environment variable into a config
       # setting, and Kubernetes service links inject NEO4J_PORT_7687_TCP_PORT
       # and friends for a Service named "neo4j". Strict config validation then
@@ -188,6 +190,7 @@ spec:
         proxy.istio.io/config: '{"holdApplicationUntilProxyStarts":true}'
         sidecar.istio.io/rewriteAppHTTPProbers: "true"
     spec:
+      serviceAccountName: dgraph
       containers:
         - name: dgraph
           image: dgraph/standalone:v23.1.1

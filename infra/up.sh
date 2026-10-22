@@ -33,6 +33,23 @@ trap 'failed "$LINENO" "$BASH_COMMAND"' ERR
 for tool in perl node npm docker kind kubectl istioctl; do command -v "$tool" >/dev/null; done
 [[ $(node -p 'process.versions.node.split(".")[0]') == 24 ]] || { echo 'Node 24 is required' >&2; exit 1; }
 
+assert_istio_version() {
+  node --input-type=module -e '
+    import { readFileSync } from "node:fs";
+    import assert from "node:assert/strict";
+    const version = JSON.parse(readFileSync(0, "utf8"));
+    const supported = (value) => typeof value === "string" && /^1\.31\.[0-9]+$/.test(value);
+    assert.ok(supported(version.clientVersion?.version), "istioctl client must be a released 1.31.x version");
+    if (process.argv[1] === "mesh") {
+      assert.ok(Array.isArray(version.meshVersion) && version.meshVersion.length > 0, "No Istio control plane reported");
+      for (const component of version.meshVersion) {
+        assert.ok(supported(component.Info?.version), "Every Istio control plane must be 1.31.x");
+      }
+    }
+  ' "$1"
+}
+istioctl version --remote=false --output=json | assert_istio_version client
+
 perl baseline/button.pl generate
 node --input-type=module <<'JS'
 import assert from 'node:assert/strict';
@@ -53,7 +70,15 @@ done <<< "$clusters"
 if [[ "$cluster_present" == false ]]; then
   kind create cluster --config infra/kind.yaml
 fi
+# Check an existing control plane before install can mutate it. A fresh cluster
+# has none; check the newly installed plane before the first kubectl apply.
+control_planes=$(k -n istio-system get deployments -l app=istiod -o name)
+if [[ -n "$control_planes" ]]; then
+  istioctl version --context "$context" --output=json | assert_istio_version mesh
+fi
 istioctl install --context "$context" --skip-confirmation -f infra/istio.yaml
+k -n istio-system rollout status deployment/istiod --timeout=300s
+istioctl version --context "$context" --output=json | assert_istio_version mesh
 k apply -f infra/mtls.yaml
 # runtimeValues are bootstrap settings; restart an existing gateway to pick up
 # fragment rejection as well as any new resource settings.
@@ -80,6 +105,8 @@ for service in ingest hierarchy settlement button counter interactions portal; d
 done
 
 k apply -f infra/k8s/00-namespaces.yaml
+k apply -f infra/k8s/05-identities.yaml
+k apply -f infra/k8s/25-authorization.yaml
 # Remove objects that a plain kubectl apply would leave from round 1. Auto
 # mTLS plus the mesh-wide STRICT policy now protect both namespaces.
 k -n acme delete destinationrule chapter-1-services chapter-1-kafka chapter-1-neo4j chapter-1-dgraph --ignore-not-found

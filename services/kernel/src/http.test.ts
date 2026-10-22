@@ -36,6 +36,20 @@ test("cached readiness coalesces concurrent checks and retains a short result", 
   assert.equal(calls, 1);
 });
 
+test("unready application routes reject non-GET before consulting readiness", async () => {
+  let checks = 0;
+  const { application, probes } = httpServers(async (_request, response) => { await writeResponse(response, 200, "data"); }, () => { checks++; return false; });
+  const base = await listen(application);
+  try {
+    for (const path of ["/m/M001/2026-07.csv", "/unknown", "/healthz", "/i/button-hovered", "/i/unknown"]) {
+      for (const method of ["POST", "HEAD", "PUT", "DELETE", "OPTIONS"]) assert.equal((await fetch(base + path, { method })).status, 405, `${method} ${path}`);
+    }
+    assert.equal(checks, 0);
+    assert.equal((await fetch(base + "/m/M001/2026-07.csv")).status, 503);
+    assert.equal(checks, 1);
+  } finally { await Promise.all([application, probes].map(close)); }
+});
+
 test("upstream 503 stays 503 and carries its plain-text error body", async () => {
   const server = createServer((_request, response) => { response.writeHead(503); response.end("no healthy upstream"); });
   const base = await listen(server);

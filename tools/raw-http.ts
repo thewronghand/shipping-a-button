@@ -108,6 +108,8 @@ export function rawCases(authority: string): RawCase[] {
     add("contract", `${target}: 150 small headers below 8192 bytes`, bytes(request(target, Array.from({ length: 150 }, (_, index) => `X-${index}: x\r\n`).join(""))), 200, delta);
     add("C-14", `${target}: version-less request line`, bytes(`GET ${target}\r\n\r\n`), 200, delta, 400, 0);
     add("C-14", `${target}: leading empty line before HTTP/2.0`, bytes(`\r\nGET ${target} HTTP/2.0\r\nHost: ${authority}\r\n\r\n`), 400, 0);
+    // Same outcome as Chapter 0 (400/+0) for supported versions too; guards against a regression to Envoy's skip-leading-CRLF behaviour.
+    for (const version of ["1.0", "1.1"]) for (const [label, eol] of [["CRLF", "\r\n"], ["LF", "\n"]]) add("C-14", `${target}: leading ${label} before HTTP/${version}`, bytes(`${eol}GET ${target} HTTP/${version}\r\nHost: ${authority}\r\n\r\n`), 400, 0);
     for (const byte of [0x80, 0xff, 0x7f]) {
       const label = `0x${byte.toString(16)}`;
       add("C-14", `${target}: ${label} in query`, bytes(request(`${target}?q=${String.fromCharCode(byte)}`)), 400, 0, 200, delta);

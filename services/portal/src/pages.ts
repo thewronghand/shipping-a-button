@@ -28,7 +28,7 @@ export const beaconScript = `<script>
 export function escapeHtml(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }
-const commify = (value: number): string => String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+const commify = (value: number | bigint): string => String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 const percent = (bp: number): string => `${(bp - bp % 100) / 100}.${String(bp % 100).padStart(2, "0")}`;
 
 function document(title: string, body: string): string {

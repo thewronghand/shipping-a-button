@@ -1,5 +1,6 @@
 import type { Transaction } from "./figures.ts";
-import { identifier, integer, object, string } from "./validation.ts";
+import { identifier, integer, money, object, string } from "./validation.ts";
+import { parseJson } from "./json.ts";
 
 export const topics = {
   nodes: "hierarchy.nodes.v1",
@@ -42,7 +43,7 @@ export const beaconEventTypes = {
 } as const;
 
 export function decodeEvent(topic: string, text: string): Event {
-  const value = object(JSON.parse(text) as unknown);
+  const value = object(parseJson(text));
   if (value.schema_version !== 1) throw new Error("Unsupported event schema");
   const base = { schema_version: 1 as const, event_id: string(value.event_id) };
   if (topic === topics.nodes) {
@@ -67,7 +68,7 @@ export function decodeEvent(topic: string, text: string): Event {
     return { ...base, type: value.type,
       tx_id: identifier(value.tx_id, /^T\d{7}$/), merchant_id: identifier(value.merchant_id, /^M\d{3}$/),
       date: identifier(value.date, /^\d{4}-\d{2}-\d{2}$/), time: identifier(value.time, /^\d{2}:\d{2}:\d{2}$/),
-      method, status, amount: integer(value.amount),
+      method, status, amount: money(value.amount),
     };
   }
   if (topic === topics.pressed && value.type === "ButtonPressed") {

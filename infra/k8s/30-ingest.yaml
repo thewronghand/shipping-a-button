@@ -20,6 +20,7 @@ spec:
         sidecar.istio.io/proxyMemoryLimit: "128Mi"
     spec:
       serviceAccountName: ingest
+      automountServiceAccountToken: false
       restartPolicy: Never
       containers:
         - name: ingest

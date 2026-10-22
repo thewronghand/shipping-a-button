@@ -5,6 +5,7 @@ import type { Admin, Producer } from "kafkajs";
 import { beaconTypes, decodeEvent, inputCounts, topics } from "./events.ts";
 import type { Event, Topic } from "./events.ts";
 import { ReplayProgress } from "./replay.ts";
+import { stringifyJson } from "./json.ts";
 
 const { Kafka, logLevel } = kafkajs;
 const healthInterval = 2_000;
@@ -74,7 +75,7 @@ export function idempotentProducer(name: string): Producer {
 
 export async function publishEvent(producer: Pick<Producer, "send">, topic: Topic, event: Event, key?: string, recover: () => Promise<unknown> = async () => {}): Promise<void> {
   // Freeze the wire value before retrying, including across producer sessions.
-  const message = { key: key ?? event.event_id, value: JSON.stringify(event) };
+  const message = { key: key ?? event.event_id, value: stringifyJson(event) };
   await retryKafka(async () => {
     try { await producer.send({ topic, acks: -1, messages: [message] }); }
     catch (error: unknown) { await recover(); throw error; }
@@ -114,7 +115,7 @@ export async function publisher(name: string): Promise<{
   };
 }
 
-export async function startProjection(name: string, sourceTopics: readonly Topic[], apply: (event: Event) => void | Promise<void>): Promise<{
+export async function startProjection(name: string, sourceTopics: readonly Topic[], apply: (event: Event, heartbeat: () => Promise<void>) => void | Promise<void>): Promise<{
   ready: () => boolean;
   status: () => unknown;
   stop: () => Promise<void>;
@@ -186,9 +187,9 @@ export async function startProjection(name: string, sourceTopics: readonly Topic
                 if (message.value === null) { applyingFailed = true; throw new Error("Event store contains a tombstone"); }
                 if (progress.shouldApply(batch.topic, offset, message.value)) {
                   try {
-                    await apply(decodeEvent(batch.topic, message.value.toString("utf8")));
+                    await apply(decodeEvent(batch.topic, message.value.toString("utf8")), heartbeat);
                     progress.applied(batch.topic, offset, message.value);
-                  } catch (error: unknown) { applyingFailed = true; throw error; }
+                  } catch (error: unknown) { applyingFailed = !abort.signal.aborted; throw error; }
                 }
                 resolveOffset(message.offset);
                 await heartbeat();

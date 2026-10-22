@@ -38,12 +38,12 @@ assert_istio_version() {
     import { readFileSync } from "node:fs";
     import assert from "node:assert/strict";
     const version = JSON.parse(readFileSync(0, "utf8"));
-    const supported = (value) => typeof value === "string" && /^1\.31\.[0-9]+$/.test(value);
-    assert.ok(supported(version.clientVersion?.version), "istioctl client must be a released 1.31.x version");
+    const supported = (value) => value === "1.31.2";
+    assert.ok(supported(version.clientVersion?.version), "istioctl client must be exactly 1.31.2");
     if (process.argv[1] === "mesh") {
       assert.ok(Array.isArray(version.meshVersion) && version.meshVersion.length > 0, "No Istio control plane reported");
       for (const component of version.meshVersion) {
-        assert.ok(supported(component.Info?.version), "Every Istio control plane must be 1.31.x");
+        assert.ok(supported(component.Info?.version), "Every Istio control plane must be exactly 1.31.2");
       }
     }
   ' "$1"
@@ -68,7 +68,9 @@ while IFS= read -r existing; do
   if [[ "$existing" == "$cluster" ]]; then cluster_present=true; fi
 done <<< "$clusters"
 if [[ "$cluster_present" == false ]]; then
-  kind create cluster --config infra/kind.yaml
+  kind_node_image=kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
+  docker pull "$kind_node_image"
+  kind create cluster --config infra/kind.yaml --image "$kind_node_image"
 fi
 # Check an existing control plane before install can mutate it. A fresh cluster
 # has none; check the newly installed plane before the first kubectl apply.
@@ -93,10 +95,15 @@ load_image() {
   docker save "$1" | docker exec --privileged -i "$cluster-control-plane" \
     ctr --namespace=k8s.io images import --snapshotter=overlayfs - >/dev/null
 }
-for image in apache/kafka:3.9.1 neo4j:5.26-community dgraph/standalone:v23.1.1 node:24-slim; do
-  if ! docker image inspect "$image" >/dev/null 2>&1; then docker pull "$image"; fi
-  load_image "$image"
+for image in docker.io/apache/kafka:3.9.1@sha256:4ceccc577f03f51f6af8dbfda55194d0d892f4fa7913ffbded567ce3895622ed docker.io/library/neo4j:5.26-community@sha256:eaee4488d580749ce332bd028f5be3917edf91f562d76c5443a51c08ec347b1f docker.io/dgraph/standalone:v23.1.1@sha256:6528847c4a9cb94c3329d798ced4da5d5cfd38cd0d39f84ab66f845391456054; do
+  docker pull "$image"
+  # Pull the original registry manifest into kind too. Docker-save archives
+  # can rewrite manifest/index metadata and cannot preserve a registry pin.
+  registry_repository=${image%@*}
+  registry_pin="${registry_repository%:*}@${image#*@}"
+  docker exec --privileged "$cluster-control-plane" ctr --namespace=k8s.io images pull "$registry_pin"
 done
+docker pull node:24.11.1-slim@sha256:48abc13a19400ca3985071e287bd405a1d99306770eb81d61202fb6b65cf0b57
 for service in ingest hierarchy settlement button counter interactions portal; do
   target=service
   [[ "$service" != ingest ]] || target=ingest

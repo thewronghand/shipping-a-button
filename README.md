@@ -175,6 +175,33 @@ Under P-2, most apparent conflicts resolve into acceptance: S-01 mandated micros
 | C-11 | S-01's button-hover interaction is observable only in the browser; S-07's Chapter 0 rejects every non-GET before routing. | Add only `POST /i/button-hovered` (204 for valid beacons; 400/413 for invalid payloads). GET on every `/i/*` remains 404; other methods and POST on every other `/i/*`, including `/i/page-viewed`, `/i/period-selected` and `/i/button-pressed`, remain 405 when accepted by the ingress codec (C-13). Portal derives page views and period selections from successful HTML GETs. None of these events count as presses. | P-2 (1): S-01 and S-07 cannot both be satisfied literally for hover |
 | C-12 | S-01's service mesh and S-07's baseline semantics cannot both be satisfied literally for rejected fragment-bearing request targets. | Raw `GET /m/M001/2026-07.html#frag` and `GET /m/M001/2026-07.csv#frag` return gateway 400 instead of Chapter 0's 404; both have press delta 0. The gateway rejects every literal `#` in a target, including `/m/M001/2026-07.{html,csv}?q=x#frag`: Chapter 0 discards that query and returns 200 (CSV +1 press), whereas Chapter 1 returns 400, +0. Absolute-form `GET http://127.0.0.1:8098/m/M001/2026-07.{html,csv}` and `GET http://evil.example/m/M001/2026-07.{html,csv}` are rejected with 404 and delta 0, preserving Chapter 0; dot segments, repeated slashes and escaped slashes also retain 404. See [the mesh contract](docs/architecture/chapter-1.md#where-the-mesh-changed-the-contract). | P-2 (1) |
 | C-13 | S-01's Istio mesh HTTP/1 codec and S-07's permissive request parser differ for Host-less HTTP/1.1 and unrecognized method tokens. | With Istio 1.31.2 (Envoy 1.39), raw `GET /api/periods.json HTTP/1.1` and `GET /m/M001/2026-07.html HTTP/1.1` without Host: Chapter 0 **200/+0**, Chapter 1 **400/+0**. Raw `GET /m/M001/2026-07.csv HTTP/1.1` without Host: Chapter 0 **200/+1**, Chapter 1 **400/+0**. Each of `FOO` and lowercase `get`, targeting either `/m/M001/2026-07.csv` or `/missing`, over either HTTP/1.0 or HTTP/1.1 with Host: Chapter 0 **405/+0**, Chapter 1 **400/+0**. Envoy's supported HTTP/1 options provide no HTTP/1.1 default authority or custom-method admission; its `allow_custom_methods` field is hidden and marked work in progress. See [version-specific evidence](docs/architecture/chapter-1.md#where-the-mesh-changed-the-contract). HTTP/1.0 GETs with or without Host are enabled and preserve Chapter 0's status and press delta. | P-2 (1): S-01 and S-07 cannot both be satisfied literally for these request forms |
+| C-14 | S-01's mesh parser and S-07's deliberately lenient parser cannot both be reproduced literally for malformed input and raw header-size accounting. | Chapter 0's parser is deliberately lenient (it reads only the request line and never parses headers); Chapter 1's mesh enforces RFC 9112 at the edge; malformed input is outside the reproduced contract. Known cases and expected round-4 results are listed below. | P-2 (1) |
+
+The press contract is reproduced exactly for well-formed HTTP/1.x requests (RFC 9112 origin-form with a version). Malformed input is not chased byte by byte; it is registered once. Existing C-11–C-13 remain registered. Round 4 configures one request per connection, admits client header blocks through 8,192 bytes and returns 408 after five seconds of incomplete headers. Deployment verification is pending.
+
+### C-14 known cases
+
+All GET rows cover `/api/periods.json`, `/m/M001/2026-07.html` and `/m/M001/2026-07.csv` unless stated otherwise. Each cell is **status / press delta**; API and HTML have the same result. Chapter 0 expectations are checked against an unmodified temporary copy of its parser; Chapter 1 round-4 expectations await orchestrator deployment. Every row is represented by raw socket fixtures in `tools/raw-http.ts`, run by `tools/parity.ts`.
+
+| Request form | Chapter 0 API / HTML | Chapter 0 CSV | Chapter 1 API / HTML | Chapter 1 CSV |
+|---|---|---|---|---|
+| Version-less `GET <target>\r\n\r\n` | 400 / +0 | 400 / +0 | 200 / +0 | 200 / +1 |
+| Query contains byte `0x80`, `0xff` or DEL (`0x7f`) | 200 / +0 | 200 / +1 | 400 / +0 | 400 / +0 |
+| Path contains byte `0x80`, `0xff` or DEL (`0x7f`) | 404 / +0 | 404 / +0 | 400 / +0 | 400 / +0 |
+| Header line without a colon | 200 / +0 | 200 / +1 | 400 / +0 | 400 / +0 |
+| Header value contains NUL (`0x00`), SOH (`0x01`) or DEL (`0x7f`) | 200 / +0 | 200 / +1 | 400 / +0 | 400 / +0 |
+| `Content-Length: 0` with `Transfer-Encoding: chunked` | 200 / +0 | 200 / +1 | 400 / +0 | 400 / +0 |
+| Target without a leading slash | 404 / +0 | 404 / +0 | 400 / +0 | 400 / +0 |
+| Oversized header block: 8,193 or 12,000 client bytes | 400 / +0 | 400 / +0 | 200 / +0 | 200 / +1 |
+| Oversized header block: 32,768 client bytes | 400 / +0 | 400 / +0 | 400 / +0 | 400 / +0 |
+
+| CONNECT request form | Chapter 0 | Chapter 1 |
+|---|---|---|
+| `CONNECT /missing HTTP/1.1` | 405 / +0 | 400 / +0 |
+| `CONNECT /m/M001/2026-07.csv HTTP/1.1` | 405 / +0 | 400 / +0 |
+| `CONNECT host.example:443 HTTP/1.1` | 405 / +0 | 404 / +0 |
+
+Envoy's supported [`accept_http_10`](https://www.envoyproxy.io/docs/envoy/v1.39.0/api-v3/config/core/v3/protocol.proto#config-core-v3-http1protocoloptions) accepts HTTP/1.0 and HTTP/0.9 together; there is no separate supported switch to refuse only the version-less form while preserving HTTP/1.0. Its CSV therefore remains a press, as recorded above. Header-size limits measure parsed headers in KiB, not Chapter 0's raw request-line-plus-header bytes. Ingress allows 16 KiB, the inbound sidecar 24 KiB and Node 32 KiB to preserve the 8,192-byte client envelope after forwarding headers. Gateway 431 local replies are mapped to 400, but the exact raw 8,192-byte rejection threshold cannot be expressed by that configuration; oversized admission is registered here rather than claimed as parity.
 
 ## 7. Projected Complexity Cascade
 
@@ -223,7 +250,7 @@ Chapters are delivered sequentially; each builds on the last. Each chapter is ti
 | Ch | Title | Stakeholders | Status | Report |
 |---|---|---|---|---|
 | 0 | Baseline | S-07 | ✅ Shipped (frozen) | [PDR-000](docs/chapters/00-baseline.md) |
-| 1 | Architecture | S-01 | In progress: round 2 deployed/parity passing; round-3 fixes pending cluster verification | [Architecture record](docs/architecture/chapter-1.md) |
+| 1 | Architecture | S-01 | In progress: rounds 1–3 deployed and verified on the live cluster; round 4 pending orchestrator deployment | [Architecture record](docs/architecture/chapter-1.md) |
 | 2 | Stack & Runtime | S-02 | Not started | — |
 | 3 | Maintenance | S-03, S-04 | Not started | — |
 | 4 | Build | S-05 | Not started | — |

@@ -1,10 +1,16 @@
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { object } from "./validation.ts";
+import { parseJson, stringifyJson } from "./json.ts";
 
 export class HttpError extends Error {
   status: number;
   constructor(status: number, message: string) { super(message); this.status = status; }
+}
+
+function errorBody(status: number): string {
+  return ({ 400: "bad request", 404: "not found", 405: "GET only", 408: "request timeout", 413: "request too large",
+    500: "internal error", 502: "bad gateway", 503: "unavailable" } as Record<number, string>)[status] ?? "request failed";
 }
 
 export type Handler = (request: IncomingMessage, response: ServerResponse) => Promise<void>;
@@ -34,7 +40,7 @@ export async function writeResponse(response: ServerResponse, status: number, bo
 }
 
 export async function json(response: ServerResponse, value: unknown, status = 200): Promise<void> {
-  await writeResponse(response, status, JSON.stringify(value) + "\n", "application/json; charset=utf-8");
+  await writeResponse(response, status, stringifyJson(value) + "\n", "application/json; charset=utf-8");
 }
 
 export function requireGet(request: IncomingMessage): void {
@@ -66,7 +72,7 @@ export async function upstream(base: string, path: string): Promise<Response> {
 }
 
 export async function getJson<T>(base: string, path: string): Promise<T> {
-  return await (await upstream(base, path)).json() as T;
+  return parseJson(await (await upstream(base, path)).text()) as T;
 }
 
 export function cachedReadiness(check: () => Promise<boolean>, ttlMs = 2_000): () => Promise<boolean> {
@@ -87,7 +93,13 @@ export function cachedReadiness(check: () => Promise<boolean>, ttlMs = 2_000): (
 
 export function httpServers(handler: Handler, ready: () => boolean | Promise<boolean>, checkMethod: (request: IncomingMessage) => void = requireGet): { application: Server; probes: Server; drain: () => Promise<void> } {
   const active = new Set<Promise<void>>();
-  const application = createServer({ maxHeaderSize: 8_192, headersTimeout: 5_000, requestTimeout: 5_000, connectionsCheckingInterval: 1_000 }, (request, response) => {
+  const admitted = new WeakSet<IncomingMessage["socket"]>();
+  // Leave room for both proxies' forwarding headers beyond the client envelope.
+  const application = createServer({ maxHeaderSize: 32_768, headersTimeout: 5_000, requestTimeout: 5_000, connectionsCheckingInterval: 1_000 }, (request, response) => {
+    // Connection: close alone does not prevent Node from dispatching a pipeline
+    // before the asynchronous first handler finishes. Only its first may act.
+    if (admitted.has(request.socket)) return;
+    admitted.add(request.socket);
     const work = (async () => {
       try {
         checkMethod(request);
@@ -100,8 +112,8 @@ export function httpServers(handler: Handler, ready: () => boolean | Promise<boo
         await handler(request, response);
       } catch (error: unknown) {
         const status = error instanceof HttpError ? error.status : 500;
-        if (status >= 500) console.error(error);
-        if (!response.headersSent) await writeResponse(response, status, `${error instanceof Error ? error.message : "internal error"}\n`);
+        console.error(error);
+        if (!response.headersSent) await writeResponse(response, status, errorBody(status) + "\n");
       }
     })();
     active.add(work);
@@ -113,8 +125,8 @@ export function httpServers(handler: Handler, ready: () => boolean | Promise<boo
       if (request.method !== "GET") { await writeResponse(response, 405, "GET only\n"); return; }
       if (path !== "/healthz" && path !== "/readyz") { await writeResponse(response, 404, "not found\n"); return; }
       const ok = path === "/healthz" || await ready();
-      await writeResponse(response, ok ? 200 : 503, ok ? "ok\n" : "replaying or unavailable\n");
-    })().catch(async () => { await writeResponse(response, 503, "unavailable\n"); });
+      await writeResponse(response, ok ? 200 : 503, ok ? "ok\n" : "unavailable\n");
+    })().catch(async (error: unknown) => { console.error(error); await writeResponse(response, 503, "unavailable\n"); });
   });
   return { application, probes, drain: async () => { await Promise.all(active); } };
 }

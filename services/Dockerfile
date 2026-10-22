@@ -1,4 +1,4 @@
-FROM node:24-slim AS dependencies
+FROM node:24.11.1-slim@sha256:48abc13a19400ca3985071e287bd405a1d99306770eb81d61202fb6b65cf0b57 AS dependencies
 WORKDIR /app/services
 COPY services/package.json services/package-lock.json ./
 COPY services/kernel/package.json ./kernel/package.json
@@ -12,7 +12,7 @@ COPY services/interactions/package.json ./interactions/package.json
 COPY services/portal/package.json ./portal/package.json
 RUN npm ci --omit=dev --no-audit --no-fund
 
-FROM node:24-slim AS runtime
+FROM node:24.11.1-slim@sha256:48abc13a19400ca3985071e287bd405a1d99306770eb81d61202fb6b65cf0b57 AS runtime
 ARG SERVICE
 ENV NODE_ENV=production
 ENV NODE_OPTIONS=--max-old-space-size=160

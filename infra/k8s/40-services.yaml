@@ -25,6 +25,7 @@ spec:
         sidecar.istio.io/proxyMemoryLimit: "128Mi"
     spec:
       serviceAccountName: hierarchy
+      automountServiceAccountToken: false
       terminationGracePeriodSeconds: 30
       containers:
         - name: hierarchy
@@ -72,6 +73,7 @@ spec:
         sidecar.istio.io/proxyMemoryLimit: "128Mi"
     spec:
       serviceAccountName: settlement
+      automountServiceAccountToken: false
       terminationGracePeriodSeconds: 30
       containers:
         - name: settlement
@@ -119,6 +121,7 @@ spec:
         sidecar.istio.io/proxyMemoryLimit: "128Mi"
     spec:
       serviceAccountName: button
+      automountServiceAccountToken: false
       terminationGracePeriodSeconds: 30
       containers:
         - name: button
@@ -166,6 +169,7 @@ spec:
         sidecar.istio.io/proxyMemoryLimit: "128Mi"
     spec:
       serviceAccountName: counter
+      automountServiceAccountToken: false
       terminationGracePeriodSeconds: 30
       containers:
         - name: counter
@@ -213,6 +217,7 @@ spec:
         sidecar.istio.io/proxyMemoryLimit: "128Mi"
     spec:
       serviceAccountName: interactions
+      automountServiceAccountToken: false
       terminationGracePeriodSeconds: 30
       containers:
         - name: interactions
@@ -260,6 +265,7 @@ spec:
         sidecar.istio.io/proxyMemoryLimit: "128Mi"
     spec:
       serviceAccountName: portal
+      automountServiceAccountToken: false
       terminationGracePeriodSeconds: 30
       containers:
         - name: portal

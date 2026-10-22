@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { inputCounts, parseMerchants, parseTransactions, topics } from "@acme/kernel";
+import { inputCounts, parseMerchants, parseTransactions, stringifyJson, topics } from "@acme/kernel";
 import type { EdgeEvent, Event, NodeEvent, Topic, TransactionEvent } from "@acme/kernel";
 import { endOffset, ensureTopics, idempotentProducer, kafkaClient, retryKafka } from "@acme/kernel/kafka";
 
@@ -51,7 +51,7 @@ async function main(): Promise<void> {
       for (let index = 0; index < events.length; index += 1_000) {
         await retryKafka(async () => { await ensureTopics(admin, false); await producer.send({ topic, acks: -1, messages: events.slice(index, index + 1_000).map((event) => ({
           key: "merchant_id" in event ? event.merchant_id : "child_id" in event ? event.child_id : event.event_id,
-          value: JSON.stringify(event),
+          value: stringifyJson(event),
         })) }); }, "ingest publish");
       }
       if (await endOffset(admin, topic) !== BigInt(events.length)) throw new Error(`Unexpected final count on ${topic}`);
@@ -65,7 +65,7 @@ async function main(): Promise<void> {
         const events: TransactionEvent[] = transactions.slice(index, index + 1_000).map((transaction) => ({
           ...transaction, schema_version: 1, event_id: `transaction:${transaction.tx_id}`, type: "TransactionRecorded",
         }));
-        await retryKafka(async () => { await ensureTopics(admin, false); await producer.send({ topic: topics.transactions, acks: -1, messages: events.map((event) => ({ key: event.merchant_id, value: JSON.stringify(event) })) }); }, "ingest ledger publish");
+        await retryKafka(async () => { await ensureTopics(admin, false); await producer.send({ topic: topics.transactions, acks: -1, messages: events.map((event) => ({ key: event.merchant_id, value: stringifyJson(event) })) }); }, "ingest ledger publish");
       }
       if (await endOffset(admin, topics.transactions) !== BigInt(transactions.length)) throw new Error("Unexpected final ledger count");
       console.log(`published ${transactions.length} transactions`);

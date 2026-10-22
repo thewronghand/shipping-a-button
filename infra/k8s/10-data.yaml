@@ -28,11 +28,12 @@ spec:
         sidecar.istio.io/rewriteAppHTTPProbers: "true"
     spec:
       serviceAccountName: kafka
+      automountServiceAccountToken: false
       securityContext: { fsGroup: 1000 }
       terminationGracePeriodSeconds: 30
       containers:
         - name: kafka
-          image: apache/kafka:3.9.1
+          image: apache/kafka:3.9.1@sha256:4ceccc577f03f51f6af8dbfda55194d0d892f4fa7913ffbded567ce3895622ed
           imagePullPolicy: IfNotPresent
           ports:
             - { containerPort: 9092 }
@@ -117,6 +118,7 @@ spec:
         sidecar.istio.io/rewriteAppHTTPProbers: "true"
     spec:
       serviceAccountName: neo4j
+      automountServiceAccountToken: false
       # The Neo4j image turns every NEO4J_* environment variable into a config
       # setting, and Kubernetes service links inject NEO4J_PORT_7687_TCP_PORT
       # and friends for a Service named "neo4j". Strict config validation then
@@ -125,7 +127,7 @@ spec:
       securityContext: { fsGroup: 7474 }
       containers:
         - name: neo4j
-          image: neo4j:5.26-community
+          image: neo4j:5.26-community@sha256:eaee4488d580749ce332bd028f5be3917edf91f562d76c5443a51c08ec347b1f
           imagePullPolicy: IfNotPresent
           ports:
             - { containerPort: 7687 }
@@ -191,9 +193,10 @@ spec:
         sidecar.istio.io/rewriteAppHTTPProbers: "true"
     spec:
       serviceAccountName: dgraph
+      automountServiceAccountToken: false
       containers:
         - name: dgraph
-          image: dgraph/standalone:v23.1.1
+          image: dgraph/standalone:v23.1.1@sha256:6528847c4a9cb94c3329d798ced4da5d5cfd38cd0d39f84ab66f845391456054
           imagePullPolicy: IfNotPresent
           ports:
             - { containerPort: 8080 }

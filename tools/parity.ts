@@ -6,9 +6,10 @@ import { request as httpsRequest } from "node:https";
 import { connect } from "node:net";
 import type { Socket } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
+import { rawCases, rawSocketCase } from "./raw-http.ts";
 
 interface Counter { total: number; by_merchant: Record<string, number> }
-interface Summary { transactions: number; amount: number; fee: number; payout: number }
+interface Summary { transactions: number; amount: bigint; fee: bigint; payout: bigint }
 const repository = new URL("../", import.meta.url);
 
 function options(): { base: string; settlement: string; downloads: number } {
@@ -41,7 +42,16 @@ async function bytes(url: string): Promise<Buffer> {
   return Buffer.from(await response.arrayBuffer());
 }
 
-async function jsonValue(url: string): Promise<unknown> { return JSON.parse((await bytes(url)).toString("utf8")) as unknown; }
+function parseValue(text: string): unknown {
+  // Compare original money tokens so a >2^53 wire mismatch cannot be rounded
+  // away by the parity client. This standalone tool has no package imports.
+  return JSON.parse(text, (key: string, value: unknown, context?: { source?: string }): unknown => {
+    if (!["amount", "fee", "payout"].includes(key)) return value;
+    assert.ok(context?.source !== undefined && /^-?(?:0|[1-9]\d*)$/.test(context.source), `Invalid money token: ${key}`);
+    return BigInt(context.source);
+  }) as unknown;
+}
+async function jsonValue(url: string): Promise<unknown> { return parseValue((await bytes(url)).toString("utf8")); }
 function withoutCountedAt(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(withoutCountedAt);
   if (value !== null && typeof value === "object") return Object.fromEntries(Object.entries(value).filter(([key]) => key !== "counted_at").map(([key, entry]) => [key, withoutCountedAt(entry)]));
@@ -160,7 +170,7 @@ async function main(): Promise<void> {
   assert.equal(paths.length, 111, "Build the full baseline API before parity");
   for (const path of paths) {
     if (path === "/api/counter.json") { counterShape(await jsonValue(base + path)); continue; }
-    const reference = JSON.parse(await readFile(new URL("baseline/out" + path, repository), "utf8")) as unknown;
+    const reference = parseValue(await readFile(new URL("baseline/out" + path, repository), "utf8"));
     assert.deepEqual(withoutCountedAt(await jsonValue(base + path)), withoutCountedAt(reference), path);
   }
   console.log("PASS: 110 FR-5 JSON endpoints equal baseline/out/api; counter JSON matches shape and is checked by deltas below.");
@@ -223,6 +233,20 @@ async function main(): Promise<void> {
     }
   }
 
+  const additionalCases = rawCases(new URL(base).host);
+  for (const scenario of additionalCases) {
+    const result = await rawSocketCase(base, scenario);
+    assert.deepEqual(result.responses.map((response) => response.status), [scenario.status], scenario.name + ": one response then connection close");
+    if (scenario.delta > 0) {
+      assert.equal(createHash("sha256").update(result.responses[0].body).digest("hex"), goldenHashes.split(" ", 1)[0], scenario.name);
+      assert.match(result.responses[0].headers, /^connection:\s*close\s*$/im, scenario.name);
+    }
+    if (scenario.timeout) assert.ok(result.elapsed >= 4_500 && result.elapsed < 7_500, `${scenario.name}: elapsed ${result.elapsed}ms`);
+    expected += scenario.delta;
+    await waitForCounter();
+    console.log(`CASE ${scenario.group} ${scenario.name}: ${scenario.status}, +${scenario.delta}; Chapter 0 ${scenario.baselineStatus}, +${scenario.baselineDelta}.`);
+  }
+
   for (const path of ["/M/M001/2026-07.csv", "/m/m001/2026-07.csv", "/m/M001/2026-07.CSV", "/m/M001/2026-07.csv/", "/m/M999/2026-07.csv", "/m/M001/2026-13.csv", "/m/M001/./2026-07.csv", "/m/M001/../M001/2026-07.csv", "/m//M001/2026-07.csv", "/m%2fM001/2026-07.csv", "/m%2FM001/2026-07.csv", "/m%5cM001/2026-07.csv", "/healthz", "/readyz"]) {
     assert.equal((await rawStatus(base, path)).status, 404, path);
     console.log(`CASE ${path}: +0; not an existing, exactly allow-listed statement path (404).`);
@@ -279,7 +303,7 @@ async function main(): Promise<void> {
   assert.equal(after.total - before.total, expected);
   const merchants = new Set([...Object.keys(before.by_merchant), ...Object.keys(after.by_merchant)]);
   for (const merchant of merchants) assert.equal((after.by_merchant[merchant] ?? 0) - (before.by_merchant[merchant] ?? 0), merchant === mid ? expected : 0, merchant);
-  console.log(`PASS: counter delta ${after.total - before.total} = ${downloads} normal + 2 long queries + 2 HTTP/1.0 downloads + 1 successful no-read write; all rejected paths and incomplete-header reset counted zero.`);
+  console.log(`PASS: counter delta ${after.total - before.total} = ${downloads} normal + 2 long queries + 2 HTTP/1.0 downloads + ${additionalCases.reduce((total, scenario) => total + scenario.delta, 0)} round-4 raw presses + 1 successful no-read write; each raw case asserts its registered status and press delta.`);
 }
 
 try { await main(); }

@@ -21,11 +21,12 @@ spec:
         sidecar.istio.io/inject: "false"
     spec:
       serviceAccountName: kafka-volume-migration
+      automountServiceAccountToken: false
       restartPolicy: Never
       securityContext: { runAsUser: 0 }
       containers:
         - name: copy
-          image: apache/kafka:3.9.1
+          image: apache/kafka:3.9.1@sha256:4ceccc577f03f51f6af8dbfda55194d0d892f4fa7913ffbded567ce3895622ed
           imagePullPolicy: IfNotPresent
           command: [bash, -ec]
           args:

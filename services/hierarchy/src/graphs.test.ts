@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import neo4j from "neo4j-driver";
 import { Graphs, nodeParameters, schemaMatches, storedFee } from "./graphs.ts";
+import { retryStore } from "./retry.ts";
 
 test("Neo4j merchant writes use driver integers and reads reject stored FLOAT rates", () => {
   const parameters = nodeParameters({ schema_version: 1, event_id: "node:M001", type: "MerchantRegistered", merchant_id: "M001", name: "Synthetic", fee_bp: 330 });
@@ -50,8 +51,71 @@ test("initialization rebuilds legacy FLOAT nodes, writes integers and does not a
     assert.ok(neo4j.isInt(bp));
     assert.equal(bp.toNumber(), 330);
     errorBody = true;
-    await assert.rejects(graphs.initialize(), /Dgraph 503: no healthy upstream/);
+    await assert.rejects(graphs.initialize({ signal: AbortSignal.timeout(30) }), /aborted/);
+    assert.equal(await graphs.healthy(), false);
   } finally { await graphs.close(); await new Promise<void>((resolve) => server.close(() => resolve())); }
+});
+
+test("graph initialization and a half-applied event retry with backoff; readiness checks both node/edge counts", async () => {
+  let connections = 0;
+  let neoWrites = 0;
+  let mutations = 0;
+  let nodes = 27;
+  let edges = 24;
+  let neoNodes = 27;
+  let neoEdges = 24;
+  let offline = false;
+  const waits: number[] = [];
+  const wait = async (ms: number): Promise<void> => { waits.push(ms); };
+  const driver = {
+    verifyConnectivity: async () => { if (++connections < 3) throw new Error("Neo4j restarting"); }, close: async () => {},
+    executeQuery: async (query: string) => {
+      if (query.includes("SET n.name")) neoWrites++;
+      return { records: query.includes("AS nodes") ? [{ get: (key: string) => neo4j.int(key === "nodes" ? neoNodes : neoEdges) }] : [] };
+    },
+  };
+  const server = createServer((request, response) => {
+    if (offline) { response.writeHead(503); response.end("private store outage"); return; }
+    if (request.url?.startsWith("/mutate") && ++mutations === 1) { response.writeHead(503); response.end("Dgraph restarting"); return; }
+    response.end(JSON.stringify({ data: { nodes: [{ total: nodes }], edges: [{ total: edges }] } }));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const graphs = new Graphs(driver, `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+  try {
+    await graphs.initialize({ wait });
+    assert.deepEqual(waits, [250, 500]);
+    let beats = 0;
+    await graphs.apply({ schema_version: 1, event_id: "node:M001", type: "MerchantRegistered", merchant_id: "M001", name: "Shop", fee_bp: 330 }, { wait, heartbeat: async () => { beats++; } });
+    assert.equal(neoWrites, 2, "retry the same idempotent event when only Neo4j succeeded");
+    assert.equal(mutations, 2);
+    assert.equal(beats, 2, "keep the Kafka session alive across store retries");
+    assert.deepEqual(waits, [250, 500, 250]);
+    assert.equal(await graphs.healthy(), true);
+    for (const count of [0, 26, 28]) { nodes = count; assert.equal(await graphs.healthy(), false); }
+    nodes = 27;
+    edges = 23; assert.equal(await graphs.healthy(), false);
+    edges = 24;
+    neoNodes = 0; assert.equal(await graphs.healthy(), false);
+    neoNodes = 27;
+    neoEdges = 25; assert.equal(await graphs.healthy(), false);
+    neoEdges = 24;
+    offline = true; assert.equal(await graphs.healthy(), false);
+    offline = false; assert.equal(await graphs.healthy(), true);
+  } finally { await graphs.close(); await new Promise<void>((resolve) => server.close(() => resolve())); }
+});
+
+test("store backoff is capped, cancellation stops retries and heartbeat failure is propagated", async () => {
+  const abort = new AbortController();
+  const waits: number[] = [];
+  await assert.rejects(retryStore(async () => { throw new Error("offline"); }, "test", {
+    signal: abort.signal,
+    wait: async (ms) => { waits.push(ms); if (waits.length === 8) abort.abort(); },
+  }), /aborted/);
+  assert.deepEqual(waits, [250, 500, 1_000, 2_000, 4_000, 5_000, 5_000, 5_000]);
+  let attempts = 0;
+  await assert.rejects(retryStore(async () => { attempts++; }, "test", { heartbeat: async () => { throw new Error("lost assignment"); } }), /lost assignment/);
+  assert.equal(attempts, 0);
 });
 
 test("Dgraph schema comparison tolerates omitted defaults and ignores unrelated predicates", () => {

@@ -1,4 +1,4 @@
-import { integer } from "./validation.ts";
+import { integer, money, parseMoney } from "./validation.ts";
 
 export interface Merchant {
   merchant_id: string;
@@ -19,14 +19,14 @@ export interface Transaction {
   time: string;
   method: "card" | "transfer" | "easypay";
   status: "approved" | "cancelled";
-  amount: number;
+  amount: bigint;
 }
 
 export interface Summary {
   transactions: number;
-  amount: number;
-  fee: number;
-  payout: number;
+  amount: bigint;
+  fee: bigint;
+  payout: bigint;
 }
 
 export interface Day extends Summary {
@@ -62,17 +62,13 @@ export function parseTransactions(text: string): Transaction[] {
     .map(([tx_id, merchant_id, date, time, method, status, amount]) => {
       if (method !== "card" && method !== "transfer" && method !== "easypay") throw new Error("Invalid method");
       if (status !== "approved" && status !== "cancelled") throw new Error("Invalid status");
-      return { tx_id, merchant_id, date, time, method, status, amount: integer(Number(amount)) };
+      return { tx_id, merchant_id, date, time, method, status, amount: parseMoney(amount) };
     });
 }
 
-export function feeFor(amount: number, bp: number): number {
-  integer(amount);
-  integer(bp);
-  const product = integer(amount * bp);
-  // The checked product, remainder and difference are exact integers below 2^53.
-  // The dividend is divisible by 10,000, so the resulting quotient is exact too.
-  return (product - product % 10_000) / 10_000;
+export function feeFor(amount: bigint, bp: number): bigint {
+  // Nonnegative BigInt division truncates the per-transaction sub-unit fee.
+  return money(amount) * BigInt(integer(bp)) / 10_000n;
 }
 
 export function settlementDate(date: string): string {
@@ -84,14 +80,14 @@ export function settlementDate(date: string): string {
 export function periodOf(date: string): string { return date.slice(0, 7); }
 
 export function summarize(days: readonly Day[]): Summary {
-  const total: Summary = { transactions: 0, amount: 0, fee: 0, payout: 0 };
+  const total: Summary = { transactions: 0, amount: 0n, fee: 0n, payout: 0n };
   for (const day of days) {
     total.transactions += day.transactions;
     total.amount += day.amount;
     total.fee += day.fee;
     total.payout += day.payout;
   }
-  for (const value of Object.values(total)) integer(value);
+  integer(total.transactions);
   return total;
 }
 
@@ -132,7 +128,7 @@ export class Figures {
     this.daily.set(transaction.merchant_id, days);
     const day = days.get(transaction.date) ?? {
       date: transaction.date, settlement_date: settlementDate(transaction.date),
-      transactions: 0, amount: 0, fee: 0, payout: 0,
+      transactions: 0, amount: 0n, fee: 0n, payout: 0n,
     };
     days.set(transaction.date, day);
     const fee = feeFor(transaction.amount, bp);

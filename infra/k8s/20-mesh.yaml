@@ -24,7 +24,50 @@ spec:
           name: envoy.filters.network.http_connection_manager
           typed_config:
             "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+            # The limit counts Envoy's parsed headers, not the client's raw
+            # request line + header bytes. Reserve space for the 8 KiB contract.
+            max_request_headers_kb: 16
+            request_headers_timeout: 5s
+            common_http_protocol_options:
+              max_requests_per_connection: 1
+              max_headers_count: 8192
+            local_reply_config:
+              mappers:
+                - filter:
+                    status_code_filter:
+                      comparison: { op: EQ, value: { default_value: 431, runtime_key: chapter1.unused } }
+                  status_code: 400
+              body_format: { text_format: "request failed\n" }
             http_protocol_options:
               allow_absolute_url: false
               accept_http_10: true
               default_host_for_http_10: "127.0.0.1:8098"
+---
+apiVersion: networking.istio.io/v1alpha3
+kind: EnvoyFilter
+metadata:
+  name: chapter-1-connection-envelope
+  namespace: acme
+spec:
+  configPatches:
+    - applyTo: NETWORK_FILTER
+      match:
+        context: SIDECAR_INBOUND
+        listener:
+          portNumber: 8080
+          filterChain:
+            filter: { name: envoy.filters.network.http_connection_manager }
+      patch:
+        operation: MERGE
+        value:
+          name: envoy.filters.network.http_connection_manager
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+            # Forwarded headers have grown by this hop. Node allows 32 KiB.
+            max_request_headers_kb: 24
+            request_headers_timeout: 5s
+            common_http_protocol_options:
+              max_requests_per_connection: 1
+              max_headers_count: 8192
+            local_reply_config:
+              body_format: { text_format: "request failed\n" }

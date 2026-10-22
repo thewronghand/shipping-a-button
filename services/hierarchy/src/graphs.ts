@@ -1,6 +1,8 @@
 import neo4j from "neo4j-driver";
-import { integer, object, string } from "@acme/kernel";
+import { inputCounts, integer, object, string, topics } from "@acme/kernel";
 import type { EdgeEvent, Merchant, NodeEvent } from "@acme/kernel";
+import { retryStore } from "./retry.ts";
+import type { StoreRetry } from "./retry.ts";
 
 const schema = [
   { predicate: "acme.id", type: "string", index: true, tokenizer: ["exact"], upsert: true },
@@ -66,7 +68,11 @@ export class Graphs {
     return result;
   }
 
-  async initialize(): Promise<void> {
+  async initialize(retry: StoreRetry = {}): Promise<void> {
+    await retryStore(() => this.initializeOnce(), "Graph initialization", retry);
+  }
+
+  private async initializeOnce(): Promise<void> {
     await this.driver.verifyConnectivity();
     await this.driver.executeQuery("CREATE CONSTRAINT acme_id IF NOT EXISTS FOR (n:Acme) REQUIRE n.id IS UNIQUE");
     // Older projections wrote JS numbers as FLOAT. Rebuild only our Neo4j
@@ -84,7 +90,13 @@ acme.fee_bp: int .
 acme.parent: uid .`, "text/plain");
   }
 
-  async apply(event: NodeEvent | EdgeEvent): Promise<void> {
+  async apply(event: NodeEvent | EdgeEvent, retry: StoreRetry = {}): Promise<void> {
+    // Both stores' writes are idempotent, including a successful Neo4j write
+    // followed by an unavailable Dgraph. Kafka advances only after both apply.
+    await retryStore(() => this.applyOnce(event), `Graph event ${event.event_id}`, retry);
+  }
+
+  private async applyOnce(event: NodeEvent | EdgeEvent): Promise<void> {
     if (event.type === "EdgeAdded") {
       await this.driver.executeQuery("MERGE (p:Acme {id: $parent}) MERGE (c:Acme {id: $child}) MERGE (c)-[:BELONGS_TO]->(p)", { parent: event.parent_id, child: event.child_id });
       await this.dgraphRequest("/mutate?commitNow=true", `upsert {
@@ -110,6 +122,30 @@ acme.parent: uid .`, "text/plain");
     ${bp === null ? "" : `uid(n) <acme.fee_bp> "${bp}"^^<xs:int> .`}
   } }
 }`, "application/rdf");
+  }
+
+  async healthy(): Promise<boolean> {
+    try {
+      const [neo, dgraph] = await Promise.all([
+        this.driver.executeQuery("MATCH (n:Acme) OPTIONAL MATCH (n)-[r:BELONGS_TO]->(:Acme) RETURN count(DISTINCT n) AS nodes, count(r) AS edges"),
+        this.dgraphRequest("/query", `{ nodes(func: has(acme.id)) { total: count(uid) }
+  var(func: has(acme.parent)) { parents as count(acme.parent) }
+  edges() { total: sum(val(parents)) } }`),
+      ]);
+      const record = neo.records[0];
+      const count = (value: unknown): number => {
+        if (!neo4j.isInt(value)) throw new Error("Expected a Neo4j integer count");
+        return integer(value.toNumber());
+      };
+      const total = (rows: unknown): number => {
+        if (!Array.isArray(rows) || rows.length !== 1) throw new Error("Expected a Dgraph count row");
+        return integer(object(rows[0]).total);
+      };
+      const data = object(dgraph.data);
+      return record !== undefined && count(record.get("nodes")) === inputCounts[topics.nodes]
+        && count(record.get("edges")) === inputCounts[topics.edges]
+        && total(data.nodes) === inputCounts[topics.nodes] && total(data.edges) === inputCounts[topics.edges];
+    } catch (error: unknown) { console.warn("Graph readiness unavailable", error); return false; }
   }
 
   async merchants(mid?: string): Promise<Merchant[]> {

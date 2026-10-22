@@ -9,6 +9,12 @@ import { feeFor, Figures, parseJson, parseMerchants, parseTransactions, settleme
 const repository = new URL("../../../", import.meta.url);
 const read = (path: string): string => readFileSync(new URL(path, repository), "utf8");
 
+test("merchant ordering uses ASCII code units independent of host locale", () => {
+  const input = "merchant_id,merchant_name,agency_id,agency_name,distributor_id,distributor_name,fee_bp\n"
+    + ["Ma", "M_", "MA"].map((id) => `${id},Name,A001,Agency,D001,Distributor,100\n`).join("");
+  assert.deepEqual(parseMerchants(input).map((merchant) => merchant.merchant_id), ["MA", "M_", "Ma"]);
+});
+
 test("all 54 statements, summary and source bytes match the frozen golden files", () => {
   if (!existsSync(new URL("baseline/data/merchants.csv", repository)) || !existsSync(new URL("baseline/data/transactions.csv", repository))) {
     execFileSync("perl", [fileURLToPath(new URL("baseline/button.pl", repository)), "generate"]);

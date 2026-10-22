@@ -1,5 +1,5 @@
 import { topics } from "@acme/kernel";
-import { serve, upstream } from "@acme/kernel/http";
+import { requireGet, serve, upstream } from "@acme/kernel/http";
 import { publisher } from "@acme/kernel/kafka";
 import { buttonHandler } from "./handler.ts";
 
@@ -8,4 +8,4 @@ const settlement = process.env.SETTLEMENT_URL ?? "http://settlement.acme.svc.clu
 serve(buttonHandler(async (mid, period) => {
   const response = await upstream(settlement, `/internal/m/${mid}/${period}/statement.csv`);
   return Buffer.from(await response.arrayBuffer());
-}, (event) => events.publish(topics.pressed, event, event.merchant_id)), events.ready, events.stop);
+}, (event) => events.publish(topics.pressed, event, event.merchant_id)), events.ready, events.stop, requireGet, events.beginShutdown);

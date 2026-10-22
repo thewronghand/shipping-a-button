@@ -47,8 +47,13 @@ spec:
         # stripping, independently of pathNormalization (README C-12).
         envoy.reloadable_features.http_reject_path_with_fragment: "true"
   values:
+    pilot:
+      image: docker.io/istio/pilot:1.31.2@sha256:cc1376dfd15b82c2e1a5dae72c3064503391bc20969805c7901ed823dad94e94
     global:
+      proxy_init:
+        image: docker.io/istio/proxyv2:1.31.2@sha256:de2028fe8f4cd36231f1a903218800f1ea2bdda7b8de49fb602d0bb399598256
       proxy:
+        image: docker.io/istio/proxyv2:1.31.2@sha256:de2028fe8f4cd36231f1a903218800f1ea2bdda7b8de49fb602d0bb399598256
         resources:
           requests: { cpu: 10m, memory: 64Mi }
           limits: { cpu: 100m, memory: 128Mi }

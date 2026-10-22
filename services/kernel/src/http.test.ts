@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import type { Server } from "node:http";
 import { createServer } from "node:http";
@@ -106,4 +107,34 @@ test("a pipelined connection invokes only one handler and forwarding overhead fi
     assert.match(reply, /Connection: close/i);
     assert.ok(reply.endsWith("CSV"));
   } finally { await close(application); }
+});
+
+test("SIGTERM begins publication cancellation before draining a handler that already answered 200", { timeout: 5_000 }, async () => {
+  const child = spawn(process.execPath, ["--input-type=module", "-e", `
+    import { serve, writeResponse } from ${JSON.stringify(new URL("./http.ts", import.meta.url).href)};
+    import { eventPublications } from ${JSON.stringify(new URL("./kafka.ts", import.meta.url).href)};
+    const events = eventPublications({ send: async () => new Promise(() => {}) }, async () => {}, 30);
+    const server = serve(async (_request, response) => {
+      await writeResponse(response, 200, "CSV");
+      await events.publish("interaction.button-pressed.v1", { schema_version: 1, event_id: "lost-after-200", type: "ButtonPressed", merchant_id: "M001", period: "2026-07", occurred_at: "2026-10-22T00:00:00.000Z" });
+    }, () => true, async () => events.close(), undefined, events.beginShutdown);
+    server.once("listening", () => console.log(server.address().port));
+  `], { env: { ...process.env, PORT: "0", PROBE_PORT: "0" }, stdio: ["ignore", "pipe", "pipe"] });
+  let errors = "";
+  child.stderr.on("data", (chunk: Buffer) => { errors += chunk.toString(); });
+  const exited = once(child, "exit");
+  try {
+    const [output] = await once(child.stdout, "data") as [Buffer];
+    const port = Number(output.toString().trim());
+    assert.ok(port > 0);
+    const response = await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(2_000) });
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), "CSV");
+    child.kill("SIGTERM");
+    const [code, signal] = await exited;
+    assert.equal(code, 0, errors);
+    assert.equal(signal, null);
+    assert.match(errors, /Lost event acknowledgement at shutdown/);
+    assert.match(errors, /lost-after-200/);
+  } finally { if (child.exitCode === null) child.kill("SIGKILL"); }
 });

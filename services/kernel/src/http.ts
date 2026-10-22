@@ -131,7 +131,7 @@ export function httpServers(handler: Handler, ready: () => boolean | Promise<boo
   return { application, probes, drain: async () => { await Promise.all(active); } };
 }
 
-export function serve(handler: Handler, ready: () => boolean | Promise<boolean>, cleanup: () => Promise<void> = async () => {}, checkMethod: (request: IncomingMessage) => void = requireGet): Server {
+export function serve(handler: Handler, ready: () => boolean | Promise<boolean>, cleanup: () => Promise<void> = async () => {}, checkMethod: (request: IncomingMessage) => void = requireGet, beginShutdown: () => void = () => {}): Server {
   const { application, probes, drain } = httpServers(handler, ready, checkMethod);
   application.listen(Number(process.env.PORT ?? 8080), "0.0.0.0");
   probes.listen(Number(process.env.PROBE_PORT ?? 8081), "0.0.0.0");
@@ -139,6 +139,7 @@ export function serve(handler: Handler, ready: () => boolean | Promise<boolean>,
   const shutdown = async (): Promise<void> => {
     if (stopping) return;
     stopping = true;
+    beginShutdown();
     const deadline = setTimeout(() => process.exit(1), 20_000);
     deadline.unref();
     await Promise.all([application, probes].map((server) => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))));

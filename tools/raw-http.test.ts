@@ -18,9 +18,11 @@ test("raw fixtures measure client bytes, preserve forbidden bytes and partition 
     const byte = /: (0x[\da-f]+) in (?:path|query)/.exec(scenario.name);
     if (byte) assert.ok(scenario.request.includes(Number(byte[1])), scenario.name);
   }
-  assert.equal(cases.filter((scenario) => scenario.group === "contract").length, 21);
-  assert.equal(cases.filter((scenario) => scenario.group === "C-14").length, 51);
-  assert.equal(cases.reduce((total, scenario) => total + scenario.delta, 0), 13);
+  assert.equal(cases.filter((scenario) => scenario.group === "contract").length, 57);
+  assert.equal(cases.filter((scenario) => scenario.group === "C-14").length, 42);
+  assert.equal(cases.reduce((total, scenario) => total + scenario.delta, 0), 14);
+  assert.equal(cases.filter((scenario) => scenario.bodyPath !== undefined).length, 9);
+  assert.ok(cases.filter((scenario) => scenario.group === "C-14").every((scenario) => !/client header bytes/.test(scenario.name)));
 });
 
 test("raw response framing detects extra complete responses and waits for an incomplete body", () => {
@@ -28,6 +30,7 @@ test("raw response framing detects extra complete responses and waits for an inc
   const second = Buffer.from("HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\n\r\n");
   assert.equal(parseResponses(first.subarray(0, first.length - 1)).length, 0);
   assert.deepEqual(parseResponses(Buffer.concat([first, second])).map((response) => response.status), [200, 503]);
+  assert.throws(() => parseResponses(Buffer.concat([Buffer.from("HTTP/1.1 100 Continue\r\n\r\n"), first])), /framed HTTP/);
 });
 
 test("raw keep-alive client sends a followup after reading a whole response and observes closure", async () => {

@@ -10,6 +10,7 @@ export interface RawCase {
   baselineDelta: number;
   followups?: Buffer[];
   timeout?: boolean;
+  bodyPath?: string;
 }
 
 export interface RawResponse { status: number; headers: string; body: Buffer }
@@ -99,6 +100,11 @@ export function rawCases(authority: string): RawCase[] {
   for (const target of paths) {
     const delta = target === csv ? 1 : 0;
     for (const size of [7_851, 7_852, 8_191, 8_192]) add("contract", `${target}: ${size} client header bytes`, sized(target, size), 200, delta);
+    for (const size of [8_193, 8_194, 12_000, 32_768]) add("contract", `${target}: ${size} client header bytes`, sized(target, size), 400, 0);
+    for (const version of ["1.2", "1.9", "2.0", "0.9"]) add("contract", `${target}: unsupported HTTP/${version}`, bytes(`GET ${target} HTTP/${version}\r\nHost: ${authority}\r\n\r\n`), 400, 0);
+    add("contract", `${target}: unsupported HTTP/1.2 without Host`, bytes(`GET ${target} HTTP/1.2\r\n\r\n`), 400, 0);
+    for (const token of ["websocket", "foo"]) add("contract", `${target}: Upgrade ${token}`, bytes(request(target, `Connection: Upgrade\r\nUpgrade: ${token}\r\n`)), 200, delta).bodyPath = target;
+    add("contract", `${target}: Expect 100-continue`, bytes(request(target, "Expect: 100-continue\r\n")), 200, delta).bodyPath = target;
     add("contract", `${target}: 150 small headers below 8192 bytes`, bytes(request(target, Array.from({ length: 150 }, (_, index) => `X-${index}: x\r\n`).join(""))), 200, delta);
     add("C-14", `${target}: version-less request line`, bytes(`GET ${target}\r\n\r\n`), 200, delta, 400, 0);
     for (const byte of [0x80, 0xff, 0x7f]) {
@@ -110,8 +116,6 @@ export function rawCases(authority: string): RawCase[] {
     for (const byte of [0x00, 0x01, 0x7f]) add("C-14", `${target}: control 0x${byte.toString(16).padStart(2, "0")} in header`, bytes(request(target, `X-Control: a${String.fromCharCode(byte)}b\r\n`)), 400, 0, 200, delta);
     add("C-14", `${target}: Content-Length with Transfer-Encoding`, bytes(request(target, "Content-Length: 0\r\nTransfer-Encoding: chunked\r\n") + "0\r\n\r\n"), 400, 0, 200, delta);
     add("C-14", `${target}: target without leading slash`, bytes(request(target.slice(1))), 400, 0, 404, 0);
-    for (const size of [8_193, 12_000]) add("C-14", `${target}: oversized ${size} client header bytes`, sized(target, size), 200, delta, 400, 0);
-    add("C-14", `${target}: oversized 32768 client header bytes`, sized(target, 32_768), 400, 0, 400, 0);
   }
   const queryHead = request(csv + "?q=");
   add("contract", "CSV query: exactly 8192 client header bytes", bytes(request(csv + "?q=" + "x".repeat(8_192 - queryHead.length))), 200, 1);

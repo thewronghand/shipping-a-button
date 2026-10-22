@@ -1,4 +1,4 @@
-import { cachedReadiness, serve } from "@acme/kernel/http";
+import { cachedReadiness, requireGet, serve } from "@acme/kernel/http";
 import { publisher } from "@acme/kernel/kafka";
 import { portalHandler } from "./handler.ts";
 
@@ -15,4 +15,4 @@ const available = Object.fromEntries(Object.entries(downstream).map(([name, url]
   return response.ok;
 })]));
 
-serve(portalHandler(downstream, (name) => available[name](), events.publish), events.ready, events.stop);
+serve(portalHandler(downstream, (name) => available[name](), events.publish), events.ready, events.stop, requireGet, events.beginShutdown);

@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { test } from "node:test";
 import { topics } from "./events.ts";
 import type { ButtonPressed } from "./events.ts";
-import { ensureTopics, publishEvent, topicConfiguration } from "./kafka.ts";
+import { ensureTopics, eventPublications, publishEvent, topicConfiguration } from "./kafka.ts";
 
 test("startup and recovery recreate missing topics; only beacon retention is bounded", async () => {
   let existing = [topics.nodes] as string[];
@@ -61,4 +61,42 @@ test("patched KafkaJS request queues leave no idle timer and never pass negative
     assert.notEqual(queue.throttleCheckTimeoutId, null);
     clearTimeout(queue.throttleCheckTimeoutId);
   `], { stdio: "pipe" });
+});
+
+test("shutdown bounds hung sends and metadata recovery and logs each unresolved event ID", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const errors = context.mock.method(console, "error", () => {});
+  const event: ButtonPressed = { schema_version: 1, event_id: "lost-send", type: "ButtonPressed", merchant_id: "M001", period: "2026-07", occurred_at: "2026-10-22T00:00:00.000Z" };
+  for (const hungRecovery of [false, true]) {
+    let recovering = false;
+    const publications = eventPublications({ send: async () => {
+      if (hungRecovery) throw new Error("broker unavailable");
+      return new Promise<never>(() => {});
+    } }, async () => { recovering = true; await new Promise<never>(() => {}); });
+    const result = assert.rejects(publications.publish(topics.pressed, { ...event, event_id: hungRecovery ? "lost-recovery" : "lost-send" }), /shutdown deadline/);
+    // Let both the send and its rejection/recovery continuation start.
+    for (let turn = 0; turn < 10; turn++) await Promise.resolve();
+    assert.equal(recovering, hungRecovery);
+    publications.beginShutdown();
+    publications.beginShutdown();
+    assert.equal(publications.stopping(), true);
+    context.mock.timers.tick(10_000);
+    await result;
+    publications.close();
+  }
+  assert.deepEqual(errors.mock.calls.map((call) => (call.arguments[1] as { event_id: string }).event_id), ["lost-send", "lost-recovery"]);
+});
+
+test("shutdown permits acknowledged events within the grace period and identifies later losses", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const errors = context.mock.method(console, "error", () => {});
+  const publications = eventPublications({ send: async () => [] }, async () => {});
+  const event: ButtonPressed = { schema_version: 1, event_id: "acknowledged", type: "ButtonPressed", merchant_id: "M001", period: "2026-07", occurred_at: "2026-10-22T00:00:00.000Z" };
+  publications.beginShutdown();
+  await publications.publish(topics.pressed, event);
+  assert.equal(errors.mock.callCount(), 0);
+  context.mock.timers.tick(10_000);
+  await assert.rejects(publications.publish(topics.pressed, { ...event, event_id: "late-response" }), /shutdown deadline/);
+  assert.equal((errors.mock.calls[0].arguments[1] as { event_id: string }).event_id, "late-response");
+  publications.close();
 });

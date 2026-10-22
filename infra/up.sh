@@ -40,10 +40,22 @@ assert_istio_version() {
     const version = JSON.parse(readFileSync(0, "utf8"));
     const supported = (value) => value === "1.31.2";
     assert.ok(supported(version.clientVersion?.version), "istioctl client must be exactly 1.31.2");
-    if (process.argv[1] === "mesh") {
+    if (["mesh", "proxies"].includes(process.argv[1])) {
       assert.ok(Array.isArray(version.meshVersion) && version.meshVersion.length > 0, "No Istio control plane reported");
       for (const component of version.meshVersion) {
         assert.ok(supported(component.Info?.version), "Every Istio control plane must be exactly 1.31.2");
+      }
+    }
+    if (process.argv[1] === "proxies") {
+      assert.ok(Array.isArray(version.dataPlaneVersion) && version.dataPlaneVersion.length >= 10, "Expected ingress, three store and six application proxies");
+      for (const proxy of version.dataPlaneVersion) {
+        assert.ok(supported(proxy.IstioVersion), `Proxy ${proxy.ID} must be exactly 1.31.2`);
+      }
+      const ids = version.dataPlaneVersion.map((proxy) => proxy.ID);
+      for (const store of ["kafka", "neo4j", "dgraph"]) assert.ok(ids.includes(`${store}-0.acme-data`), `Missing ${store} proxy`);
+      for (const service of ["hierarchy", "settlement", "button", "counter", "interactions", "portal", "istio-ingressgateway"]) {
+        const namespace = service === "istio-ingressgateway" ? "istio-system" : "acme";
+        assert.ok(ids.some((id) => id.startsWith(`${service}-`) && id.endsWith(`.${namespace}`)), `Missing ${service} proxy`);
       }
     }
   ' "$1"
@@ -95,7 +107,7 @@ load_image() {
   docker save "$1" | docker exec --privileged -i "$cluster-control-plane" \
     ctr --namespace=k8s.io images import --snapshotter=overlayfs - >/dev/null
 }
-for image in docker.io/apache/kafka:3.9.1@sha256:4ceccc577f03f51f6af8dbfda55194d0d892f4fa7913ffbded567ce3895622ed docker.io/library/neo4j:5.26-community@sha256:eaee4488d580749ce332bd028f5be3917edf91f562d76c5443a51c08ec347b1f docker.io/dgraph/standalone:v23.1.1@sha256:6528847c4a9cb94c3329d798ced4da5d5cfd38cd0d39f84ab66f845391456054; do
+for image in docker.io/istio/pilot:1.31.2@sha256:cc1376dfd15b82c2e1a5dae72c3064503391bc20969805c7901ed823dad94e94 docker.io/istio/proxyv2:1.31.2@sha256:de2028fe8f4cd36231f1a903218800f1ea2bdda7b8de49fb602d0bb399598256 docker.io/apache/kafka:3.9.1@sha256:4ceccc577f03f51f6af8dbfda55194d0d892f4fa7913ffbded567ce3895622ed docker.io/library/neo4j:5.26-community@sha256:eaee4488d580749ce332bd028f5be3917edf91f562d76c5443a51c08ec347b1f docker.io/dgraph/standalone:v23.1.1@sha256:6528847c4a9cb94c3329d798ced4da5d5cfd38cd0d39f84ab66f845391456054; do
   docker pull "$image"
   # Pull the original registry manifest into kind too. Docker-save archives
   # can rewrite manifest/index metadata and cannot preserve a registry pin.
@@ -159,6 +171,16 @@ for store in kafka neo4j dgraph; do
   fi
   k -n acme-data rollout status "statefulset/$store" --timeout=600s
 done
+# A StatefulSet's application template may be unchanged while its injected
+# proxy image changed. Recreate only pods still running a different proxy pin.
+proxy_image=docker.io/istio/proxyv2:1.31.2@sha256:de2028fe8f4cd36231f1a903218800f1ea2bdda7b8de49fb602d0bb399598256
+for store in kafka neo4j dgraph; do
+  current_proxy=$(k -n acme-data get "pod/$store-0" -o 'jsonpath={.spec.containers[?(@.name=="istio-proxy")].image}{.spec.initContainers[?(@.name=="istio-proxy")].image}')
+  if [[ "$current_proxy" != "$proxy_image" ]]; then
+    k -n acme-data delete "pod/$store-0" --wait=true
+    k -n acme-data rollout status "statefulset/$store" --timeout=600s
+  fi
+done
 
 # The Job validates existing input counts before writing on every repeat up.
 k -n acme delete job ingest --ignore-not-found --wait=true
@@ -171,4 +193,5 @@ for service in hierarchy settlement button counter interactions portal; do
   k -n acme rollout status "deployment/$service" --timeout=600s
 done
 k apply -f infra/k8s/50-ingress.yaml
+istioctl version --context "$context" --output=json | assert_istio_version proxies
 echo 'Chapter 1 ready: http://127.0.0.1:8098/'

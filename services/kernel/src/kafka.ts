@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { setMaxListeners } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import kafkajs from "kafkajs";
 import type { Admin, Producer } from "kafkajs";
@@ -48,12 +49,24 @@ export async function ensureTopics(admin: TopicAdmin, configure = true): Promise
   return missing;
 }
 
-export async function retryKafka<T>(operation: () => Promise<T>, label: string): Promise<T> {
+async function abortable<T>(operation: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return operation();
+  signal.throwIfAborted();
+  return new Promise<T>((resolve, reject) => {
+    const aborted = (): void => { signal.removeEventListener("abort", aborted); reject(signal.reason); };
+    signal.addEventListener("abort", aborted, { once: true });
+    void Promise.resolve().then(() => { signal.throwIfAborted(); return operation(); }).then(resolve, reject).finally(() => signal.removeEventListener("abort", aborted));
+  });
+}
+
+export async function retryKafka<T>(operation: () => Promise<T>, label: string, signal?: AbortSignal): Promise<T> {
   for (;;) {
-    try { return await operation(); }
+    signal?.throwIfAborted();
+    try { return await abortable(operation, signal); }
     catch (error: unknown) {
+      signal?.throwIfAborted();
       console.warn(`${label}: retrying in 1s`, error);
-      await delay(1_000);
+      await delay(1_000, undefined, { signal });
     }
   }
 }
@@ -73,19 +86,52 @@ export function idempotentProducer(name: string): Producer {
   });
 }
 
-export async function publishEvent(producer: Pick<Producer, "send">, topic: Topic, event: Event, key?: string, recover: () => Promise<unknown> = async () => {}): Promise<void> {
+export async function publishEvent(producer: Pick<Producer, "send">, topic: Topic, event: Event, key?: string, recover: () => Promise<unknown> = async () => {}, signal?: AbortSignal): Promise<void> {
   // Freeze the wire value before retrying, including across producer sessions.
   const message = { key: key ?? event.event_id, value: stringifyJson(event) };
   await retryKafka(async () => {
     try { await producer.send({ topic, acks: -1, messages: [message] }); }
-    catch (error: unknown) { await recover(); throw error; }
-  }, `${event.type} publish`);
+    catch (error: unknown) { signal?.throwIfAborted(); await recover(); throw error; }
+  }, `${event.type} publish`, signal);
+}
+
+export function eventPublications(producer: Pick<Producer, "send">, recover: () => Promise<unknown>, shutdownWaitMs = 10_000): {
+  publish: (topic: Topic, event: Event, key?: string) => Promise<void>;
+  beginShutdown: () => void;
+  close: () => void;
+  stopping: () => boolean;
+} {
+  const abort = new AbortController();
+  // One cancellation listener per concurrent publication, removed on settle.
+  setMaxListeners(0, abort.signal);
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  let stopping = false;
+  return {
+    publish: async (topic, event, key) => {
+      const event_id = event.event_id;
+      try { await publishEvent(producer, topic, event, key, recover, abort.signal); }
+      catch (error: unknown) {
+        if (abort.signal.aborted) console.error("Lost event acknowledgement at shutdown", { event_id, topic, delivery: "unknown; event may be lost" });
+        throw error;
+      }
+    },
+    beginShutdown: () => {
+      if (stopping) return;
+      stopping = true;
+      // This clock starts at the signal, before HTTP close/drain. Even a send
+      // or metadata recovery that never settles cannot hold a handler forever.
+      deadline = setTimeout(() => abort.abort(new Error("Post-response publish shutdown deadline")), shutdownWaitMs);
+    },
+    close: () => { clearTimeout(deadline); abort.abort(new Error("Publisher stopped")); },
+    stopping: () => stopping,
+  };
 }
 
 export async function publisher(name: string): Promise<{
   ready: () => boolean;
   publish: (topic: Topic, event: Event, key?: string) => Promise<void>;
   stop: () => Promise<void>;
+  beginShutdown: () => void;
 }> {
   const producer = idempotentProducer(name);
   const admin = kafkaClient(`${name}-admin`).admin();
@@ -96,6 +142,7 @@ export async function publisher(name: string): Promise<{
   await retryKafka(async () => { await admin.connect(); await ensureTopics(admin); await producer.connect(); }, `${name} startup`);
   healthyAt = Date.now();
   const abort = new AbortController();
+  const publications = eventPublications(producer, async () => { healthyAt = 0; await ensureTopics(admin, false); });
   const monitor = (async () => {
     while (!abort.signal.aborted) {
       try {
@@ -107,11 +154,10 @@ export async function publisher(name: string): Promise<{
     }
   })();
   return {
-    ready: () => connected && Date.now() - healthyAt <= healthMaxAge,
-    publish: async (topic, event, key) => {
-      await publishEvent(producer, topic, event, key, async () => { healthyAt = 0; await ensureTopics(admin, false); });
-    },
-    stop: async () => { abort.abort(); await monitor; await producer.disconnect(); await admin.disconnect(); },
+    ready: () => !publications.stopping() && connected && Date.now() - healthyAt <= healthMaxAge,
+    publish: publications.publish,
+    beginShutdown: publications.beginShutdown,
+    stop: async () => { publications.close(); abort.abort(); await monitor; await producer.disconnect(); await admin.disconnect(); },
   };
 }
 

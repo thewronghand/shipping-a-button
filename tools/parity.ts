@@ -235,11 +235,20 @@ async function main(): Promise<void> {
 
   const additionalCases = rawCases(new URL(base).host);
   for (const scenario of additionalCases) {
+    // API bytes must equal an ordinary GET. HTML's only volatile field here is
+    // the counted-at clock: the prior case's press delta has already settled.
+    const reference = scenario.bodyPath && !scenario.bodyPath.endsWith(".csv") ? await bytes(base + scenario.bodyPath) : undefined;
     const result = await rawSocketCase(base, scenario);
     assert.deepEqual(result.responses.map((response) => response.status), [scenario.status], scenario.name + ": one response then connection close");
     if (scenario.delta > 0) {
       assert.equal(createHash("sha256").update(result.responses[0].body).digest("hex"), goldenHashes.split(" ", 1)[0], scenario.name);
       assert.match(result.responses[0].headers, /^connection:\s*close\s*$/im, scenario.name);
+    }
+    if (reference !== undefined) {
+      const normalizeClock = (body: Buffer): Buffer => scenario.bodyPath?.endsWith(".html")
+        ? Buffer.from(body.toString("utf8").replace(/(Counted from the event log at )\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC(?=\.\))/, "$1<CLOCK>")) : body;
+      assert.deepEqual(normalizeClock(result.responses[0].body), normalizeClock(reference), scenario.name + ": canonical body bytes (HTML counted-at clock excluded)");
+      assert.match(result.responses[0].headers, scenario.bodyPath?.endsWith(".html") ? /^content-type:\s*text\/html; charset=utf-8\s*$/im : /^content-type:\s*application\/json; charset=utf-8\s*$/im, scenario.name);
     }
     if (scenario.timeout) assert.ok(result.elapsed >= 4_500 && result.elapsed < 7_500, `${scenario.name}: elapsed ${result.elapsed}ms`);
     expected += scenario.delta;
@@ -303,7 +312,7 @@ async function main(): Promise<void> {
   assert.equal(after.total - before.total, expected);
   const merchants = new Set([...Object.keys(before.by_merchant), ...Object.keys(after.by_merchant)]);
   for (const merchant of merchants) assert.equal((after.by_merchant[merchant] ?? 0) - (before.by_merchant[merchant] ?? 0), merchant === mid ? expected : 0, merchant);
-  console.log(`PASS: counter delta ${after.total - before.total} = ${downloads} normal + 2 long queries + 2 HTTP/1.0 downloads + ${additionalCases.reduce((total, scenario) => total + scenario.delta, 0)} round-4 raw presses + 1 successful no-read write; each raw case asserts its registered status and press delta.`);
+  console.log(`PASS: counter delta ${after.total - before.total} = ${downloads} normal + 2 long queries + 2 HTTP/1.0 downloads + ${additionalCases.reduce((total, scenario) => total + scenario.delta, 0)} raw presses + 1 successful no-read write; each raw case asserts its contract/registered status and press delta.`);
 }
 
 try { await main(); }

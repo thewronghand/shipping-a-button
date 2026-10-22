@@ -54,7 +54,7 @@ export function parseMerchants(text: string): Merchant[] {
     .map(([merchant_id, merchant_name, agency_id, agency_name, distributor_id, distributor_name, fee_bp]) => ({
       merchant_id, merchant_name, agency_id, agency_name, distributor_id, distributor_name,
       fee_bp: integer(Number(fee_bp)),
-    })).sort((a, b) => a.merchant_id.localeCompare(b.merchant_id));
+    })).sort((a, b) => a.merchant_id < b.merchant_id ? -1 : a.merchant_id > b.merchant_id ? 1 : 0);
 }
 
 export function parseTransactions(text: string): Transaction[] {
@@ -145,6 +145,6 @@ export class Figures {
   periods(): string[] { return [...this.months].sort(); }
   days(mid: string, period: string): Day[] {
     return [...(this.daily.get(mid)?.values() ?? [])]
-      .filter((day) => periodOf(day.date) === period).sort((a, b) => a.date.localeCompare(b.date));
+      .filter((day) => periodOf(day.date) === period).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
   }
 }

@@ -10,9 +10,9 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { rawCases, rawSocketCase } from "./raw-http.ts";
 
-test("every round-4 raw fixture agrees with the frozen Chapter 0 parser and press log in a temporary copy", async () => {
+test("every raw fixture agrees with the frozen Chapter 0 parser and press log in a temporary copy", async () => {
   // The frozen tree is read only. All server logs and copies live under tmpdir.
-  const directory = await mkdtemp(join(tmpdir(), "button-round4-baseline-"));
+  const directory = await mkdtemp(join(tmpdir(), "button-round5-baseline-"));
   await copyFile(new URL("../baseline/button.pl", import.meta.url), join(directory, "button.pl"));
   await cp(new URL("../baseline/out/", import.meta.url), join(directory, "out"), { recursive: true });
   const listener = createServer();
@@ -39,6 +39,7 @@ test("every round-4 raw fixture agrees with the frozen Chapter 0 parser and pres
     for (const scenario of rawCases(new URL(base).host)) {
       const result = await rawSocketCase(base, scenario);
       assert.deepEqual(result.responses.map((response) => response.status), [scenario.baselineStatus], scenario.name);
+      if (scenario.bodyPath !== undefined) assert.deepEqual(result.responses[0].body, await readFile(join(directory, "out", scenario.bodyPath)), scenario.name + ": Chapter 0 body bytes");
       if (scenario.timeout) assert.ok(result.elapsed >= 4_500 && result.elapsed < 7_500, scenario.name);
       previousPresses += scenario.baselineDelta;
       // The server writes its CLF line immediately after closing the socket.
@@ -47,7 +48,7 @@ test("every round-4 raw fixture agrees with the frozen Chapter 0 parser and pres
       for (let attempt = 0; actual < previousPresses && attempt < 100; attempt++) { await delay(2); actual = presses(await log()); }
       assert.equal(actual, previousPresses, scenario.name + ": Chapter 0 press delta");
     }
-    assert.equal(previousPresses, 18);
+    assert.equal(previousPresses, 21);
   } finally {
     child.kill("SIGTERM");
     await once(child, "exit");

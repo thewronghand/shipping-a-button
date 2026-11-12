@@ -209,7 +209,9 @@ Envoy's supported [`accept_http_10`](https://www.envoyproxy.io/docs/envoy/v1.39.
 
 The working hypothesis: once a few over-engineered decisions are accepted, the rest stop being optional.
 
-Edges are **projected** (dashed) until a chapter observes them, at which point they are redrawn as **observed** (solid).
+Edges are **projected** (dashed) until a chapter observes them, at which point they are redrawn as **observed** (solid). Nodes nobody projected are added when they appear.
+
+Chapter 1 observed five projected edges and one that nobody had projected: to make the service mesh reproduce Chapter 0's HTTP behaviour exactly, the gateway needed a filter that Envoy's configuration could not express — written in Rust (S-06's chapter, four chapters early), compiled to WebAssembly, and stored as base64 inside YAML (D's chapter, eight chapters early).
 
 ```mermaid
 flowchart LR
@@ -228,21 +230,24 @@ flowchart LR
   RBAC[Per-button RBAC]
   GRAPH[Neo4j + Dgraph]
   AUDIT[Hover audit log]
+  WASM[Rust Wasm HTTP/1 guard]
 
-  B -.-> MS
+  B --> MS
   MS -.-> POLY
   POLY -.-> BAZEL
-  MS -.-> KAFKA
+  MS --> KAFKA
   MS -.-> TRACE
-  MS -.-> MESH
-  MESH -.-> K8S
-  K8S -.-> YAML
+  MS --> MESH
+  MESH --> K8S
+  K8S --> YAML
   YAML -.-> DSL
   TRACE -.-> PAGE
   B -.-> RBAC
   RBAC -.-> GRAPH
   B -.-> AUDIT
   AUDIT -.-> KAFKA
+  MESH --> WASM
+  WASM --> YAML
 ```
 
 ## 8. Delivery Roadmap
@@ -252,7 +257,7 @@ Chapters are delivered sequentially; each builds on the last. Each chapter is ti
 | Ch | Title | Stakeholders | Status | Report |
 |---|---|---|---|---|
 | 0 | Baseline | S-07 | ✅ Shipped (frozen) | [PDR-000](docs/chapters/00-baseline.md) |
-| 1 | Architecture | S-01 | Implementation verified 2026-10-22: round 6 deployed, 190 parity cases / +22, review PASS; two 35-minute soaks clean. Measurements and the 200,001-user run pending | [Architecture record](docs/architecture/chapter-1.md) |
+| 1 | Architecture | S-01 | ✅ Shipped | [PDR-001](docs/chapters/01-architecture.md) · [Architecture record](docs/architecture/chapter-1.md) |
 | 2 | Stack & Runtime | S-02 | Not started | — |
 | 3 | Maintenance | S-03, S-04 | Not started | — |
 | 4 | Build | S-05 | Not started | — |
@@ -272,15 +277,15 @@ Measured after every chapter, against Chapter 0, on the same machine with the sa
 
 | Metric | Ch 0 | Ch 1 | Ch 2 | Ch 3 | Ch 4 | Ch 5 | Ch 6 | Ch 7 | Ch 8 | Ch 9 |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Time until the button worked | 2 min 24 s | | | | | | | | | |
-| Lines of code | 724 (513 excl. blanks and comments) | | | | | | | | | |
-| Languages | 1 (Perl) | | | | | | | | | |
-| Dependencies (direct / transitive) | 0 / 0 | | | | | | | | | |
-| Build time (cold / warm) | 0.48 s / 0.24 s¹ | | | | | | | | | |
-| Memory, full stack running | 13 MB | | | | | | | | | |
-| Button → CSV latency (p50 / p95) | 0.33 ms / 0.41 ms¹ | | | | | | | | | |
-| Processes / containers | 1 / 0 | | | | | | | | | |
-| Configuration lines (of which YAML) | 1 (0) | | | | | | | | | |
+| Time until the button worked | 2 min 24 s | 51 min 29 s² | | | | | | | | |
+| Lines of code | 724 (513 excl. blanks and comments) | 2,337 + 1,176 test lines³ | | | | | | | | |
+| Languages | 1 (Perl) | 3 (TypeScript, Rust, Bash) + Perl for data | | | | | | | | |
+| Dependencies (direct / transitive) | 0 / 0 | 2 / 22 npm; 22 container images | | | | | | | | |
+| Build time (cold / warm) | 0.48 s / 0.24 s¹ | 72.1 s / 5.8 s⁴ | | | | | | | | |
+| Memory, full stack running | 13 MB | 2.9 GiB | | | | | | | | |
+| Button → CSV latency (p50 / p95) | 0.33 ms / 0.41 ms¹ | 3.62 ms / 4.78 ms | | | | | | | | |
+| Processes / containers | 1 / 0 | 21 pods / 29 containers | | | | | | | | |
+| Configuration lines (of which YAML) | 1 (0) | 1,015 (1,015)⁵ | | | | | | | | |
 
 ¹ Medians: cold = `generate` + `build` from an empty tree (7 runs), warm = `build` alone (11 runs), latency = 500 sequential downloads after 30 warm-up requests, all on a 10-core Apple Silicon laptop. A first attempt was discarded because unrelated workloads had pushed the load average to about 40; timings taken under contention would have flattered later chapters. These were taken with no process using more than 35% of a core.
 
@@ -288,7 +293,29 @@ Chapter 0 notes:
 - *Time until the button worked* is the interval from branch creation to the first successful CSV download. The baseline then went through **seven rounds of independent review** before it was frozen. The first six each found a real defect, and fixing them turned up more. Among them: CLI options that were silently ignored, case-insensitive routing on macOS, aborted downloads counted as presses, and a log-truncation bug that silently stopped counting long requests. One Perl script and a cron job is less simple than it sounds once its numbers have to be trusted.
 - *Configuration lines* counts the single crontab entry. There is no YAML, as S-07 required.
 
-A load test at **200,001 virtual users** (S-01) will be attempted on a single laptop. The point at which it fails, and what fails first, will be reported as a metric in its own right.
+Chapter 1 notes:
+- ² From branch creation to the first CSV served through the mesh, including the implementation and the debugging of Neo4j, Dgraph and Istio on first deployment. A **cold bootstrap** of the finished chapter, from no cluster to a working button with images already pulled, takes **7 min 10 s** (`infra/up.sh`). Chapter 1 went through **six rounds of independent review**; see [PDR-001](docs/chapters/01-architecture.md).
+- ³ TypeScript 1,979 (services and tools), Rust 113 (an Envoy Wasm filter), shell 215, Dockerfile 30. Excluding tests.
+- ⁴ All seven service images; cold with the build cache pruned and `--no-cache` (median of 3), warm with the cache (median of 5).
+- ⁵ Twelve YAML files. The longest line is **28,754 characters**: a Rust program, compiled to WebAssembly and base64-encoded, embedded in the gateway configuration.
+
+### 9.1 What if we have 200,001 users?
+
+S-01's question, answered on one laptop (10 cores, Kubernetes in a 6-CPU / 12 GB VM). Each virtual user opens the statement page, presses the button and pauses for a second. Every step records whether the press contract still holds: the counter must rise by exactly the number of CSV responses the users received.
+
+| Users | Load from | Throughput | Failed | p50 / p95 | Presses received / counted | What gave way first |
+|---|---|---|---|---|---|---|
+| 100 | laptop | 48 req/s | 5.8% | 102 ms / 3.0 s | 2,371 / 2,371 | Nothing, yet |
+| 1,000 | laptop | 1,076 req/s attempted | 97.4% | — | 1,694 / 1,697 | **The laptop-to-VM port forwarder.** The cluster itself was unharmed |
+| 1,000 | inside the cluster | 157 req/s | 52.7% | 4.5 s / 10.1 s | 5,516 / 5,516 | The ingress gateway, saturated at its 0.2-CPU limit |
+| 5,000 | inside the cluster | 450 req/s attempted | 96.4% | — / 7.2 s | 1,480 / 1,588 | **The ingress gateway, OOMKilled five times** at its 256 MiB limit |
+| **200,001** | inside the cluster | 0 | — | — | 0 / 0 | **The load generator.** k6 was OOMKilled while creating its virtual users, before sending a single request |
+
+Findings:
+- Seven microservices, two graph databases and an event log all sit behind **one gateway pod with a fifth of a CPU**, sized to fit the laptop. It is the system's scaling limit.
+- One request per connection (Chapter 0's behaviour, reproduced exactly) means every request opens a new TCP connection. From the laptop, that was enough to take down the VM's port forwarder before the cluster noticed.
+- While the system held, the press contract held exactly. Where it gave way, it counted presses the users never received (+3, +108): responses the server wrote successfully into connections that were already failing. Chapter 0's contract anticipated precisely this: *the server cannot know*.
+- User 200,001 never existed, not even as a simulation.
 
 ## 10. Long-Range Strategic Horizon
 

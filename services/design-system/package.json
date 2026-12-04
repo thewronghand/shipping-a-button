@@ -1,0 +1,28 @@
+{
+  "name": "@acme/design-system",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./styles.css": "./styles/index.css",
+    "./components": "./components/index.ts",
+    "./scale": "./src/scale.ts"
+  },
+  "peerDependencies": {
+    "react": "19.3.1"
+  },
+  "scripts": {
+    "storybook": "storybook dev -p 6006",
+    "storybook:build": "storybook build -o storybook-static --quiet"
+  },
+  "devDependencies": {
+    "@storybook/nextjs-vite": "10.6.10",
+    "@types/react": "19.3.3",
+    "@webgpu/types": "0.1.74",
+    "next": "16.5.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "storybook": "10.6.10",
+    "vite": "8.4.1"
+  }
+}

@@ -1,0 +1,34 @@
+/* Component styles. Class names are part of the parity contract (tools/parity.ts
+   matches `crumb`, `counter` and `button` literally), so they are global and
+   unhashed: no CSS modules. */
+body { font-family: var(--acme-font-body); max-width: var(--acme-size-page); margin: 2em auto; padding: 0 1em; color: var(--acme-color-text); background: var(--acme-color-page); }
+
+/* Heading */
+h1 { font-size: var(--acme-size-h1); margin-bottom: 0; }
+
+/* Crumb */
+.crumb { color: var(--acme-color-text-muted); margin-top: .2em; }
+
+/* DataTable */
+table { border-collapse: collapse; width: 100%; margin: var(--acme-space-block) 0; }
+th, td { border: 1px solid var(--acme-color-rule); padding: var(--acme-space-cell); }
+th { background: var(--acme-color-header); text-align: left; }
+td.n { text-align: right; font-family: var(--acme-font-figures); }
+
+/* Nav */
+nav a { margin-right: .8em; }
+
+/* Button */
+.button { display: inline-block; padding: var(--acme-space-action); background: var(--acme-color-action); color: var(--acme-color-action-text); text-decoration: none; border: 2px outset var(--acme-color-action-edge); font-weight: bold; }
+
+/* Counter */
+.counter { border: 1px dashed var(--acme-color-rule); padding: var(--acme-space-panel); margin: var(--acme-space-block) 0; background: var(--acme-color-panel); }
+
+/* Footer */
+footer { color: var(--acme-color-text-faint); font-size: var(--acme-size-small); margin-top: 3em; }
+
+/* DailyChart: the SVG fallback and the WebGPU canvas occupy the same box.
+   `color` carries the bar token to both (SVG `currentColor`, canvas computed style). */
+.chart { margin: var(--acme-space-block) 0; color: var(--acme-color-chart-bar); }
+.chart svg, .chart canvas { display: block; width: 100%; height: var(--acme-size-chart); }
+.chart [hidden] { display: none; }

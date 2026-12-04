@@ -22,13 +22,16 @@ export function apiFront(available: (name: Dependency) => Promise<boolean>, rend
     request.url = path;
     const outcome = completion(response);
     const restore = pinResponseHeaders(response, { "Connection": "close" }, ["Content-Type"], true);
+    // The buffered body is only framed when Next ends the response, which may
+    // happen after render() resolves; restoring earlier would drop it.
+    response.once("close", restore);
     try {
       await render(request, response);
     } catch (error: unknown) {
       if (response.headersSent) response.destroy(error instanceof Error ? error : new Error(String(error)));
+      // The kernel writes its error reply with the original methods.
+      else restore();
       throw error;
-    } finally {
-      restore();
     }
     await outcome;
   };

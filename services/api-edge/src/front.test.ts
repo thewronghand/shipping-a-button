@@ -47,3 +47,21 @@ test("only FR-5 JSON routes reach the edge handlers, with a Content-Length frame
     assert.deepEqual(rendered, ["/api/periods.json -"]);
   } finally { await close(application); }
 });
+
+test("a body Next ends after render() resolved is still buffered and framed with Content-Length", async () => {
+  const render = async (_request: IncomingMessage, response: ServerResponse): Promise<void> => {
+    response.setHeader("content-type", "application/json; charset=utf-8");
+    response.write("{\"periods\":");
+    // Next's pipe can finish after the handler promise settles.
+    setTimeout(() => { response.write("[]}\n"); response.end(); }, 20);
+  };
+  const { application } = httpServers(apiFront(async () => true, render), () => true);
+  const base = await listen(application);
+  try {
+    const response = await fetch(base + "/api/periods.json");
+    assert.equal(response.status, 200);
+    assert.deepEqual([...response.headers.keys()].sort(), ["connection", "content-length", "content-type", "date"]);
+    assert.equal(response.headers.get("content-length"), "15");
+    assert.equal(await response.text(), "{\"periods\":[]}\n");
+  } finally { await close(application); }
+});

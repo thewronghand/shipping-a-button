@@ -12,7 +12,7 @@ import type { Origins, PageData } from "./context.ts";
 type Dependency = "hierarchy" | "settlement" | "counter";
 type Context = { merchant_id?: string; period?: string };
 
-// The thin front server in front of Next (2장 contract shim). It sees the raw
+// The thin front server in front of Next (Chapter 2 contract shim). It sees the raw
 // request target before Next normalizes anything and applies Chapter 1's
 // allow-list: method → 405, exact path → 404, existence → 404, slash → 301,
 // readiness → 503. Only fully admitted HTML requests reach Next, and every
@@ -74,7 +74,14 @@ async function stream(request: Parameters<Handler>[0], response: Parameters<Hand
   const id = randomUUID();
   register(id, {
     data, origins: { settlement: origins.settlement, counter: origins.counter },
-    abort: (error: unknown) => { response.destroy(error instanceof Error ? error : new Error(String(error))); },
+    abort: (error: unknown) => {
+      // The outcome must not depend on whether Next flushed the shell before
+      // a hole failed: the 200 head is always committed, then the socket is
+      // closed without completing the body (no terminating chunk on HTTP/1.1,
+      // a short close-delimited body on HTTP/1.0).
+      if (!response.headersSent && !response.destroyed) response.flushHeaders();
+      response.destroy(error instanceof Error ? error : new Error(String(error)));
+    },
   });
   stripNextControlHeaders(request);
   request.headers[contextHeader] = id;
@@ -82,14 +89,17 @@ async function stream(request: Parameters<Handler>[0], response: Parameters<Hand
   request.url = target;
   const outcome = completion(response);
   const restore = pinResponseHeaders(response, { "Content-Type": "text/html; charset=utf-8", "Connection": "close" }, ["Content-Length"]);
+  // Next may still write after render() resolves, so the pin stays until the
+  // response is over.
+  response.once("close", restore);
   try {
     try {
       await render(request, response);
     } catch (error: unknown) {
       if (response.headersSent) response.destroy(error instanceof Error ? error : new Error(String(error)));
+      // The kernel writes its error reply with the original methods.
+      else restore();
       throw error;
-    } finally {
-      restore();
     }
     return await outcome && response.statusCode === 200;
   } finally { release(id); }

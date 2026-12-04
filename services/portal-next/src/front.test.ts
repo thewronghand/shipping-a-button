@@ -114,28 +114,54 @@ test("405, 404, 301 and 503 are decided before Next renders anything", async () 
   } finally { await f.close(); }
 });
 
-test("a hole failure after the head destroys the connection and publishes nothing", async () => {
-  const f = await fixture(async (request, response) => {
-    const context = lookup(String(request.headers[contextHeader]));
-    assert.ok(context);
-    response.setHeader("Content-Type", "text/html; charset=utf-8");
-    response.flushHeaders();
-    response.write("<!DOCTYPE html><p>shell</p>");
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    context.abort(new Error("settlement down"));
+// What the application socket emits when a hole fails. The ingress may
+// reframe it; tools/fault-probe.ts measures that path.
+async function rawExchange(base: string, version: "1.0" | "1.1"): Promise<{ text: string; ending: string }> {
+  return new Promise((resolve) => {
+    const socket = connect(Number(new URL(base).port), "127.0.0.1", () => socket.write(`GET /m/M001/2026-07.html HTTP/${version}\r\nHost: x\r\n\r\n`));
+    let text = "";
+    let ending = "close without FIN";
+    socket.on("data", (chunk: Buffer) => { text += chunk.toString("latin1"); });
+    socket.on("end", () => { ending = "FIN"; });
+    socket.on("error", (error: NodeJS.ErrnoException) => { ending = error.code ?? "error"; });
+    socket.on("close", () => resolve({ text, ending }));
   });
-  try {
-    const raw = await new Promise<string>((resolve, reject) => {
-      const socket = connect(Number(new URL(f.base).port), "127.0.0.1", () => socket.write("GET /m/M001/2026-07.html HTTP/1.1\r\nHost: x\r\n\r\n"));
-      let text = "";
-      socket.on("data", (chunk: Buffer) => { text += chunk.toString("latin1"); });
-      socket.on("close", () => resolve(text));
-      socket.on("error", reject);
+}
+
+for (const timing of ["after the shell was flushed", "before Next flushed anything"] as const) {
+  test(`a hole failure ${timing} sends a 200 head, then FIN with an incomplete body, and publishes nothing`, async () => {
+    const f = await fixture(async (request, response) => {
+      const context = lookup(String(request.headers[contextHeader]));
+      assert.ok(context);
+      if (timing === "after the shell was flushed") {
+        response.setHeader("Content-Type", "text/html; charset=utf-8");
+        response.flushHeaders();
+        response.write("<!DOCTYPE html><p>shell</p>");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      context.abort(new Error("settlement down"));
     });
-    assert.match(raw, /^HTTP\/1\.1 200 OK\r\n[\s\S]*transfer-encoding: chunked\r\n/i);
-    assert.ok(raw.includes("<p>shell</p>"));
-    assert.ok(!raw.endsWith("0\r\n\r\n"), "the chunked body has no terminating chunk: the client sees a truncated response");
-    await f.drain();
-    assert.equal(f.sent.length, 0);
-  } finally { await f.close(); }
-});
+    try {
+      const shell = timing === "after the shell was flushed" ? "<!DOCTYPE html><p>shell</p>" : "";
+      const http11 = await rawExchange(f.base, "1.1");
+      assert.equal(http11.ending, "FIN");
+      const [head11, body11] = http11.text.split("\r\n\r\n", 2);
+      assert.match(head11, /^HTTP\/1\.1 200 OK\r\n/);
+      assert.deepEqual(head11.split("\r\n").slice(1).map((line) => line.split(":")[0].toLowerCase()).sort(), ["connection", "content-type", "date", "transfer-encoding"]);
+      assert.match(head11, /\r\ntransfer-encoding: chunked(\r\n|$)/i);
+      // Chunks that were written, never the terminating `0\r\n\r\n`.
+      assert.equal(body11, shell ? `${shell.length.toString(16)}\r\n${shell}\r\n` : "");
+
+      const http10 = await rawExchange(f.base, "1.0");
+      assert.equal(http10.ending, "FIN");
+      const [head10, body10] = http10.text.split("\r\n\r\n", 2);
+      assert.match(head10, /^HTTP\/1\.1 200 OK\r\n/);
+      // Close-delimited: no Content-Length, no Transfer-Encoding. The only sign
+      // of failure is a body that stops short of `</html>`.
+      assert.deepEqual(head10.split("\r\n").slice(1).map((line) => line.split(":")[0].toLowerCase()).sort(), ["connection", "content-type", "date"]);
+      assert.equal(body10, shell);
+      await f.drain();
+      assert.equal(f.sent.length, 0);
+    } finally { await f.close(); }
+  });
+}

@@ -1,14 +1,16 @@
 import { connect } from "node:net";
 
 // A status code, or "closed": the peer closes the connection without
-// sending a single response byte (README C-13, half-closed client).
+// sending a single response byte (README C-13, client FIN sent immediately
+// after the request).
 export type Outcome = number | "closed";
 // The statuses one connection must yield for an outcome, in order.
 export function expectedStatuses(outcome: Outcome): number[] {
   return outcome === "closed" ? [] : [outcome];
 }
-// Bound for the close a "closed" outcome expects. An idle socket past this is
-// a timeout, never a close.
+// Bound for the close a "closed" outcome expects. rawSocketCase uses it as the
+// socket's idle timeout, so a peer that neither answers nor closes within it
+// fails the case as a timeout, never as a close.
 export const closeWithinMs = 3_000;
 
 export interface RawCase {
@@ -21,7 +23,8 @@ export interface RawCase {
   baselineDelta: number;
   followups?: Buffer[];
   timeout?: boolean;
-  // Half-close the write side (FIN) right after the request, still reading.
+  // Half-close the write side (FIN) immediately after writing the request,
+  // still reading. The pinned outcome holds for this immediate FIN only.
   halfClose?: boolean;
   bodyPath?: string;
   // Exact expected body of a non-200 reply, where it identifies the responder.
@@ -268,9 +271,15 @@ export function rawCases(authority: string): RawCase[] {
   }
   for (const target of ["/missing", csv, "host.example:443"]) add("C-14", `CONNECT ${target}`, bytes(request(target, "", "CONNECT")), target.startsWith("/") ? 400 : 404, 0, 405, 0);
   add("C-14", "OPTIONS * HTTP/1.1", bytes(request("*", "", "OPTIONS")), 404, 0, 405, 0);
-  // README C-13: a complete request followed at once by the client's FIN.
+  // README C-13: a complete request followed immediately by the client's FIN.
   // Chapter 0 answers it (a statement still counts); since Chapter 1 the
   // ingress Envoy has no half-close support and closes without a response.
+  // The pinned "closed", +0 is the expectation for an immediate FIN only. The
+  // outcome depends on when the FIN arrives relative to the response: a FIN
+  // after the gateway has finished the response leaves a normal response,
+  // and in between the request may already have been forwarded upstream when
+  // the gateway closes (a CSV could then count +1 with zero bytes received;
+  // inferred, not probed). parity prints a NOTE for that race; it is not pinned.
   for (const target of paths) {
     const delta = target === csv ? 1 : 0;
     for (const version of ["1.0", "1.1"]) {

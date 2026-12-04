@@ -620,6 +620,7 @@ async function main(): Promise<void> {
     console.log(`CASE ${scenario.group} ${scenario.name}: ${scenario.status}, +${scenario.delta}; Chapter 0 ${scenario.baselineStatus}, +${scenario.baselineDelta}.`);
   }
   console.log(`PASS: ${additionalCases.length} raw contract/C-13/C-14 cases matched their expected statuses and press deltas.`);
+  console.log("NOTE the C-13 half-close cases send their FIN immediately after the request, and only that is pinned. A FIN after the gateway has finished the response leaves a normal response; a FIN in between races the forward upstream, so the connection can close with zero bytes after the request was served (a CSV +1 with no response, inferred, not probed). That delayed-FIN race is not pinned.");
 
   for (const path of ["/M/M001/2026-07.csv", "/m/m001/2026-07.csv", "/m/M001/2026-07.CSV", "/m/M001/2026-07.csv/", "/m/M999/2026-07.csv", "/m/M001/2026-13.csv", "/m/M001/./2026-07.csv", "/m/M001/../M001/2026-07.csv", "/m//M001/2026-07.csv", "/m%2fM001/2026-07.csv", "/m%2FM001/2026-07.csv", "/m%5cM001/2026-07.csv", "/healthz", "/readyz"]) {
     assert.equal((await rawStatus(base, path)).status, 404, path);

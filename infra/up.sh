@@ -21,11 +21,18 @@ diagnostics() {
     k --request-timeout=10s -n "$namespace" get events --field-selector "involvedObject.name=${pod#pod/}" --sort-by=.metadata.creationTimestamp >&2 || true
   done
 }
+# Set while 35-transition.yaml is applied: a failed run must not leave the
+# gateway allowed to call button directly.
+transition_applied=false
 failed() {
   trap - ERR
   set +e
   echo "Bootstrap failed at line $1: $2" >&2
   for namespace in istio-system acme-data acme; do diagnostics "$namespace"; done
+  if [[ "$transition_applied" == true ]]; then
+    k --request-timeout=30s -n acme delete authorizationpolicy chapter-2-transition-button --ignore-not-found >&2 \
+      || echo 'Could not delete authorizationpolicy/chapter-2-transition-button in acme; delete it by hand' >&2
+  fi
   exit 1
 }
 trap 'failed "$LINENO" "$BASH_COMMAND"' ERR
@@ -203,6 +210,7 @@ k apply -f infra/k8s/30-ingest.yaml
 k -n acme wait --for=condition=complete job/ingest --timeout=600s
 # Keep ingress -> button allowed until the ingress routes statements to
 # button-worker (see 35-transition.yaml).
+transition_applied=true
 k apply -f infra/k8s/35-transition.yaml
 k apply -f infra/k8s/40-services.yaml
 # Fixed local tags require fresh Pods after an image rebuild.
@@ -220,6 +228,7 @@ for attempt in $(seq 1 60); do
   sleep 1
 done
 k -n acme delete authorizationpolicy chapter-2-transition-button --ignore-not-found
+transition_applied=false
 # Chapter 2 replaced portal with portal-next/api-edge; apply does not prune.
 # Removed only after the ingress stopped routing to it. Foreground deletion
 # with --wait returns only after its ReplicaSets and Pods are gone, so the
@@ -227,4 +236,9 @@ k -n acme delete authorizationpolicy chapter-2-transition-button --ignore-not-fo
 k -n acme delete deployment/portal --ignore-not-found --cascade=foreground --wait=true
 k -n acme delete service/portal serviceaccount/portal --ignore-not-found --wait=true
 istioctl version --context "$context" --output=json | assert_istio_version proxies
+# Final gate: only button-worker may call button.
+if [[ -n $(k -n acme get authorizationpolicy chapter-2-transition-button --ignore-not-found -o name) ]]; then
+  echo 'authorizationpolicy/chapter-2-transition-button is still present' >&2
+  false
+fi
 echo 'Chapter 2 ready: http://127.0.0.1:8098/'

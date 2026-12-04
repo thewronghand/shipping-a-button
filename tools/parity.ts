@@ -80,6 +80,94 @@ async function apiPaths(directory = "baseline/out/api", prefix = "/api"): Promis
   return paths.sort();
 }
 
+async function htmlPaths(directory = "baseline/out", prefix = ""): Promise<string[]> {
+  const paths: string[] = [];
+  for (const entry of await readdir(new URL(directory + "/", repository), { withFileTypes: true })) {
+    if (entry.isDirectory() && !(prefix === "" && entry.name === "api")) paths.push(...await htmlPaths(directory + "/" + entry.name, prefix + "/" + entry.name));
+    else if (entry.name.endsWith(".html")) paths.push(prefix + "/" + entry.name);
+  }
+  return paths.sort();
+}
+
+// D1 (Chapter 2): streamed HTML resolves Suspense boundaries in a different
+// order per request, so pages are compared by the figures and visible text
+// they render, never by bytes. Each region below is unique on its page, so
+// extraction does not depend on where a boundary's hidden segment landed.
+// The footer names the chapter and is excluded, as Chapter 1 already did.
+export interface PageFigures {
+  title?: string;
+  h1?: string;
+  crumb?: string;
+  nav?: { text: string; links: string[] };
+  headings: string[];
+  headerRows: string[][];
+  summary: string[][];
+  daily: string[][];
+  merchants: string[][];
+  button?: Record<string, string>;
+  counter?: string;
+  refresh?: string;
+  continueLink?: string;
+}
+
+const entities: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", middot: "\u00b7", rsaquo: "\u203a", nbsp: "\u00a0" };
+function decode(text: string): string {
+  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole: string, name: string) => {
+    if (name[0] === "#") return String.fromCodePoint(name[1] === "x" || name[1] === "X" ? parseInt(name.slice(2), 16) : Number(name.slice(1)));
+    return entities[name.toLowerCase()] ?? whole;
+  });
+}
+// Visible text: comments (React's text separators) and tags removed,
+// entities decoded, whitespace collapsed.
+function text(html: string): string {
+  return decode(html.replace(/<!--[\s\S]*?-->/g, "").replace(/<[^>]*>/g, "")).replace(/\s+/g, " ").trim();
+}
+function attributes(tag: string): Record<string, string> {
+  const found: Record<string, string> = {};
+  for (const match of tag.matchAll(/([a-zA-Z-]+)="([^"]*)"/g)) found[match[1].toLowerCase()] = decode(match[2]);
+  return found;
+}
+function first(html: string, pattern: RegExp): string | undefined { return pattern.exec(html)?.[1]; }
+
+export function pageFigures(html: string): PageFigures {
+  const page = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "").replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "");
+  const figures: PageFigures = { headings: [], headerRows: [], summary: [], daily: [], merchants: [] };
+  const title = first(page, /<title>([\s\S]*?)<\/title>/);
+  if (title !== undefined) figures.title = text(title);
+  const h1 = first(page, /<h1>([\s\S]*?)<\/h1>/);
+  if (h1 !== undefined) figures.h1 = text(h1);
+  const crumb = first(page, /<p class="crumb">([\s\S]*?)<\/p>/);
+  if (crumb !== undefined) figures.crumb = text(crumb);
+  const nav = first(page, /<nav>([\s\S]*?)<\/nav>/);
+  if (nav !== undefined) figures.nav = { text: text(nav), links: [...nav.matchAll(/<a\b[^>]*>/g)].map((tag) => attributes(tag[0]).href ?? "") };
+  figures.headings = [...page.matchAll(/<h2>([\s\S]*?)<\/h2>/g)].map((match) => text(match[1])).sort();
+  for (const row of page.matchAll(/<tr>([\s\S]*?)<\/tr>/g)) {
+    const cells = [...row[1].matchAll(/<(td|th)\b[^>]*>([\s\S]*?)<\/\1>/g)];
+    const values = cells.map((cell) => text(cell[2]));
+    if (cells.every((cell) => cell[1] === "th")) figures.headerRows.push(values);
+    else if (cells.length === 4) figures.summary.push(values);
+    else if (cells.length === 6) figures.daily.push(values);
+    else if (cells.length === 3) figures.merchants.push([...values, ...[...row[1].matchAll(/<a\b[^>]*>/g)].map((tag) => attributes(tag[0]).href ?? "")]);
+    else throw new Error(`Unexpected table row: ${text(row[1])}`);
+  }
+  figures.headerRows.sort((a, b) => a.join("\t") < b.join("\t") ? -1 : 1);
+  const button = /(<a class="button"[^>]*>)([\s\S]*?)<\/a>/.exec(page);
+  if (button) figures.button = { ...attributes(button[1]), text: text(button[2]) };
+  // Counter panel shape: counts and the counted-at clock vary with history;
+  // Chapter 1 renamed the caption's source ("access log" → "event log").
+  const counter = first(page, /<div class="counter">([\s\S]*?)<\/div>/);
+  if (counter !== undefined) {
+    const panel = text(counter);
+    assert.match(panel, /^This button has been pressed [\d,]+ times for this merchant, [\d,]+ times in total\. \(Counted from the (?:access|event) log at \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC\.\)$/, "counter panel");
+    figures.counter = panel.replace(/[\d,]+ times/g, "N times").replace(/(?:access|event) log at .* UTC/, "log at <CLOCK>");
+  }
+  const refresh = /<meta\b[^>]*http-equiv="refresh"[^>]*>/i.exec(page);
+  if (refresh) figures.refresh = attributes(refresh[0]).content;
+  const continueLink = /(<a\b[^>]*>)Continue<\/a>/.exec(page);
+  if (continueLink) figures.continueLink = attributes(continueLink[1]).href;
+  return figures;
+}
+
 // The HTTP request options preserve raw paths; fetch/URL would normalize dot segments.
 async function rawStatus(base: string, path: string, method = "GET"): Promise<{ status: number; location?: string }> {
   const url = new URL(base);
@@ -174,6 +262,23 @@ async function main(): Promise<void> {
     assert.deepEqual(withoutCountedAt(await jsonValue(base + path)), withoutCountedAt(reference), path);
   }
   console.log("PASS: 110 FR-5 JSON endpoints equal baseline/out/api; counter JSON matches shape and is checked by deltas below.");
+
+  const pages = await htmlPaths();
+  assert.equal(pages.length, 73, "Build the full baseline HTML before parity");
+  const htmlFigures = async (path: string): Promise<PageFigures> => {
+    const response = await fetch(base + path, { signal: AbortSignal.timeout(15_000), redirect: "manual" });
+    assert.equal(response.status, 200, path);
+    assert.equal(response.headers.get("content-type"), "text/html; charset=utf-8", path);
+    return pageFigures(await response.text());
+  };
+  for (const path of pages) {
+    const reference = pageFigures(await readFile(new URL("baseline/out" + path, repository), "utf8"));
+    assert.deepEqual(await htmlFigures(path), reference, path);
+  }
+  for (const [alias, path] of [["/", "/index.html"], ["/m/M001/", "/m/M001/index.html"], ["/m/M001/2026-07.html?q=x", "/m/M001/2026-07.html"]]) {
+    assert.deepEqual(await htmlFigures(alias), pageFigures(await readFile(new URL("baseline/out" + path, repository), "utf8")), alias);
+  }
+  console.log(`PASS: ${pages.length} baseline HTML pages and 3 aliases return 200 with equal figures and visible text (D1: extracted, not byte-compared; footer excluded).`);
   assert.deepEqual(await rawStatus(base, "/m/M001"), { status: 301, location: "/m/M001/" });
 
   const counter = async (): Promise<Counter> => await jsonValue(base + "/api/counter.json") as Counter;
@@ -235,8 +340,8 @@ async function main(): Promise<void> {
 
   const additionalCases = rawCases(new URL(base).host);
   for (const scenario of additionalCases) {
-    // API bytes must equal an ordinary GET. HTML's only volatile field here is
-    // the counted-at clock: the prior case's press delta has already settled.
+    // API bytes must equal an ordinary GET. HTML is compared by its extracted
+    // figures and visible text (D1); the prior press delta has settled.
     const reference = scenario.bodyPath && !scenario.bodyPath.endsWith(".csv") ? await bytes(base + scenario.bodyPath) : undefined;
     const result = await rawSocketCase(base, scenario);
     assert.deepEqual(result.responses.map((response) => response.status), [scenario.status], scenario.name + ": one response then connection close");
@@ -245,9 +350,8 @@ async function main(): Promise<void> {
       assert.match(result.responses[0].headers, /^connection:\s*close\s*$/im, scenario.name);
     }
     if (reference !== undefined) {
-      const normalizeClock = (body: Buffer): Buffer => scenario.bodyPath?.endsWith(".html")
-        ? Buffer.from(body.toString("utf8").replace(/(Counted from the event log at )\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC(?=\.\))/, "$1<CLOCK>")) : body;
-      assert.deepEqual(normalizeClock(result.responses[0].body), normalizeClock(reference), scenario.name + ": canonical body bytes (HTML counted-at clock excluded)");
+      if (scenario.bodyPath?.endsWith(".html")) assert.deepEqual(pageFigures(result.responses[0].body.toString("utf8")), pageFigures(reference.toString("utf8")), scenario.name + ": canonical page figures and visible text");
+      else assert.deepEqual(result.responses[0].body, reference, scenario.name + ": canonical body bytes");
       assert.match(result.responses[0].headers, scenario.bodyPath?.endsWith(".html") ? /^content-type:\s*text\/html; charset=utf-8\s*$/im : /^content-type:\s*application\/json; charset=utf-8\s*$/im, scenario.name);
     }
     if (scenario.timeout) assert.ok(result.elapsed >= 4_500 && result.elapsed < 7_500, `${scenario.name}: elapsed ${result.elapsed}ms`);
@@ -316,5 +420,7 @@ async function main(): Promise<void> {
   console.log(`PASS: counter delta ${after.total - before.total} = ${downloads} normal + 2 long queries + 2 HTTP/1.0 downloads + ${additionalCases.reduce((total, scenario) => total + scenario.delta, 0)} raw presses + 1 successful no-read write; each raw case asserts its contract/registered status and press delta.`);
 }
 
-try { await main(); }
-catch (error: unknown) { console.error(error); process.exitCode = 1; }
+if (import.meta.main) {
+  try { await main(); }
+  catch (error: unknown) { console.error(error); process.exitCode = 1; }
+}

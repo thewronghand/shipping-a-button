@@ -13,9 +13,39 @@ export interface RawCase {
   bodyPath?: string;
 }
 
-export interface RawResponse { status: number; headers: string; body: Buffer }
+// `length` is the number of wire bytes the response occupied (head + framing).
+export interface RawResponse { status: number; headers: string; body: Buffer; length: number }
 
-export function parseResponses(bytes: Buffer): RawResponse[] {
+// Decodes a chunked body starting at `start`. Returns undefined until the
+// terminating chunk and its trailer section have arrived.
+function chunked(bytes: Buffer, start: number): { body: Buffer; end: number } | undefined {
+  const parts: Buffer[] = [];
+  let position = start;
+  for (;;) {
+    const line = bytes.indexOf("\r\n", position);
+    if (line < 0) return undefined;
+    const size = /^([0-9a-f]+)(?:;[^\r\n]*)?$/i.exec(bytes.toString("latin1", position, line));
+    if (!size) throw new Error("Invalid chunk size line");
+    const length = parseInt(size[1], 16);
+    position = line + 2;
+    if (length === 0) {
+      // Trailer fields (none expected) end with an empty line.
+      const trailer = bytes.indexOf("\r\n", position);
+      if (trailer < 0) return undefined;
+      if (trailer !== position) throw new Error("Unexpected chunked trailer fields");
+      return { body: Buffer.concat(parts), end: trailer + 2 };
+    }
+    if (position + length + 2 > bytes.length) return undefined;
+    if (bytes.toString("latin1", position + length, position + length + 2) !== "\r\n") throw new Error("Invalid chunk terminator");
+    parts.push(bytes.subarray(position, position + length));
+    position += length + 2;
+  }
+}
+
+// Chapter 2 streams HTML (D1): a page arrives chunked to HTTP/1.1 clients and
+// close-delimited to HTTP/1.0 clients. Content-Length framing is unchanged for
+// CSV and JSON. Interim (1xx) responses are never acceptable.
+export function parseResponses(bytes: Buffer, atEof = false): RawResponse[] {
   const responses: RawResponse[] = [];
   let position = 0;
   while (position < bytes.length) {
@@ -24,10 +54,25 @@ export function parseResponses(bytes: Buffer): RawResponse[] {
     const headers = bytes.toString("latin1", position, boundary);
     const status = /^HTTP\/1\.[01] (\d{3}) /.exec(headers);
     const length = /^content-length:\s*(\d+)\s*$/im.exec(headers);
-    if (!status || !length) throw new Error("Raw parity requires a framed HTTP/1.x response with Content-Length");
-    const end = boundary + 4 + Number(length[1]);
-    if (end > bytes.length) break;
-    responses.push({ status: Number(status[1]), headers, body: bytes.subarray(boundary + 4, end) });
+    const isChunked = /^transfer-encoding:\s*chunked\s*$/im.test(headers);
+    if (!status || status[1].startsWith("1") || (length && isChunked)) throw new Error("Raw parity requires a framed HTTP/1.x response with Content-Length");
+    let body: Buffer;
+    let end: number;
+    if (length) {
+      end = boundary + 4 + Number(length[1]);
+      if (end > bytes.length) break;
+      body = bytes.subarray(boundary + 4, end);
+    } else if (isChunked) {
+      const decoded = chunked(bytes, boundary + 4);
+      if (!decoded) break;
+      ({ body, end } = decoded);
+    } else {
+      // Close-delimited: complete only once the peer has closed.
+      if (!atEof) break;
+      end = bytes.length;
+      body = bytes.subarray(boundary + 4, end);
+    }
+    responses.push({ status: Number(status[1]), headers, body, length: end - position });
     position = end;
   }
   return responses;
@@ -67,8 +112,8 @@ export async function rawSocketCase(base: string, scenario: RawCase): Promise<{ 
       if (failure) { reject(failure); return; }
       try {
         const bytes = Buffer.concat(chunks);
-        const responses = parseResponses(bytes);
-        const framedLength = responses.reduce((total, response) => total + Buffer.byteLength(response.headers, "latin1") + 4 + response.body.length, 0);
+        const responses = parseResponses(bytes, true);
+        const framedLength = responses.reduce((total, response) => total + response.length, 0);
         if (responses.length === 0 || framedLength !== bytes.length) throw new Error(`Incomplete raw response: ${scenario.name}`);
         resolve({ responses, elapsed: Date.now() - started });
       } catch (error: unknown) { reject(error); }

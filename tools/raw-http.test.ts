@@ -31,6 +31,14 @@ test("raw response framing detects extra complete responses and waits for an inc
   assert.equal(parseResponses(first.subarray(0, first.length - 1)).length, 0);
   assert.deepEqual(parseResponses(Buffer.concat([first, second])).map((response) => response.status), [200, 503]);
   assert.throws(() => parseResponses(Buffer.concat([Buffer.from("HTTP/1.1 100 Continue\r\n\r\n"), first])), /framed HTTP/);
+  // Chapter 2 streams HTML: chunked to HTTP/1.1, close-delimited to HTTP/1.0.
+  const streamed = Buffer.from("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n<html\r\n2;x=y\r\n/>\r\n0\r\n\r\n");
+  assert.equal(parseResponses(streamed.subarray(0, streamed.length - 2)).length, 0, "waits for the terminating chunk");
+  assert.deepEqual(parseResponses(streamed).map((response) => [response.body.toString(), response.length]), [["<html/>", streamed.length]]);
+  const closed = Buffer.from("HTTP/1.0 200 OK\r\nConnection: close\r\n\r\n<html/>");
+  assert.equal(parseResponses(closed).length, 0, "a close-delimited body is incomplete until EOF");
+  assert.deepEqual(parseResponses(closed, true).map((response) => response.body.toString()), ["<html/>"]);
+  assert.throws(() => parseResponses(Buffer.from("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n")), /chunk size/);
 });
 
 test("raw keep-alive client sends a followup after reading a whole response and observes closure", async () => {

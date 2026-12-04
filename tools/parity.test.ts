@@ -1,0 +1,56 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { pageFigures } from "./parity.ts";
+
+const repository = new URL("../", import.meta.url);
+const read = (path: string): string => readFileSync(new URL(path, repository), "utf8");
+
+// Rewrites a baseline page the way React's streaming renderer delivers it:
+// literal characters for entities, text separators, tbody, a self-closed
+// meta, Chapter 2's footer and counts, and the figure tables moved to hidden
+// segments at the end in a request-dependent order.
+function streamed(html: string, order: "summary-first" | "daily-first"): string {
+  const tables = [...html.matchAll(/<table>[\s\S]*?<\/table>\n/g)].map((match) => match[0]);
+  let page = html.replaceAll("&rsaquo;", "›").replaceAll("&middot;", "·")
+    .replace(/<h2>Settlement summary — /, "<h2>Settlement summary — <!-- -->")
+    .replace(/pressed <strong>\d+<\/strong>/, "pressed <strong>1,234</strong>")
+    .replace("Counted from the access log", "Counted from the event log")
+    .replace(/Chapter 0: [^<]*/, "Chapter 2: Next.js, streaming and an edge runtime.")
+    .replace(/<meta http-equiv="refresh" content="([^"]*)">/, '<meta http-equiv="refresh" content="$1"/>');
+  const segments = tables.map((table, index) => {
+    page = page.replace(table, `<!--$?--><template id="B:${index}"></template><!--/$-->`);
+    return `<div hidden id="S:${index}">${table.replace("<table>\n", "<table><tbody>").replace("</table>", "</tbody></table>")}</div><script>$RC("B:${index}","S:${index}")</script>`;
+  });
+  if (order === "daily-first") segments.reverse();
+  return page.replace("</body>", segments.join("") + "</body>");
+}
+
+test("baseline pages yield their figures, visible text and links", () => {
+  const index = pageFigures(read("baseline/out/index.html"));
+  assert.equal(index.title, "Acme Payments — Merchant Portal");
+  assert.equal(index.merchants.length, 18);
+  assert.deepEqual(index.merchants[0].slice(-1), ["m/M001/"]);
+  const redirect = pageFigures(read("baseline/out/m/M001/index.html"));
+  assert.deepEqual([redirect.refresh, redirect.continueLink], ["0; url=2026-09.html", "2026-09.html"]);
+  const period = pageFigures(read("baseline/out/m/M001/2026-07.html"));
+  assert.equal(period.summary.length, 1);
+  assert.equal(period.daily.length, 31);
+  assert.equal(period.crumb, "Willow Distribution › Willow Agency › M001 · fee rate 3.30%");
+  assert.deepEqual(period.nav, { text: "Period: 2026-07 2026-082026-09 · all merchants", links: ["2026-08.html", "2026-09.html", "../../"] });
+  assert.deepEqual(period.button, { class: "button", href: "2026-07.csv", download: "acme-statement-M001-2026-07.csv", text: "Download settlement statement (CSV)" });
+  assert.equal(period.counter, "This button has been pressed N times for this merchant, N times in total. (Counted from the log at <CLOCK>.)");
+});
+
+test("streamed HTML with either boundary order equals the baseline; a changed figure does not", () => {
+  for (const path of ["baseline/out/index.html", "baseline/out/m/M001/index.html", "baseline/out/m/M007/2026-08.html"]) {
+    const html = read(path);
+    for (const order of ["summary-first", "daily-first"] as const) assert.deepEqual(pageFigures(streamed(html, order)), pageFigures(html), `${path} ${order}`);
+  }
+  const html = read("baseline/out/m/M007/2026-08.html");
+  const cell = /<td class="n">([\d,]+)<\/td><\/tr>\n<\/table>/.exec(html);
+  assert.ok(cell);
+  assert.notDeepEqual(pageFigures(streamed(html.replace(cell[0], cell[0].replace(cell[1], cell[1] + "1")), "summary-first")), pageFigures(html));
+  assert.notDeepEqual(pageFigures(html.replace('href="../../"', 'href="../"')), pageFigures(html));
+  assert.throws(() => pageFigures(html.replace("times in total", "presses in total")), /counter panel/);
+});

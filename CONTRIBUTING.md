@@ -32,10 +32,11 @@ A change that breaks any of the following SHALL NOT be merged, whatever else it 
 
 ## 3. Code conventions
 
-- TypeScript: `any` is not permitted; use `unknown` or a concrete type. Imports follow the existing workspace conventions (`@acme/kernel/...` across packages, relative paths within one).
+- TypeScript: `any` is not permitted; use `unknown` or a concrete type. Imports follow the existing workspace conventions: `@acme/<package>/...` across packages, relative paths within one. The one exception is a test that imports a script from `tools/`, which is not a package (`portal-next/src/next-render.test.ts` reads `tools/parity.ts`).
 - Code comments are in English.
-- Diagnostics are written with `console.log` only (S-03). `console.error`, `console.warn`, `console.info` and `console.debug` are rejected by the lint gate.
-- `useEffect` and `useLayoutEffect` are not permitted in any form: named or aliased import, `React.useEffect`, `React["useEffect"]`, or destructuring (S-04). A namespace import of `react` (`import * as React from "react"`) is rejected too, because it could reach them. The lint gate rejects all of these.
+- Diagnostics are written with `console.log` only (S-03). The lint gate rejects every other console method, and every way of reaching one without writing `console.<method>`: destructuring (`const { error } = console`), aliasing or passing `console` on, computed access (`console[name]`) and access through another object (`globalThis.console`). The one exception is node:test's `context.mock.method(console, "log", ...)`.
+- `useEffect`, `useLayoutEffect` and `useInsertionEffect` are not permitted in any form: named or aliased import, `React.useEffect`, or destructuring (S-04). Computed member access on the React module object (default or namespace import, `require("react")`, or an alias of one) is rejected whatever the key, so `React["use" + "Effect"]` and ``React[`useEffect`]`` fail too. A namespace import of `react` (`import * as React from "react"`) is rejected as well, because it could reach them. The lint gate rejects all of these.
+- Inline ESLint configuration comments (`eslint-disable`, `eslint-disable-next-line`, `/* eslint rule: off */`) have no effect: the gate sets `noInlineConfig`, and ESLint's warning about each comment fails `--max-warnings 0`.
 
 ## 4. Gates
 
@@ -44,14 +45,17 @@ A change that breaks any of the following SHALL NOT be merged, whatever else it 
 ```sh
 bun install --frozen-lockfile   # the lockfile is authoritative
 bun run test                    # node --test (see README C-02)
-bun run typecheck               # tsc for services, portal-next and api-edge
+bun run typecheck               # tsc for services, portal-next, api-edge and design-system
 bun run lint                    # ESLint: S-04 and S-03 rules only
 bun audit                       # dependency CVE gate (C-06)
+bun run --cwd design-system storybook:build   # Storybook static build
 ```
 
 Run them before opening a pull request and judge them by exit code, not by the absence of output.
 
-`bun run lint` lints every TypeScript and TSX file under `services/` and `tools/` with `services/eslint.config.js`. It is not a style guide: it enforces the two stakeholder rules above and nothing else. `tools/lint-gate.test.ts` runs the same configuration on inline snippets, so removing a rule fails `bun run test` as well as weakening the gate.
+`bun run lint` lints every TypeScript, TSX and JavaScript source file (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`) under `services/` and `tools/` with `services/eslint.config.js`; build output (`.next/`, `dist/`, `storybook-static/`) and `node_modules/` are excluded. It is not a style guide: it enforces the two stakeholder rules above and nothing else. `tools/lint-gate.test.ts` runs the same configuration on inline snippets, so removing a rule fails `bun run test` as well as weakening the gate.
+
+No image builds Storybook, so the Storybook static build is a gate of its own: `glob` is overridden to 14.0.7, outside the `^13` range its only consumer declares, to clear advisories the audit gate found (GHSA-qxr8-q827-836c in `glob`, and two in the `minimatch` that `glob` 13 brings; see [SECURITY.md](SECURITY.md) §2.3), and the build proves the consumer still works with it.
 
 `bun audit` MUST report no vulnerabilities. Dependency policy, including the treatment of `random-auth-package`, is in [SECURITY.md](SECURITY.md). New dependencies MUST be added with `bun add` so that `bun.lock` records them, and MUST NOT be added to `trustedDependencies` merely to make an install script run.
 

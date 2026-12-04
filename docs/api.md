@@ -15,7 +15,10 @@ The API is read-only, unauthenticated and small. It has five routes. Its figures
 | Chapter | Base URL | Served by |
 |---|---|---|
 | 0 | `http://127.0.0.1:8097` | `perl baseline/button.pl serve`, from files written by `build` |
-| 2 onwards | `http://127.0.0.1:8098` | Istio ingress gateway, route prefix `/api/` → `api-edge` |
+| 2 | `http://127.0.0.1:8098` | Istio ingress gateway, route prefix `/api/` → `api-edge` (Deployment) |
+| 3 onwards | `http://127.0.0.1:8098` | Istio ingress gateway, route prefix `/api/` → Knative activator → `queue-proxy` → `api-edge` (Knative Service, revision `api-edge-r3`, scales to zero) |
+
+From Chapter 3 (S-03, serverless), `api-edge` runs as a Knative Service (`infra/k8s/45-api-edge.yaml`). The ingress sends every `/api/` request to the revision's public Service, whose endpoints are always Knative's activator (`target-burst-capacity: -1`); the activator starts a Pod if there is none (a cold start adds several seconds to that request), then proxies to the Pod's `queue-proxy` on port 8012, which forwards to `api-edge`. The ingress removes Knative's probe headers (`K-Network-Probe`, `K-Network-Hash`, `K-Kubelet-Probe`) and `User-Agent` first, so a client cannot get a Knative probe reply instead of the API's.
 
 From Chapter 2, `api-edge` is a Next.js 16.5.0 app whose route handlers run with `runtime = 'edge'` (C-02). A Node front server in the same process checks method and path before Next sees the request, and buffers the response so that it is framed with `Content-Length` (see `services/api-edge/src/front.ts`). The handlers read from three internal services: `hierarchy` (merchants), `settlement` (periods and figures) and `counter` (presses).
 
@@ -23,13 +26,13 @@ From Chapter 2, `api-edge` is a Next.js 16.5.0 app whose route handlers run with
 
 **Method.** `GET` only. Any other method, `HEAD` included, returns `405` with body `GET only`.
 
-**Path.** Paths are matched exactly against the patterns below. There are no trailing-slash, case or index variants; anything else under `/api/` returns `404`.
+**Path.** Paths are matched exactly against the patterns below, on the raw path: there are no trailing-slash, case, index, dot-segment (`/./`, `/../`), doubled-slash or percent-encoded (`%2F`, `%5C`, `%2E`) variants. A well-formed path that matches no route returns `404` `not found`, as in Chapter 0. From Chapter 3 a path with invalid percent-encoding (`%` not followed by two hex digits, e.g. `/api/%`, `/api/periods.json%zz`) returns `400` from the activator instead (see Error responses).
 
 **Query string.** Ignored, as in Chapter 0. `/api/periods.json?x=1` is `/api/periods.json`.
 
 **Request headers.** No request header changes the response. Conditional (`If-*`) and Next.js control headers (`RSC`, `Next-*`, `X-Nextjs-*` and similar) are removed before Next sees the request.
 
-**Successful responses.**
+**Successful responses.** Every `200` and every error that `api-edge` writes passes through the activator and `queue-proxy` unchanged; the header set below is what the client receives.
 
 | Header | Value | Set by |
 |---|---|---|
@@ -40,7 +43,7 @@ From Chapter 2, `api-edge` is a Next.js 16.5.0 app whose route handlers run with
 
 That is the complete set of header names; there is no `Cache-Control`, `ETag`, `Vary` or `Transfer-Encoding`. Parity asserts the exact set (`tools/raw-http.ts`), so a header added by a future Next.js or Envoy default is a parity failure. The body is one JSON value followed by a newline (`\n`).
 
-**Error responses.** `Content-Type: text/plain`, `Content-Length` and `Connection: close`, plus the ingress headers above. The body is a fixed phrase followed by a newline; internal details are logged, never returned.
+**Error responses.** Errors written by `api-edge` carry `Content-Type: text/plain`, `Content-Length` and `Connection: close`, plus the ingress headers above. The body is a fixed phrase followed by a newline; internal details are logged, never returned.
 
 | Status | Body | When |
 |---|---|---|
@@ -50,7 +53,14 @@ That is the complete set of header names; there is no `Cache-Control`, `ETag`, `
 | `502` | `bad gateway` | A backing service was unreachable, timed out (10 s) or answered a status other than 404 or 503 |
 | `503` | `unavailable` | A backing service the route needs is not ready (readiness probe, cached for 2 s), or it answered 503 |
 
-The ingress gateway rejects some malformed or unusual request forms with `400` before they reach `api-edge`. These are registered in README §6 (C-12, C-13, C-14) and do not depend on the route.
+Two other components can answer before `api-edge`; their replies are registered in README §6 and checked by parity's raw fixtures (`tools/raw-http.ts`):
+
+| Status | Body | Headers | From | When |
+|---|---|---|---|---|
+| `400`, `408`, `501` | Envoy's own | `Content-Length`, `Content-Type`, `Date`, `Server`, `Connection` | Ingress gateway | Malformed or unusual request forms (C-12, C-13, C-14), on any route: the gateway decides before routing |
+| `400` | `400 Bad Request`, no trailing newline | `Content-Type: text/plain; charset=utf-8`, `Transfer-Encoding: chunked` (no `Content-Length`), plus the ingress headers | Knative activator (Chapter 3) | Invalid percent-encoding in an `/api/` path (C-14). Only on `/api/`: the same path under `/m/` still reaches its service and returns `404`, as in Chapter 0 |
+
+The activator's `400` is the only API response not framed with `Content-Length`; it is a C-14 entry, not part of the contract for well-formed requests. Any request that is well-formed under RFC 9112 reaches `api-edge` and gets Chapter 0's status and values (JSON formatting aside, see below).
 
 **JSON formatting.** Chapter 0 pretty-prints with sorted keys; Chapters 1 onwards emit compact JSON with keys in the order listed below. Key order and whitespace are not part of the contract. Values are.
 
@@ -178,4 +188,4 @@ The statement CSV has the columns `date,settlement_date,transactions,amount,fee,
 
 ## 6. Verification
 
-`node tools/parity.ts` (README §11) fetches every API route for every merchant and period through the ingress and compares the parsed values with Chapter 0's files, ignoring `counted_at`. It also checks the `404` and `405` cases and the press delta of every request it makes.
+`node tools/parity.ts` (README §11) fetches every API route for every merchant and period through the ingress and compares the parsed values with Chapter 0's files, ignoring `counted_at`. It also checks the `404` and `405` cases, the path variants of `/api/periods.json` and `/api/m/M001/2026-07/summary.json` listed under Path (each `404` `not found`, as measured on Chapter 0), the activator's C-14 `400`, and the press delta of every request it makes.

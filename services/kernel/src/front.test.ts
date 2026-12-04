@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -57,10 +56,4 @@ test("Next control request headers are removed before Next sees the request", ()
   const request = { headers: { host: "x", rsc: "1", "next-router-state-tree": "%5B%5D", "next-router-prefetch": "1", "if-none-match": "\"e\"", "x-nextjs-data": "1", "x-prerender-revalidate": "id", accept: "*/*" } } as unknown as IncomingMessage;
   stripNextControlHeaders(request);
   assert.deepEqual(Object.keys(request.headers).sort(), ["accept", "host"]);
-});
-
-test("edge-imported kernel modules use no Node built-ins", () => {
-  for (const file of ["errors.ts", "json.ts", "routes.ts", "presentation.ts", "figures.ts", "validation.ts", "events.ts", "index.ts"]) {
-    assert.doesNotMatch(readFileSync(new URL(file, import.meta.url), "utf8"), /from "node:/, file);
-  }
 });

@@ -132,8 +132,8 @@ Stakeholders are identified by register number. Select a portrait to view the st
 |---|---|---|---|---|---|
 | S-01 | <a href="https://www.youtube.com/watch?v=xE9W9Ghe4Jk&t=30s"><img src="docs/assets/stakeholders/s-01.png" width="48" height="48" alt="S-01"></a> | Architecture | Ask whether it scales before anything exists. Adopt graph databases (Neo4j **and** Dgraph), microservices, a bounded context for the button, a Kafka topic per interaction, event-sourced edges, and a service mesh with mTLS. Plan for user 200,001. | 1 | ✅ Accepted |
 | S-02 | <a href="https://www.youtube.com/watch?v=xE9W9Ghe4Jk&t=66s"><img src="docs/assets/stakeholders/s-02.png" width="48" height="48" alt="S-02"></a> | Stack & runtime | Question the choice of plain Next.js. Expect every choice to be obsolete within weeks. Use streaming SSR, partial pre-rendering and the edge runtime. Node is fine; Bun is recommended; Cloudflare Workers are what they actually use. | 2 | ✅ Accepted |
-| S-03 | <a href="https://www.youtube.com/watch?v=xE9W9Ghe4Jk&t=124s"><img src="docs/assets/stakeholders/s-03.png" width="48" height="48" alt="S-03"></a> | Growth | Serverless. Design system. WebGPU. `console.log()`. Install an authentication package of unspecified provenance. Later: A/B testing, targeting rules, global rollout, kill switch, feature flags. | 3, 8 | ✅ Accepted |
-| S-04 | <a href="https://www.youtube.com/watch?v=xE9W9Ghe4Jk&t=149s"><img src="docs/assets/stakeholders/s-04.png" width="48" height="48" alt="S-04"></a> | Open source | Publish it for transparency and community. Remove all `useEffect`. Provide documentation and a README. | 3 | ✅ Accepted *(you are reading it)* |
+| S-03 | <a href="https://www.youtube.com/watch?v=xE9W9Ghe4Jk&t=124s"><img src="docs/assets/stakeholders/s-03.png" width="48" height="48" alt="S-03"></a> | Growth | Serverless. Design system. WebGPU. `console.log()`. Install an authentication package of unspecified provenance. Later: A/B testing, targeting rules, global rollout, kill switch, feature flags. | 3, 8 | ✅ Accepted *(Chapter 3 part shipped; the later part is Chapter 8's)* |
+| S-04 | <a href="https://www.youtube.com/watch?v=xE9W9Ghe4Jk&t=149s"><img src="docs/assets/stakeholders/s-04.png" width="48" height="48" alt="S-04"></a> | Open source | Publish it for transparency and community. Remove all `useEffect`. Provide documentation and a README. | 3 | ✅ Accepted *(you are reading it; see also [LICENSE](LICENSE), [CONTRIBUTING](CONTRIBUTING.md), [SECURITY](SECURITY.md) and the [API reference](docs/api.md))* |
 | S-05 | <a href="https://www.youtube.com/watch?v=xE9W9Ghe4Jk&t=172s"><img src="docs/assets/stakeholders/s-05.png" width="48" height="48" alt="S-05"></a> | Build | Monorepo, but not with beginner tooling: Bazel. Optimise the Docker layer cache. Dashboards deserve deterministic builds too. | 4 | ✅ Accepted |
 | S-06 | <a href="https://www.youtube.com/watch?v=xE9W9Ghe4Jk&t=191s"><img src="docs/assets/stakeholders/s-06.png" width="48" height="48" alt="S-06"></a> | Rust | Rewrite in Rust before starting. Use Leptos. No — Dioxus Native, on the GPU. Nightly broke; back to Leptos. Write your own framework, then your own operating system. Do not look at the benchmarks. | 5 | ✅ Accepted · 🗂 Own framework excluded · 📅 OS deferred to 2030 |
 | S-07 | <a href="https://www.youtube.com/watch?v=xE9W9Ghe4Jk&t=241s"><img src="docs/assets/stakeholders/s-07.png" width="48" height="48" alt="S-07"></a> | Heritage | One Perl script and a cron job would have sufficed in 1997. No containers. No YAML. Regular expressions. | 0 | ✅ Accepted *(as the control group)* |
@@ -163,20 +163,20 @@ Under P-2, most apparent conflicts resolve into acceptance: S-01 mandated micros
 | ID | Conflict | Resolution | Ground |
 |---|---|---|---|
 | C-01 | Rust vs Java vs TypeScript backends | Separate services; all three are used. | Resolved by acceptance (S-01) |
-| C-02 | Node vs Bun vs Workers; partial prerendering vs the edge runtime | All three runtimes are used. Bun is the package manager and script runner (`bun install`, `bun.lock`, `bun run`); the test suite still runs under `node --test`, because Bun's own runner passed only 7 of 23 (16 failed, 10 errors). Node 24 runs the server-side rendering of both Next.js apps and every Chapter 1 service. A Worker under workerd sits in front of statement downloads (the button's CSV route), not the JSON API. Next.js 16.5.0 refuses a route `runtime` setting in an app with partial prerendering (`cacheComponents`), so each gets its own app: `portal-next` (partial prerendering and streaming SSR) and `api-edge` (every FR-5 route handler on `runtime = 'edge'`, which self-hosted Next runs in a `vm` sandbox inside the Node process). See [Chapter 2](docs/architecture/chapter-2.md). | Resolved by acceptance (S-02) |
+| C-02 | Node vs Bun vs Workers; partial prerendering vs the edge runtime | All three runtimes are used. Bun is the package manager and script runner (`bun install`, `bun.lock`, `bun run`); the test suite still runs under `node --test`, because Bun's own runner passed only 7 of 23 (16 failed, 10 errors). Node 24 runs the server-side rendering of both Next.js apps and every Chapter 1 service. A Worker under workerd sits in front of statement downloads (the button's CSV route), not the JSON API. Next.js 16.5.0 refuses a route `runtime` setting in an app with partial prerendering (`cacheComponents`), so each gets its own app: `portal-next` (partial prerendering and streaming SSR) and `api-edge` (every FR-5 route handler on `runtime = 'edge'`, which self-hosted Next runs in a `vm` sandbox inside the Node process). See [Chapter 2](docs/architecture/chapter-2.md). From Chapter 3 `api-edge` is also serverless (S-03): the same app and runtimes, deployed as a Knative Service that scales to zero. See [Chapter 3](docs/architecture/chapter-3.md). | Resolved by acceptance (S-02) |
 | C-03 | Neo4j vs Dgraph | Both. | Resolved by acceptance (S-01) |
 | C-04 | Leptos vs Dioxus Native | They do not compete: Leptos serves the web portal; Dioxus Native serves a desktop client of the same dashboard. | Resolved by acceptance (S-06) |
 | C-05 | "No containers, no YAML" vs Docker, Kubernetes and an application YAML | The Perl batch runs on the host under cron, outside any container, with no YAML. | P-2 (1) |
-| C-06 | Unvetted auth package vs dependency policy vs SAML | The package is installed, MUST pass a CVE audit gate, and SAML is layered on top. | Resolved by acceptance (S-03, S-10, S-11) |
+| C-06 | Unvetted auth package vs dependency policy vs SAML | The package is installed, MUST pass a CVE audit gate, and SAML is layered on top. From Chapter 3: `random-auth-package@0.2.0` is a dependency pinned by integrity in `bun.lock`, read as source before installation, **never imported**, and its `postinstall` is blocked by Bun's default; `bun audit` runs in `infra/up.sh` with no allowlist and fails the bring-up on any advisory. SAML arrives in Chapter 7. See [SECURITY.md](SECURITY.md) §2. | Resolved by acceptance (S-03, S-10, S-11) |
 | C-07 | Paging service | Free webhook-based alerting. Alert rules are implemented in full. | P-2 (2) |
 | C-08 | Commercial identity provider | Local Keycloak as SAML IdP. | P-2 (2) |
 | C-09 | Cloudflare Workers deployment | The Worker is not deployed to Cloudflare. It runs under `workerd serve` (workerd 1.20261202.1, the open-source runtime behind Cloudflare Workers, pinned by integrity in `bun.lock`) in a pod in the local cluster, behind the mesh like every other workload. `wrangler dev` is not used either: it adds `CF-Worker` and `Accept-Encoding` to upstream requests, which `workerd serve` does not. Deployment to Cloudflare remains optional and is not measured. | P-2 (2) |
 | C-10 | Commercial APM | Open-source stack fed by OpenTelemetry. | P-2 (2) |
 | C-11 | S-01's button-hover interaction is observable only in the browser; S-07's Chapter 0 rejects every non-GET before routing. | Add only `POST /i/button-hovered` (204 for valid beacons; 400/413 for invalid payloads). GET on every `/i/*` remains 404; other methods and POST on every other `/i/*`, including `/i/page-viewed`, `/i/period-selected` and `/i/button-pressed`, remain 405 when accepted by the ingress codec (C-13). Portal derives page views and period selections from successful HTML GETs. None of these events count as presses. | P-2 (1): S-01 and S-07 cannot both be satisfied literally for hover |
 | C-12 | S-01's service mesh and S-07's baseline semantics cannot both be satisfied literally for rejected fragment-bearing request targets. | Raw `GET /m/M001/2026-07.html#frag` and `GET /m/M001/2026-07.csv#frag` return gateway 400 instead of Chapter 0's 404; both have press delta 0. The gateway rejects every literal `#` in a target, including `/m/M001/2026-07.{html,csv}?q=x#frag`: Chapter 0 discards that query and returns 200 (CSV +1 press), whereas Chapter 1 returns 400, +0. Absolute-form `GET http://127.0.0.1:8098/m/M001/2026-07.{html,csv}` and `GET http://evil.example/m/M001/2026-07.{html,csv}` are rejected with 404 and delta 0, preserving Chapter 0; dot segments, repeated slashes and escaped slashes also retain 404. See [the mesh contract](docs/architecture/chapter-1.md#where-the-mesh-changed-the-contract). | P-2 (1) |
-| C-13 | S-01's Istio mesh HTTP/1 codec and S-07's permissive request parser differ for Host-less HTTP/1.1 and unrecognized method tokens. | With Istio 1.31.2 (Envoy 1.39), raw `GET /api/periods.json HTTP/1.1` and `GET /m/M001/2026-07.html HTTP/1.1` without Host: Chapter 0 **200/+0**, Chapter 1 **400/+0**. Raw `GET /m/M001/2026-07.csv HTTP/1.1` without Host: Chapter 0 **200/+1**, Chapter 1 **400/+0**. Each of `FOO` and lowercase `get`, targeting either `/m/M001/2026-07.csv` or `/missing`, over either HTTP/1.0 or HTTP/1.1 with Host: Chapter 0 **405/+0**, Chapter 1 **400/+0**. Envoy's supported HTTP/1 options provide no HTTP/1.1 default authority or custom-method admission; its `allow_custom_methods` field is hidden and marked work in progress. See [version-specific evidence](docs/architecture/chapter-1.md#where-the-mesh-changed-the-contract). HTTP/1.0 GETs with or without Host are enabled and preserve Chapter 0's status and press delta. | P-2 (1): S-01 and S-07 cannot both be satisfied literally for these request forms |
+| C-13 | S-01's Istio mesh HTTP/1 codec and S-07's permissive request parser differ for Host-less HTTP/1.1, unrecognized method tokens and a client that half-closes its connection. | With Istio 1.31.2 (Envoy 1.39), raw `GET /api/periods.json HTTP/1.1` and `GET /m/M001/2026-07.html HTTP/1.1` without Host: Chapter 0 **200/+0**, Chapter 1 **400/+0**. Raw `GET /m/M001/2026-07.csv HTTP/1.1` without Host: Chapter 0 **200/+1**, Chapter 1 **400/+0**. Each of `FOO` and lowercase `get`, targeting either `/m/M001/2026-07.csv` or `/missing`, over either HTTP/1.0 or HTTP/1.1 with Host: Chapter 0 **405/+0**, Chapter 1 **400/+0**. Envoy's supported HTTP/1 options provide no HTTP/1.1 default authority or custom-method admission; its `allow_custom_methods` field is hidden and marked work in progress. See [version-specific evidence](docs/architecture/chapter-1.md#where-the-mesh-changed-the-contract). HTTP/1.0 GETs with or without Host are enabled and preserve Chapter 0's status and press delta. **Half-close (registered in Chapter 3; present since Chapter 1).** A client that half-closes its connection (sends FIN) immediately after a complete request gets no response: the ingress Envoy has no downstream half-close support and closes the connection with zero bytes, counting nothing (**closed/+0**), where Chapter 0 answers normally (**200/+0**; **200/+1** for a CSV), over HTTP/1.0 and HTTP/1.1 alike. Only this immediate FIN is pinned. A FIN after the gateway has finished the response gets the normal response, and a FIN in between can close with zero bytes after the request was already forwarded upstream, so a CSV could count +1 with no bytes received (inferred, not probed). In Envoy v1.39.0, `ConnectionImpl::onReadReady` turns a downstream end of stream into a close unless a network filter enables half-close; the HTTP connection manager never does, and neither Istio nor the Wasm ABI can. Only a native dynamic module could, which was rejected: unsandboxed native code at the edge, an ABI pinned to one Envoy commit, and a new toolchain download. The gateway configuration is unchanged since Chapter 1's round 6; the behaviour was found during Chapter 3's review. See [Chapter 3](docs/architecture/chapter-3.md#what-changed-in-the-contract). | P-2 (1): S-01 and S-07 cannot both be satisfied literally for these request forms |
 | C-14 | S-01's mesh parser and S-07's deliberately lenient parser cannot both be reproduced literally for malformed or non-origin-form input. | Chapter 0's parser is deliberately lenient (it reads only the request line and never parses headers); malformed input and request forms other than origin-form (asterisk-form, authority-form) are outside the reproduced contract. Known cases are listed below. Well-formed oversized headers and unsupported HTTP versions are contract cases, not C-14 exceptions. | P-2 (1) |
-| C-15 | S-02's streaming SSR with Next.js and S-07's Chapter 0 framing and route contract cannot both be satisfied literally. | Streamed HTML pages (200 `text/html`) are framed `Transfer-Encoding: chunked` to HTTP/1.1 clients and close-delimited to HTTP/1.0 clients instead of `Content-Length`; JSON, CSV, redirects and every error response keep `Content-Length`. A page hole (settlement or counter read) that fails **after** the 200 head was flushed yields a truncated 200 instead of Chapter 1's 502: an HTTP/1.1 client can detect it (no terminating chunk), an HTTP/1.0 client cannot (clean close). Measured through Envoy on the round 2 deployment with settlement's daily read aborted: HTTP/1.0 **200**, close-delimited, no `</html>`, FIN; HTTP/1.1 **200**, chunked, no terminating chunk, FIN. A hole that fails before the head was committed (Node's `headersSent`; Next 16.5.0 commits it with `flushHeaders()` on its first body chunk) still gets Chapter 1's 502. The hover beacon script sits at the end of the page content instead of just before `</body>`: React writes only `</body></html>` after the last Suspense boundary, and a beacon placed after the footer ran at byte 1,903, before `class="button"` at byte 10,984, so it found no button ([byte positions](docs/architecture/chapter-2.md#what-is-prerendered-and-what-streams)). GET of Next's client assets returns **200** where Chapter 0 answers 404, because S-02's Next.js App Router needs its client runtime to hydrate. The allow-list is exactly the files the build wrote under `portal-next/.next/static`, read at start and matched on the raw path: `/_next/static/chunks/<hash>.js` and `/_next/static/<build id>/{_buildManifest,_clientMiddlewareManifest,_ssgManifest}.js` (9 files in the current build). They carry `Content-Type`, `Content-Length` (the file size), `Cache-Control: public, max-age=31536000, immutable` and `Connection: close`; the query is ignored as on every route. Every other `/_next/*` path (unknown hashes, `/_next/data`, `/_next/image`, dot segments, encoded variants, case-changed file names or prefix, trailing slash) stays 404, and every non-GET method stays 405. Parity fetches through the ingress every file a page references plus the three manifests (by the build ID the pages carry), which is all nine today; with `--static-dir` (the deployed image's files) it also asserts that this set equals the build's file list. It measures press delta 0 across these requests. See [Chapter 2](docs/architecture/chapter-2.md#not-satisfied-literally--open-items). | P-2 (1): S-02 and S-07 cannot both be satisfied literally for streamed pages and the client runtime |
+| C-15 | S-02's streaming SSR with Next.js and S-07's Chapter 0 framing and route contract cannot both be satisfied literally. | Streamed HTML pages (200 `text/html`) are framed `Transfer-Encoding: chunked` to HTTP/1.1 clients and close-delimited to HTTP/1.0 clients instead of `Content-Length`; JSON, CSV, redirects and every error response keep `Content-Length`. A page hole (settlement or counter read) that fails **after** the 200 head was flushed yields a truncated 200 instead of Chapter 1's 502: an HTTP/1.1 client can detect it (no terminating chunk), an HTTP/1.0 client cannot (clean close). Measured through Envoy on the round 2 deployment with settlement's daily read aborted: HTTP/1.0 **200**, close-delimited, no `</html>`, FIN; HTTP/1.1 **200**, chunked, no terminating chunk, FIN. A hole that fails before the head was committed (Node's `headersSent`; Next 16.5.0 commits it with `flushHeaders()` on its first body chunk) still gets Chapter 1's 502. The hover beacon script sits at the end of the page content instead of just before `</body>`: React writes only `</body></html>` after the last Suspense boundary, and a beacon placed after the footer ran at byte 1,903, before `class="button"` at byte 10,984, so it found no button ([byte positions](docs/architecture/chapter-2.md#what-is-prerendered-and-what-streams)). GET of Next's client assets returns **200** where Chapter 0 answers 404, because S-02's Next.js App Router needs its client runtime to hydrate. The allow-list is exactly the files the build wrote under `portal-next/.next/static`, read at start and matched on the raw path: `/_next/static/chunks/<hash>.{js,css}` and `/_next/static/<build id>/{_buildManifest,_clientMiddlewareManifest,_ssgManifest}.js` (11 files in the Chapter 3 build, 9 in Chapter 2's; Chapter 3 added the design system's style sheet and the chunk of Next's built-in `_global-error` page). They carry `Content-Type`, `Content-Length` (the file size), `Cache-Control: public, max-age=31536000, immutable` and `Connection: close`; the query is ignored as on every route. Every other `/_next/*` path (unknown hashes, `/_next/data`, `/_next/image`, dot segments, encoded variants, case-changed file names or prefix, trailing slash) stays 404, and every non-GET method stays 405. Parity fetches through the ingress every file a page references plus the three manifests (by the build ID the pages carry), 10 of the 11 today. With `--static-dir` (the deployed image's files) it also requires exactly one more build file that no page or manifest references, identifies it by content as the `_global-error` chunk, fetches it like the rest, and asserts that the fetched set equals the build's file list; any other unreferenced output fails until it is registered here. All 11 are served 200, because the allow-list is the build's file list. It measures press delta 0 across these requests. See [Chapter 2](docs/architecture/chapter-2.md#not-satisfied-literally--open-items). | P-2 (1): S-02 and S-07 cannot both be satisfied literally for streamed pages and the client runtime |
 
 The required boundary is well-formed HTTP/1.x requests (RFC 9112 origin-form with a version): reproduce Chapter 0's status, statement bytes and press delta. Malformed input is not chased byte by byte; it is registered once. Existing C-11–C-13 remain registered. **Round 5 was deployed and verified on 2026-10-22: parity passed 174 cases with +22 presses; independent review PASS (0 CRITICAL / 0 HIGH).** Round-3 soak: **35 minutes, 0 non-200 / 1,236 requests, 0 Kafka evictions, 0 unmatched responses and 0 restarts**. A fresh soak, measured resources/latency and the 200,001-user run remain outstanding.
 
@@ -184,11 +184,13 @@ Round 5 rejects versions other than 1.0/1.1 before the ingress HTTP codec, ignor
 
 **Chapter 2 keeps the same boundary and every case.** Its final commit (`4772343`) passed deployed parity on 2026-12-04: **190 cases, +22 presses**, with `--static-dir` taken from the deployed portal-next image. The 9 client assets equalled the build's file list; 15 unlisted `/_next` paths returned 404; POST, HEAD and PUT on an asset returned 405; the counter did not move across the asset block. C-15 is Chapter 2's only new entry. See [PDR-002](docs/chapters/02-stack-runtime.md).
 
+**Chapter 3 keeps the same boundary and every case, and adds 66.** It passed deployed parity on 2026-12-05 (commit `TBD`) twice, once with the Knative-served API scaled to zero, so that its first `/api/` request was a cold start, and once with it running: **256 cases, +22 presses** each time, with `--static-dir` from the deployed portal-next image. The new cases are 28 path variants of the two JSON routes (404, as Chapter 0), because `/api/` now passes Knative's activator and queue-proxy, and 38 raw fixtures: 6 half-closes (C-13), and 14 invalid percent-encodings, 12 invalid `Host` characters and 6 `Transfer-Encoding: identity` requests (C-14). The 11 client assets equalled the build's file list. Chapter 3 registers no new entry: it extends C-13, adds three rows to C-14 and updates C-15's file count. See [PDR-003](docs/chapters/03-maintenance.md).
+
 ### C-14 known cases
 
-All GET rows cover `/api/periods.json`, `/m/M001/2026-07.html` and `/m/M001/2026-07.csv` unless stated otherwise. Each cell is **status / press delta**; API and HTML have the same result. Chapter 0 expectations are checked against an unmodified temporary copy of its parser. All rows passed deployed parity on 2026-10-22 (round 6). Leading-empty-line rows are listed for completeness: Chapter 1 now **matches** Chapter 0 there (400/+0); only the error body differs. Every row is represented by raw socket fixtures in `tools/raw-http.ts`, run by `tools/parity.ts`.
+All GET rows cover `/api/periods.json`, `/m/M001/2026-07.html` and `/m/M001/2026-07.csv` unless stated otherwise. Each cell is **status / press delta**; API and HTML have the same result unless the cell says otherwise. Chapter 0 expectations are checked against an unmodified temporary copy of its parser. The Chapter 1 rows passed deployed parity on 2026-10-22 (round 6), and every row passed Chapter 3's on 2026-12-05. Leading-empty-line rows are listed for completeness: Chapter 1 now **matches** Chapter 0 there (400/+0); only the error body differs. The last three rows were registered in Chapter 3 and measured only there; for Chapters 1 and 2 their cells are inferred from configuration Chapter 3 did not change. The gateway has answered the `Host` and `Transfer-Encoding` rows this way since Chapter 1; the percent-encoding row differs only on `/api/`, where Chapter 3's Knative activator (Go's URL parser) answers before `api-edge`, with a chunked `text/plain; charset=utf-8` body `400 Bad Request`, the only response parity accepts chunked outside a 200 page. Every row is represented by raw socket fixtures in `tools/raw-http.ts`, run by `tools/parity.ts`.
 
-| Request form | Chapter 0 API / HTML | Chapter 0 CSV | Chapter 1 API / HTML | Chapter 1 CSV |
+| Request form | Chapter 0 API / HTML | Chapter 0 CSV | Chapters 1–3 API / HTML | Chapters 1–3 CSV |
 |---|---|---|---|---|
 | Version-less `GET <target>\r\n\r\n` | 400 / +0 | 400 / +0 | 200 / +0 | 200 / +1 |
 | Leading `\r\n` before `GET <target> HTTP/2.0` (error bodies may differ) | 400 / +0 | 400 / +0 | 400 / +0 | 400 / +0 |
@@ -198,8 +200,11 @@ All GET rows cover `/api/periods.json`, `/m/M001/2026-07.html` and `/m/M001/2026
 | Header value contains NUL (`0x00`), SOH (`0x01`) or DEL (`0x7f`) | 200 / +0 | 200 / +1 | 400 / +0 | 400 / +0 |
 | `Content-Length: 0` with `Transfer-Encoding: chunked` | 200 / +0 | 200 / +1 | 400 / +0 | 400 / +0 |
 | Target without a leading slash | 404 / +0 | 404 / +0 | 400 / +0 | 400 / +0 |
+| Path contains invalid percent-encoding (`%zz`, `%`, `%ZZ`, `%4` appended to each target; also `/api/%` and `/api/%ZZ`) | 404 / +0 | 404 / +0 | 404 / +0; **Chapter 3 API: 400 / +0** (activator) | 404 / +0 |
+| `Host` contains `{`, `^`, `"` or `\` (HTTP/1.1) | 200 / +0 | 200 / +1 | 400 / +0 | 400 / +0 |
+| `Transfer-Encoding: identity` (HTTP/1.0 and HTTP/1.1) | 200 / +0 | 200 / +1 | 501 / +0 | 501 / +0 |
 
-| Other request form | Chapter 0 | Chapter 1 |
+| Other request form | Chapter 0 | Chapters 1–3 |
 |---|---|---|
 | `CONNECT /missing HTTP/1.1` | 405 / +0 | 400 / +0 |
 | `CONNECT /m/M001/2026-07.csv HTTP/1.1` | 405 / +0 | 400 / +0 |
@@ -223,6 +228,17 @@ Chapter 2 observed none of the projected edges and five that nobody had projecte
 - The Worker added **another HTTP hop** in front of the button, and with it a ServiceAccount and an AuthorizationPolicy: only `button-worker` may now call `button`.
 - Streaming cannot know its length before the first byte, so the HTML contract changed (**C-15**): chunked or close-delimited framing, and a **truncated 200** where Chapter 1 answered 502.
 - Hydration needs Next's client runtime, so `/_next/static` returned to the contract as an **exact allow-list** of the files the build wrote.
+
+Chapter 3 observed none of the projected edges and eight that nobody had projected:
+
+- The unvetted package justified a **CVE audit gate**, which failed on something else: the `glob` that Storybook brought. The override that cleared it is outside its consumer's declared range, so the **Storybook build became a bring-up gate**.
+- WebGPU computes in `f32` and money may not touch floating point, so payouts pass through an **integer pixel layer** (BigInt division on the server) before anything reaches the GPU.
+- WebGPU made the chart the app's **first client component**. Its asynchronous initialisation is the textbook use of `useEffect`, which the lint gate forbids, so it runs in a **ref callback** with an `AbortController`.
+- S-04's "remove all `useEffect`" became a **lint gate**. One inline comment switched it off, and static analysis cannot catch every indirect spelling: it is a filter, not a barrier.
+- `console.log()` only means **errors on stdout**. Chapter 6 inherits the job of telling them apart (projected).
+- Serverless put Knative's activator and queue-proxy, written in Go, on the API path: a **third HTTP implementation**. It answers probe headers itself (**stripped at the gateway**), forwards every client header (**a header-count limit** on its sidecar) and rejects invalid percent-encoding with its own 400 (**a C-14 row**). It also brought another hop, another set of AuthorizationPolicies and 16,950 lines of vendored YAML.
+- Parity reads class names literally, so the design system's styles are **global CSS**, and its style sheet is one more `/_next/static` asset.
+- Chapter 1's ingress turned out to close a **half-closed request** with no response (C-13). Found in Chapter 3, dating from Chapter 1.
 
 ```mermaid
 flowchart LR
@@ -250,6 +266,24 @@ flowchart LR
   HOP[Another HTTP hop + AuthorizationPolicy]
   C15["C-15: chunked framing, truncated 200"]
   ASSETS["/_next/static allow-list"]
+  AUTHPKG[Unvetted auth package]
+  CVE[CVE audit gate]
+  DS[Design system + Storybook]
+  GLOB["glob override outside its range"]
+  SBGATE[Storybook build as a gate]
+  GLOBALCSS["Global CSS: parity reads class names"]
+  GPU[WebGPU chart]
+  INTPX[Integer pixel layer]
+  CLIENT[First client component]
+  LINT["Lint gate: no effects, console.log only"]
+  REF[Ref callback instead of an effect]
+  STDERR[Errors on stdout]
+  SLS[Serverless: Knative]
+  GO["Third HTTP implementation: Go activator + queue-proxy"]
+  PROBE[Probe headers stripped at the gateway]
+  HDRS[Header-count limit on the activator]
+  C14A["C-14: activator 400"]
+  HALF["C-13: half-close gets no response"]
 
   B --> MS
   MS -.-> POLY
@@ -276,6 +310,30 @@ flowchart LR
   NEXT --> ASSETS
   WORKER --> HOP
   HOP --> MESH
+  B --> AUTHPKG
+  AUTHPKG --> CVE
+  B --> DS
+  DS --> GLOB
+  CVE --> GLOB
+  GLOB --> SBGATE
+  DS --> GLOBALCSS
+  DS --> ASSETS
+  B --> GPU
+  GPU --> INTPX
+  GPU --> CLIENT
+  B --> LINT
+  CLIENT --> REF
+  LINT --> REF
+  LINT --> STDERR
+  STDERR -.-> TRACE
+  B --> SLS
+  SLS --> GO
+  SLS --> HOP
+  SLS --> YAML
+  GO --> PROBE
+  GO --> HDRS
+  GO --> C14A
+  MESH --> HALF
 ```
 
 ## 8. Delivery Roadmap
@@ -287,7 +345,7 @@ Chapters are delivered sequentially; each builds on the last. Each chapter is ti
 | 0 | Baseline | S-07 | ✅ Shipped (frozen) | [PDR-000](docs/chapters/00-baseline.md) |
 | 1 | Architecture | S-01 | ✅ Shipped | [PDR-001](docs/chapters/01-architecture.md) · [Architecture record](docs/architecture/chapter-1.md) |
 | 2 | Stack & Runtime | S-02 | ✅ Shipped | [PDR-002](docs/chapters/02-stack-runtime.md) · [Architecture record](docs/architecture/chapter-2.md) |
-| 3 | Maintenance | S-03, S-04 | Not started | — |
+| 3 | Maintenance | S-03, S-04 | ✅ Shipped | [PDR-003](docs/chapters/03-maintenance.md) · [Architecture record](docs/architecture/chapter-3.md) |
 | 4 | Build | S-05 | Not started | — |
 | 5 | Rust | S-06 | Not started | — |
 | 6 | Observability | S-10 | Not started | — |
@@ -305,15 +363,15 @@ Measured after every chapter, against Chapter 0, on the same machine with the sa
 
 | Metric | Ch 0 | Ch 1 | Ch 2 | Ch 3 | Ch 4 | Ch 5 | Ch 6 | Ch 7 | Ch 8 | Ch 9 |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Time until the button worked | 2 min 24 s | 51 min 29 s² | 1 h 21 min 51 s⁶ | | | | | | | |
-| Lines of code | 724 (513 excl. blanks and comments) | 2,337 + 1,176 test lines³ | 3,622 + 2,082 test lines⁷ | | | | | | | |
-| Languages | 1 (Perl) | 3 (TypeScript, Rust, Bash) + Perl for data | 3 (TypeScript, Rust, Bash) + Perl for data | | | | | | | |
-| Dependencies (direct / transitive) | 0 / 0 | 2 / 22 npm; 22 container images⁸ | 5 / 98 npm; 24 container images⁸ | | | | | | | |
-| Build time (cold / warm) | 0.48 s / 0.24 s¹ | 72.1 s / 5.8 s⁴ | 513.8 s / 3.6 s⁹ | | | | | | | |
-| Memory, full stack running | 13 MB | 2.9 GiB¹⁰ | 3.89 GiB (anon 2.89 GiB)¹⁰ | | | | | | | |
-| Button → CSV latency (p50 / p95) | 0.33 ms / 0.41 ms¹ | 3.62 ms / 4.78 ms | 4.54 ms / 5.94 ms¹¹ | | | | | | | |
-| Processes / containers | 1 / 0 | 21 pods / 29 containers | 23 pods / 33 containers¹² | | | | | | | |
-| Configuration lines (of which YAML) | 1 (0) | 1,015 (1,015)⁵ | 1,252 (1,187)¹³ | | | | | | | |
+| Time until the button worked | 2 min 24 s | 51 min 29 s² | 1 h 21 min 51 s⁶ | TBD¹⁴ | | | | | | |
+| Lines of code | 724 (513 excl. blanks and comments) | 2,337 + 1,176 test lines³ | 3,622 + 2,082 test lines⁷ | TBD¹⁵ | | | | | | |
+| Languages | 1 (Perl) | 3 (TypeScript, Rust, Bash) + Perl for data | 3 (TypeScript, Rust, Bash) + Perl for data | TBD | | | | | | |
+| Dependencies (direct / transitive) | 0 / 0 | 2 / 22 npm; 22 container images⁸ | 5 / 98 npm; 24 container images⁸ | TBD¹⁶ | | | | | | |
+| Build time (cold / warm) | 0.48 s / 0.24 s¹ | 72.1 s / 5.8 s⁴ | 513.8 s / 3.6 s⁹ | TBD¹⁷ | | | | | | |
+| Memory, full stack running | 13 MB | 2.9 GiB¹⁰ | 3.89 GiB (anon 2.89 GiB)¹⁰ | TBD¹⁸ | | | | | | |
+| Button → CSV latency (p50 / p95) | 0.33 ms / 0.41 ms¹ | 3.62 ms / 4.78 ms | 4.54 ms / 5.94 ms¹¹ | TBD¹⁹ | | | | | | |
+| Processes / containers | 1 / 0 | 21 pods / 29 containers | 23 pods / 33 containers¹² | TBD²⁰ | | | | | | |
+| Configuration lines (of which YAML) | 1 (0) | 1,015 (1,015)⁵ | 1,252 (1,187)¹³ | TBD²¹ | | | | | | |
 
 ¹ Medians: cold = `generate` + `build` from an empty tree (7 runs), warm = `build` alone (11 runs), latency = 500 sequential downloads after 30 warm-up requests, all on a 10-core Apple Silicon laptop. A first attempt was discarded because unrelated workloads had pushed the load average to about 40; timings taken under contention would have flattered later chapters. These were taken with no process using more than 35% of a core.
 
@@ -337,6 +395,17 @@ Chapter 2 notes (measured on 2026-12-04, on the same laptop and cluster):
 - ¹² Pods in every namespace, including the completed ingest job, and containers running at the time, Istio sidecars included. Chapter 2 replaces `portal` with `portal-next` and adds `api-edge` and `button-worker`.
 - ¹³ Thirteen YAML files (1,187 lines), plus the two `next.config.ts` (38 lines) and the workerd `config.capnp` (27 lines). `package.json` and `tsconfig.json` are not counted, as in Chapter 1. The longest line is still the 28,754-character Wasm filter.
 
+Chapter 3 notes (measured on 2026-12-05, on the same laptop and cluster; TODO: commit `TBD`):
+- ¹⁴ TODO: from branch creation (2026-12-04 15:51:58) to the first statement downloaded through the Chapter 3 stack, timed by its `ButtonPressed` event in Kafka (TBD). It includes the defaults spike that came before any feature work. Chapter 3 went through **one implementation round and two review-fix passes, with two independent reviews**; see [PDR-003](docs/chapters/03-maintenance.md). TODO: redeploy time over the running cluster (`infra/up.sh`), TBD.
+- ¹⁵ TODO: by language, TBD. Same method as Chapter 2 (`tokei` 15.0.0 on a `git archive` of the commit, same exclusions); TODO: state whether the 16,950 vendored Knative YAML lines and the Storybook stories are counted (YAML is excluded by the method).
+- ¹⁶ TODO: npm direct / transitive, TBD; container images, TBD, including the Knative control plane's and queue-proxy's. Same method as Chapter 2. TODO: whether `random-auth-package` (installed, never imported) and the Storybook tree are split out, TBD.
+- ¹⁷ TODO: all nine images, cold (median of 3) and warm (median of 5), TBD. The Storybook static build is a separate gate and not part of any image: TBD (median of 3).
+- ¹⁸ TODO: `docker stats` and cgroup `anon`, as in Chapter 2, in two states: api-edge running (TBD) and api-edge scaled to zero (TBD). The Knative control plane's share, TBD.
+- ¹⁹ TODO: 500 sequential CSV downloads through the ingress, as in Chapter 2: TBD. The CSV path (ingress → `button-worker` → `button`) does not pass Knative.
+- ²⁰ TODO: pods and containers with api-edge running (TBD) and at zero (TBD), including `knative-serving`.
+- ²¹ TODO: YAML files and lines, TBD, of which the vendored Knative release manifests are 16,950 lines and the kustomization TBD. Plus `next.config.ts`, `config.capnp` and `services/eslint.config.js` (TBD lines), and the Storybook configuration (TBD).
+- API cold start (not a §9 row): the first `/api/` request after the revision scaled to zero took TODO TBD (median of 3; samples 5.5–6.4 s); the following request TBD. The revision scales to zero about 92 s after its last request.
+
 ### 9.1 What if we have 200,001 users?
 
 S-01's question, answered on one laptop (10 cores, Kubernetes in a 6-CPU / 12 GB VM). Each virtual user opens the statement page, presses the button and pauses for a second. Every step records whether the press contract still holds: the counter must rise by exactly the number of CSV responses the users received.
@@ -348,9 +417,12 @@ S-01's question, answered on one laptop (10 cores, Kubernetes in a 6-CPU / 12 GB
 | 1,000 | inside the cluster | 157 req/s | 52.7% | 4.5 s / 10.1 s | 5,516 / 5,516 | The ingress gateway, saturated at its 0.2-CPU limit |
 | 5,000 | inside the cluster | 450 req/s attempted | 96.4% | — / 7.2 s | 1,480 / 1,588 | **The ingress gateway, OOMKilled five times** at its 256 MiB limit |
 | **200,001** | inside the cluster | 0 | — | — | 0 / 0 | **The load generator.** k6 was OOMKilled while creating its virtual users, before sending a single request |
-| 1,000 | inside the cluster, **Chapter 2**¹⁴ | 137 req/s | 52.2% | 5.2 s / 10.9 s | 4,907 / 4,907 | Not attributed; no pod restarted |
+| 1,000 | inside the cluster, **Chapter 2**²² | 137 req/s | 52.2% | 5.2 s / 10.9 s | 4,907 / 4,907 | Not attributed; no pod restarted |
+| 1,000 | inside the cluster, **Chapter 3**²³ | TBD | TBD | TBD | TBD | TBD |
 
-¹⁴ Chapter 2 re-ran only the 1,000-user in-cluster step, on the `b781bcd` deployment: a 30 s ramp to 1,000 users, a 60 s hold and a 10 s ramp down, with the same k6 script and `tools/load/in-cluster.sh`. Chapter 1's stage definitions were not recorded, so the comparison assumes the same shape. The ingress gateway's limits are unchanged from Chapter 1. Compared with Chapter 1 the step served 13% fewer requests per second at slightly higher latency, with about the same failure rate, and the press contract held exactly.
+²² Chapter 2 re-ran only the 1,000-user in-cluster step, on the `b781bcd` deployment: a 30 s ramp to 1,000 users, a 60 s hold and a 10 s ramp down, with the same k6 script and `tools/load/in-cluster.sh`. Chapter 1's stage definitions were not recorded, so the comparison assumes the same shape. The ingress gateway's limits are unchanged from Chapter 1. Compared with Chapter 1 the step served 13% fewer requests per second at slightly higher latency, with about the same failure rate, and the press contract held exactly.
+
+²³ TODO: Chapter 3 re-ran the same step with the same script and stage shape, on the TBD deployment. The load path (pages and CSV) does not include `/api/`, so api-edge's scale to zero is not exercised. TBD: comparison with Chapter 2. If the step was not re-run, delete this row and footnote.
 
 Findings:
 - Seven microservices, two graph databases and an event log all sit behind **one gateway pod with a fifth of a CPU**, sized to fit the laptop. It is the system's scaling limit.
@@ -411,6 +483,36 @@ node tools/parity.ts --base-url http://127.0.0.1:8098 --settlement-url http://12
 
 `--static-dir` is optional and must come from the deployed image: a local `next build` has another build ID. Do not run other button traffic during parity; each run adds its own presses to the history. See [Run and verify](docs/architecture/chapter-2.md#run-and-verify).
 
+### Chapter 3 — Maintenance
+
+Chapter 3 keeps Chapter 2's toolchain and commands; images are tagged `chapter-3`. `./infra/up.sh` now also installs Knative Serving from the vendored, checksummed manifests in `infra/knative/` and deploys `api-edge` as a Knative Service. Before it touches the cluster it runs six gates in `services/`, and stops on the first non-zero exit:
+
+```sh
+cd services
+bun install --frozen-lockfile                # the lockfile is authoritative
+bun run test                                 # node --test (see C-02)
+bun run typecheck                            # services, portal-next, api-edge and design-system
+bun run lint                                 # S-04: no effect hooks; S-03: console.log only
+bun audit                                    # C-06: any advisory fails
+bun run --cwd design-system storybook:build  # proves the glob override (SECURITY.md §2.3)
+cd ..
+./infra/up.sh
+```
+
+Judge each by its exit code, not by the absence of output. The design system's Storybook also runs locally (`bun run --cwd design-system storybook`, port 6006); it is not deployed.
+
+Verify against the baseline as in Chapter 2, with the Chapter 3 image:
+
+```sh
+perl baseline/button.pl build
+docker create --name s acme/portal-next:chapter-3 && docker cp s:/app/services/portal-next/.next/static ./static && docker rm s
+node tools/parity.ts --base-url http://127.0.0.1:8098 --settlement-url http://127.0.0.1:18080 --downloads 3 --static-dir ./static
+```
+
+`/api/` scales to zero about 92 s after its last request, and the next request waits several seconds for a cold start; parity passes either way. To run it cold, wait until `kubectl --context kind-shipping-a-button -n acme get pods -l serving.knative.dev/revision=api-edge-r3` lists no pods. See [Run and verify](docs/architecture/chapter-3.md#run-and-verify).
+
+Contributions are governed by [CONTRIBUTING.md](CONTRIBUTING.md), dependency policy and vulnerability reports by [SECURITY.md](SECURITY.md), and the API by [docs/api.md](docs/api.md). The code is licensed under the [MIT License](LICENSE).
+
 ---
 
 ## Appendix A — Glossary
@@ -428,5 +530,5 @@ node tools/parity.ts --base-url http://127.0.0.1:8098 --settlement-url http://12
 
 - **Acme Payments** is fictional. All data is synthetic and generated from a fixed seed. Any resemblance to real merchants, transactions or settlement policies is coincidental.
 - This project is an independent homage to *"Shipping a button in 2026…"* by Kai Lentit. It is not affiliated with or endorsed by the creator. The video is linked, not reproduced; stakeholder advice is paraphrased.
-- Stakeholder portraits are small stills from the video, used for identification and commentary with credit to the creator, each linking back to the original. They will be removed promptly at the creator's request.
+- Stakeholder portraits are small stills from the video, used for identification and commentary with credit to the creator, each linking back to the original. They are excluded from the repository's [MIT License](LICENSE). They will be removed promptly at the creator's request.
 - Nothing in this repository is a recommendation. Most of it is the opposite.

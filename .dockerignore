@@ -7,3 +7,7 @@ baseline/logs
 baseline/.build.lock
 docs
 services/**/src/*.test.ts
+services/*/.next
+services/*/next-env.d.ts
+services/*/tsconfig.tsbuildinfo
+services/button-worker/dist

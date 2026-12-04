@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
-import { resolve } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { connect } from "node:net";
@@ -16,7 +16,7 @@ const repository = new URL("../", import.meta.url);
 
 function options(): { base: string; settlement: string; downloads: number; staticDir?: string } {
   if (process.argv.includes("--help")) {
-    console.log("Usage: node tools/parity.ts --base-url http://127.0.0.1:8098 --settlement-url http://127.0.0.1:18080 [--downloads 3] [--static-dir services/portal-next/.next/static]\nRun perl baseline/button.pl build first. Historical presses are allowed; use no concurrent button traffic.\n--static-dir: the deployed build's .next/static; each served asset must then equal its file byte for byte.");
+    console.log("Usage: node tools/parity.ts --base-url http://127.0.0.1:8098 --settlement-url http://127.0.0.1:18080 [--downloads 3] [--static-dir ./static]\nRun perl baseline/button.pl build first. Historical presses are allowed; use no concurrent button traffic.\n--static-dir: the .next/static copied out of the DEPLOYED image (a local build has another build ID); see the docker cp recipe in docs/architecture/chapter-2.md (Parity). The fetched assets must then be exactly its files, each equal byte for byte.");
     process.exit(0);
   }
   const values = new Map<string, string>();
@@ -473,7 +473,15 @@ async function main(): Promise<void> {
   const [buildId] = pageBuildIds;
   const manifests = buildManifests.map((name) => `/_next/static/${buildId}/${name}`);
   const assetCounter = await jsonValue(base + "/api/counter.json") as Counter;
-  for (const asset of [...referenced].sort().concat(manifests)) {
+  const fetched = [...referenced].sort().concat(manifests);
+  if (staticDir !== undefined) {
+    // The whole allow-list: no build file may go unfetched (an unreferenced
+    // chunk, say), and nothing fetched may be missing from the build.
+    const files = (await readdir(staticDir, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile())
+      .map((entry) => "/_next/static/" + relative(staticDir, join(entry.parentPath, entry.name)).split(sep).join("/"));
+    assert.deepEqual([...fetched].sort(), files.sort(), "fetched assets equal the build's static file list");
+  }
+  for (const asset of fetched) {
     const response = await wire(`asset ${asset}`, `GET ${asset} HTTP/1.1\r\nHost: ${authority}\r\n\r\n`, 200, "asset");
     assert.match(response.headers, /^cache-control:\s*public, max-age=31536000, immutable\s*$/im, asset);
     const type = assetTypes[asset.slice(asset.lastIndexOf("."))];
@@ -507,7 +515,7 @@ async function main(): Promise<void> {
   const afterAssets = await jsonValue(base + "/api/counter.json") as Counter;
   assert.equal(afterAssets.total, assetCounter.total, "client asset block: press delta");
   assert.deepEqual(afterAssets.by_merchant, assetCounter.by_merchant, "client asset block: press delta per merchant");
-  console.log(`PASS: ${referenced.size} client assets referenced by the ${pages.length + 3} pages and the build's ${manifests.length} manifests (build ID ${buildId}) return 200 with exactly the asset header names, Cache-Control: public, max-age=31536000, immutable, the pinned Content-Type and Content-Length equal to the bytes received${staticDir === undefined ? "" : " and to the build file"}; ${unlisted.length} unlisted /_next paths return 404 POST/HEAD/PUT on an asset return 405, one asset also over HTTP/1.0, and the counter did not move across the block (README C-15).`);
+  console.log(`PASS: ${referenced.size} client assets referenced by the ${pages.length + 3} pages and the build's ${manifests.length} manifests (build ID ${buildId}) return 200 with exactly the asset header names, Cache-Control: public, max-age=31536000, immutable, the pinned Content-Type and Content-Length equal to the bytes received${staticDir === undefined ? "" : " and to the build file"}; ${staticDir === undefined ? "" : "the fetched set equals the build's static file list; "}${unlisted.length} unlisted /_next paths return 404, POST/HEAD/PUT on an asset return 405, one asset also over HTTP/1.0, and the counter did not move across the block (README C-15).`);
 
   const counter = async (): Promise<Counter> => await jsonValue(base + "/api/counter.json") as Counter;
   const before = await counter();

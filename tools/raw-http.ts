@@ -109,6 +109,12 @@ export function parseResponses(bytes: Buffer, atEof = false, framing: Framing = 
       end = bytes.length;
       body = bytes.subarray(boundary + 4, end);
     }
+    // A streamed page that stops early still has a complete-looking frame when
+    // it is close-delimited (HTTP/1.0); only its end shows the truncation.
+    // React always closes the document. Content-Length framed pages are left
+    // alone: their length already proves completeness, and Chapter 0's
+    // redirect page has no </html>.
+    if (streamedPage && !length && !body.toString("latin1").trimEnd().endsWith("</html>")) throw new Error(`Truncated page: the body does not end with </html> (${headers.split("\r\n", 1)[0]})`);
     responses.push({ status: Number(status[1]), headers, body, length: end - position });
     position = end;
   }

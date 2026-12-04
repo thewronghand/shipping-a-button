@@ -34,14 +34,21 @@ test("raw response framing detects extra complete responses and waits for an inc
   // Chapter 2 streams HTML: chunked to HTTP/1.1, close-delimited to HTTP/1.0.
   // Only for a streamed 200 HTML page, and only when the case expects it.
   const html = "Content-Type: text/html; charset=utf-8\r\n";
-  const streamed = Buffer.from(`HTTP/1.1 200 OK\r\n${html}Transfer-Encoding: chunked\r\n\r\n5\r\n<html\r\n2;x=y\r\n/>\r\n0\r\n\r\n`);
+  const streamed = Buffer.from(`HTTP/1.1 200 OK\r\n${html}Transfer-Encoding: chunked\r\n\r\n6\r\n<html>\r\n7;x=y\r\n</html>\r\n0\r\n\r\n`);
   assert.equal(parseResponses(streamed.subarray(0, streamed.length - 2), false, "streamed").length, 0, "waits for the terminating chunk");
-  assert.deepEqual(parseResponses(streamed, false, "streamed").map((response) => [response.body.toString(), response.length]), [["<html/>", streamed.length]]);
+  assert.deepEqual(parseResponses(streamed, false, "streamed").map((response) => [response.body.toString(), response.length]), [["<html></html>", streamed.length]]);
   assert.throws(() => parseResponses(streamed), /requires Content-Length/);
-  const closed = Buffer.from(`HTTP/1.0 200 OK\r\n${html}Connection: close\r\n\r\n<html/>`);
+  const closed = Buffer.from(`HTTP/1.0 200 OK\r\n${html}Connection: close\r\n\r\n<html></html>\n`);
   assert.equal(parseResponses(closed, false, "streamed").length, 0, "a close-delimited body is incomplete until EOF");
-  assert.deepEqual(parseResponses(closed, true, "streamed").map((response) => response.body.toString()), ["<html/>"]);
+  assert.deepEqual(parseResponses(closed, true, "streamed").map((response) => response.body.toString()), ["<html></html>\n"]);
   assert.throws(() => parseResponses(closed, true), /requires Content-Length/);
+  // A streamed page must be whole: a close-delimited body that stops short of
+  // </html> fails, and so does a chunked one at EOF without its last chunk.
+  const truncated = Buffer.from(`HTTP/1.0 200 OK\r\n${html}Connection: close\r\n\r\n<html><h1>M001</h1>`);
+  assert.throws(() => parseResponses(truncated, true, "streamed"), /Truncated page/);
+  assert.equal(parseResponses(streamed.subarray(0, streamed.indexOf("0\r\n\r\n")), true, "streamed").length, 0, "no response without the terminating chunk");
+  const unclosed = Buffer.from(`HTTP/1.1 200 OK\r\n${html}Transfer-Encoding: chunked\r\n\r\n6\r\n<html>\r\n0\r\n\r\n`);
+  assert.throws(() => parseResponses(unclosed, true, "streamed"), /Truncated page/);
   assert.throws(() => parseResponses(Buffer.from(`HTTP/1.1 200 OK\r\n${html}Transfer-Encoding: chunked\r\n\r\nzz\r\n`), false, "streamed"), /chunk size/);
   // A streamed case still requires Content-Length on anything but a 200 page.
   for (const head of ["HTTP/1.1 200 OK\r\nContent-Type: text/csv; charset=utf-8", "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8", `HTTP/1.1 404 Not Found\r\n${html.trimEnd()}`, "HTTP/1.1 301 Moved Permanently\r\nContent-Type: text/plain"]) {
@@ -97,12 +104,20 @@ test("parity fails a CSV or JSON response without Content-Length and accepts a s
   await answering(`HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n${envoy}\r\nabc`, async (base) => {
     await assert.rejects(rawSocketCase(base, json), /requires Content-Length/, "close-delimited JSON");
   });
-  await answering(chunked("text/html; charset=utf-8"), async (base) => {
-    assert.deepEqual((await rawSocketCase(base, page)).responses.map((response) => response.body.toString()), ["abc"]);
+  const page200 = (body: string): string => `HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n${envoy}Transfer-Encoding: chunked\r\n\r\n${body}`;
+  await answering(page200("7\r\n</html>\r\n0\r\n\r\n"), async (base) => {
+    assert.deepEqual((await rawSocketCase(base, page)).responses.map((response) => response.body.toString()), ["</html>"]);
+  });
+  // Through a socket: the last chunk missing, or the document cut short.
+  await answering(page200("7\r\n</html>\r\n"), async (base) => {
+    await assert.rejects(rawSocketCase(base, page), /Incomplete raw response/);
+  });
+  await answering(`HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n${envoy}\r\n<html><table>`, async (base) => {
+    await assert.rejects(rawSocketCase(base, page), /Truncated page/);
   });
   // The same page with one extra header (a Next default leaking) fails the
   // header check parity applies to every raw response.
-  await answering(chunked("text/html; charset=utf-8", "Vary: rsc\r\n"), async (base) => {
+  await answering(page200("7\r\n</html>\r\n0\r\n\r\n").replace("Content-Type: text/html; charset=utf-8\r\n", "Content-Type: text/html; charset=utf-8\r\nVary: rsc\r\n"), async (base) => {
     const [response] = (await rawSocketCase(base, page)).responses;
     assert.throws(() => assertHeaderClass(response.headers, page.headers, page.name), /html response headers/);
   });

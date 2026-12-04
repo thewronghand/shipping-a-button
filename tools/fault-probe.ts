@@ -12,24 +12,30 @@ export interface ProbeResult {
   statusLine: string;
   framing: string;
   bytes: number;
+  // Wire bytes after the head (chunk-size lines included when chunked).
   bodyBytes: number;
+  // The page itself: chunked framing removed.
+  payloadBytes: number;
   terminatingChunk?: boolean;
   htmlEnd: boolean;
   ending: string;
   elapsed: number;
 }
 
-// Whether a chunked body was terminated by its `0\r\n\r\n` chunk.
-function terminated(body: Buffer): boolean {
+// Decodes as much of a chunked body as arrived (a partial last chunk counts)
+// and says whether its `0\r\n\r\n` terminating chunk arrived.
+export function dechunk(body: Buffer): { payload: Buffer; terminated: boolean } {
+  const parts: Buffer[] = [];
   let position = 0;
   for (;;) {
     const line = body.indexOf("\r\n", position);
-    if (line < 0) return false;
+    if (line < 0) return { payload: Buffer.concat(parts), terminated: false };
     const size = parseInt(body.toString("latin1", position, line).split(";")[0], 16);
-    if (Number.isNaN(size)) return false;
-    if (size === 0) return body.indexOf("\r\n", line + 2) === line + 2;
+    if (Number.isNaN(size)) return { payload: Buffer.concat(parts), terminated: false };
+    if (size === 0) return { payload: Buffer.concat(parts), terminated: body.indexOf("\r\n", line + 2) === line + 2 };
+    parts.push(body.subarray(line + 2, Math.min(line + 2 + size, body.length)));
     position = line + 2 + size + 2;
-    if (position > body.length) return false;
+    if (position > body.length) return { payload: Buffer.concat(parts), terminated: false };
   }
 }
 
@@ -54,14 +60,17 @@ export function probe(base: string, path: string, version: "1.0" | "1.1", timeou
       const body = boundary < 0 ? Buffer.alloc(0) : bytes.subarray(boundary + 4);
       const length = /^content-length:\s*(\d+)\s*$/im.exec(head);
       const chunked = /^transfer-encoding:\s*chunked\s*$/im.test(head);
+      const decoded = chunked ? dechunk(body) : { payload: body, terminated: false };
       resolve({
         version,
         statusLine: head.split("\r\n", 1)[0],
         framing: length ? `Content-Length ${length[1]}` : chunked ? "chunked" : "close-delimited",
         bytes: bytes.length,
         bodyBytes: body.length,
-        ...(chunked ? { terminatingChunk: terminated(body) } : {}),
-        htmlEnd: body.includes("</html>"),
+        payloadBytes: decoded.payload.length,
+        ...(chunked ? { terminatingChunk: decoded.terminated } : {}),
+        // The document must end the page; `</html>` inside a script would not.
+        htmlEnd: decoded.payload.toString("latin1").trimEnd().endsWith("</html>"),
         ending,
         elapsed: Date.now() - started,
       });

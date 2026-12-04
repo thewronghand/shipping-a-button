@@ -1,0 +1,18 @@
+# Applied by up.sh only while the ingress is switched over, then deleted.
+# On a redeploy over Chapter 1 the ingress still sends statements straight to
+# button until 50-ingress.yaml reroutes them to button-worker, but button's
+# new pods no longer carry the `public` label. Without this policy those
+# requests would get RBAC 403 in that window. The final state is
+# 25-authorization.yaml: button is callable by button-worker only.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: chapter-2-transition-button, namespace: acme }
+spec:
+  selector:
+    matchLabels: { app: button }
+  action: ALLOW
+  rules:
+    - from:
+        - source: { principals: [cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account] }
+      to:
+        - operation: { ports: ["8080"] }

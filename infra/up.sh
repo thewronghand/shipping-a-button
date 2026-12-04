@@ -201,14 +201,30 @@ done
 k -n acme delete job ingest --ignore-not-found --wait=true
 k apply -f infra/k8s/30-ingest.yaml
 k -n acme wait --for=condition=complete job/ingest --timeout=600s
+# Keep ingress -> button allowed until the ingress routes statements to
+# button-worker (see 35-transition.yaml).
+k apply -f infra/k8s/35-transition.yaml
 k apply -f infra/k8s/40-services.yaml
-# Chapter 2 replaced portal with portal-next/api-edge; apply does not prune.
-k -n acme delete deployment/portal service/portal serviceaccount/portal --ignore-not-found --wait=true
 # Fixed local tags require fresh Pods after an image rebuild.
 k -n acme rollout restart deployment/hierarchy deployment/settlement deployment/button deployment/counter deployment/interactions deployment/portal-next deployment/api-edge deployment/button-worker
 for service in hierarchy settlement button counter interactions portal-next api-edge button-worker; do
   k -n acme rollout status "deployment/$service" --timeout=600s
 done
 k apply -f infra/k8s/50-ingress.yaml
+# Tighten only once the gateway's own route table sends statements to
+# button-worker; until then it may still route them to button.
+for attempt in $(seq 1 60); do
+  routes=$(istioctl proxy-config routes --context "$context" deploy/istio-ingressgateway.istio-system -o json)
+  if [[ "$routes" == *'outbound|8080||button-worker.acme.svc.cluster.local'* ]]; then break; fi
+  [[ "$attempt" != 60 ]] || { echo 'Ingress never received the button-worker route' >&2; exit 1; }
+  sleep 1
+done
+k -n acme delete authorizationpolicy chapter-2-transition-button --ignore-not-found
+# Chapter 2 replaced portal with portal-next/api-edge; apply does not prune.
+# Removed only after the ingress stopped routing to it. Foreground deletion
+# with --wait returns only after its ReplicaSets and Pods are gone, so the
+# proxy gate below cannot still see a portal proxy.
+k -n acme delete deployment/portal --ignore-not-found --cascade=foreground --wait=true
+k -n acme delete service/portal serviceaccount/portal --ignore-not-found --wait=true
 istioctl version --context "$context" --output=json | assert_istio_version proxies
 echo 'Chapter 2 ready: http://127.0.0.1:8098/'

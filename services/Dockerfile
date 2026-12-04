@@ -65,6 +65,9 @@ ENV NEXT_TELEMETRY_DISABLED=1
 ENV NODE_OPTIONS=--max-old-space-size=192
 WORKDIR /app/services/${APP}
 COPY --from=build /app/services/${APP}/.next/standalone /app/services
+# Standalone output leaves out the client assets; portal-next serves exactly
+# these files (README C-15). api-edge has some too and never serves them.
+COPY --from=build /app/services/${APP}/.next/static /app/services/${APP}/.next/static
 COPY --from=dependencies /app/services/node_modules/kafkajs /app/services/node_modules/kafkajs
 # Node strips types only outside node_modules, so the traced copy of the
 # kernel that standalone places in node_modules is replaced by a workspace link.

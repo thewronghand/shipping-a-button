@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import type { NextConfig } from "next";
 import { cachedReadiness, requireGet, serve } from "@acme/kernel/http";
 import { publisher } from "@acme/kernel/kafka";
+import { staticAssets } from "./assets.ts";
 import { portalFront } from "./front.ts";
 
 // In the image this directory is the app directory of Next's standalone
@@ -17,6 +18,8 @@ const next = createRequire(import.meta.url)("next") as typeof import("next").def
 const app = next({ dev: false, dir, conf: config });
 await app.prepare();
 const render = app.getRequestHandler();
+// The client asset allow-list is exactly this build's output (README C-15).
+const assets = staticAssets(fileURLToPath(new URL("../.next/static", import.meta.url)));
 
 const events = await publisher("portal-next");
 const hierarchy = process.env.HIERARCHY_URL ?? "http://hierarchy.acme.svc.cluster.local:8080";
@@ -31,5 +34,5 @@ const available = Object.fromEntries(Object.entries(downstream).map(([name, url]
   return response.ok;
 })]));
 
-serve(portalFront(downstream, (name) => available[name](), events.publish, (request, response) => render(request, response)),
+serve(portalFront(downstream, (name) => available[name](), events.publish, (request, response) => render(request, response), assets),
   events.ready, events.stop, requireGet, events.beginShutdown);

@@ -11,8 +11,9 @@ export async function admitted<T extends PageData["type"]>(type: T): Promise<Req
   return context as RequestContext & { data: Extract<PageData, { type: T }> };
 }
 
-// A hole's downstream failure destroys the connection instead of streaming a
-// 200 with missing figures; Chapter 1 would have answered 502 instead.
+// A hole's downstream failure is handed to the front server's abort(): a 502
+// before the head, a destroyed connection after it (README C-15), never a
+// completed 200 with missing figures.
 // `connection()` keeps Next's request-time prospective prerender (which
 // rejects every fetch it leaves pending) from issuing downstream reads at all.
 export async function hole<T>(context: RequestContext, read: () => Promise<T>): Promise<T> {

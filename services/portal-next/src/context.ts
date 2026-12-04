@@ -13,8 +13,9 @@ export type PageData =
 export interface RequestContext {
   data: PageData;
   origins: Origins;
-  // Called by a streaming hole whose downstream failed after the 200 head was
-  // sent: the connection is destroyed so no client sees a 200 with a gap.
+  // Called by a streaming hole whose downstream failed. Before the head was
+  // sent it answers Chapter 1's 502; after it, the connection is destroyed so
+  // the page never completes (README C-15).
   abort: (error: unknown) => void;
 }
 

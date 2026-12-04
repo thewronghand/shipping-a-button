@@ -3,9 +3,11 @@ import { topics } from "@acme/kernel";
 import type { BeaconEvent, Merchant, Topic } from "@acme/kernel";
 import { completion, pinResponseHeaders, stripNextControlHeaders } from "@acme/kernel/front";
 import type { NextHandler } from "@acme/kernel/front";
-import { getJson, HttpError, requestPath, requireGet, writeResponse } from "@acme/kernel/http";
+import { errorBody, getJson, HttpError, requestPath, requireGet, writeResponse } from "@acme/kernel/http";
 import type { Handler } from "@acme/kernel/http";
 import { dependencies, route } from "@acme/kernel/routes";
+import { assetHeaders } from "./assets.ts";
+import type { Assets } from "./assets.ts";
 import { contextHeader, register, release } from "./context.ts";
 import type { Origins, PageData } from "./context.ts";
 
@@ -16,18 +18,27 @@ type Context = { merchant_id?: string; period?: string };
 // request target before Next normalizes anything and applies Chapter 1's
 // allow-list: method -> 405, exact path -> 404, existence -> 404,
 // slash -> 301, readiness -> 503. Only fully admitted HTML requests reach Next, and every
-// status is decided before a byte of the streamed body is written.
+// status is decided before a byte of the streamed body is written. The one
+// addition is the build's exact client asset list (README C-15), answered
+// here from memory after the method check; Next never sees those requests.
 export function portalFront(
   origins: Origins & { hierarchy: string },
   available: (name: Dependency) => Promise<boolean>,
   publish: (topic: Topic, event: BeaconEvent, key?: string) => Promise<void>,
   render: NextHandler,
+  assets: Assets,
 ): Handler {
   const { hierarchy } = origins;
   const getPeriods = async (): Promise<string[]> => (await getJson<{ periods: string[] }>(origins.settlement, "/internal/periods")).periods;
 
   return async (request, response) => {
     requireGet(request);
+    // Exact match on the raw path; the query is ignored, as on every route.
+    const asset = assets.get(requestPath(request));
+    if (asset !== undefined) {
+      await writeResponse(response, 200, asset.body, asset.type, assetHeaders);
+      return;
+    }
     const found = route(requestPath(request));
     // FR-5 JSON moved to api-edge; the ingress never routes /api/ here.
     if (!found || found.type === "api-list" || found.type === "api-figure") throw new HttpError(404, "not found");
@@ -72,15 +83,26 @@ export function portalFront(
 // only when the whole streamed 200 was handed to the OS ('finish').
 async function stream(request: Parameters<Handler>[0], response: Parameters<Handler>[1], render: NextHandler, data: PageData, origins: Origins, target: string): Promise<boolean> {
   const id = randomUUID();
+  let answered = false;
   register(id, {
     data, origins: { settlement: origins.settlement, counter: origins.counter },
     abort: (error: unknown) => {
-      // The outcome must not depend on whether Next flushed the shell before
-      // a hole failed: the 200 head is always committed, then the socket is
-      // closed without completing the body (no terminating chunk on HTTP/1.1,
-      // a short close-delimited body on HTTP/1.0).
-      if (!response.headersSent && !response.destroyed) response.flushHeaders();
-      response.destroy(error instanceof Error ? error : new Error(String(error)));
+      if (answered || response.destroyed) return;
+      if (response.headersSent) {
+        // After the 200 head (README C-15): close the socket without
+        // completing the body (no terminating chunk on HTTP/1.1, a short
+        // close-delimited body on HTTP/1.0).
+        response.destroy(error instanceof Error ? error : new Error(String(error)));
+        return;
+      }
+      // Before any byte of the head: Chapter 1's answer, written by the
+      // kernel's writer with its error body, Content-Length framed. Next keeps
+      // rendering for a moment, so its later calls are swallowed for good.
+      answered = true;
+      console.error(error);
+      restore();
+      void writeResponse(response, 502, errorBody(502) + "\n");
+      silence(response);
     },
   });
   stripNextControlHeaders(request);
@@ -91,11 +113,12 @@ async function stream(request: Parameters<Handler>[0], response: Parameters<Hand
   const restore = pinResponseHeaders(response, { "Content-Type": "text/html; charset=utf-8", "Connection": "close" }, ["Content-Length"]);
   // Next may still write after render() resolves, so the pin stays until the
   // response is over.
-  response.once("close", restore);
+  response.once("close", () => { if (!answered) restore(); });
   try {
     try {
       await render(request, response);
     } catch (error: unknown) {
+      if (answered) return false;
       if (response.headersSent) response.destroy(error instanceof Error ? error : new Error(String(error)));
       // The kernel writes its error reply with the original methods.
       else restore();
@@ -103,4 +126,16 @@ async function stream(request: Parameters<Handler>[0], response: Parameters<Hand
     }
     return await outcome && response.statusCode === 200;
   } finally { release(id); }
+}
+
+// Turns every method Next writes through into a no-op once the kernel has
+// answered, so a render still in flight cannot add to the finished reply.
+function silence(response: Parameters<Handler>[1]): void {
+  response.setHeader = (() => response) as Parameters<Handler>[1]["setHeader"];
+  response.appendHeader = (() => response) as Parameters<Handler>[1]["appendHeader"];
+  response.removeHeader = (() => undefined) as Parameters<Handler>[1]["removeHeader"];
+  response.writeHead = (() => response) as Parameters<Handler>[1]["writeHead"];
+  response.flushHeaders = (() => undefined) as Parameters<Handler>[1]["flushHeaders"];
+  response.write = (() => true) as Parameters<Handler>[1]["write"];
+  response.end = (() => response) as Parameters<Handler>[1]["end"];
 }

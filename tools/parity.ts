@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
+import { resolve } from "node:path";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { connect } from "node:net";
@@ -13,16 +14,16 @@ interface Counter { total: number; by_merchant: Record<string, number> }
 interface Summary { transactions: number; amount: bigint; fee: bigint; payout: bigint }
 const repository = new URL("../", import.meta.url);
 
-function options(): { base: string; settlement: string; downloads: number } {
+function options(): { base: string; settlement: string; downloads: number; staticDir?: string } {
   if (process.argv.includes("--help")) {
-    console.log("Usage: node tools/parity.ts --base-url http://127.0.0.1:8098 --settlement-url http://127.0.0.1:18080 [--downloads 3]\nRun perl baseline/button.pl build first. Historical presses are allowed; use no concurrent button traffic.");
+    console.log("Usage: node tools/parity.ts --base-url http://127.0.0.1:8098 --settlement-url http://127.0.0.1:18080 [--downloads 3] [--static-dir services/portal-next/.next/static]\nRun perl baseline/button.pl build first. Historical presses are allowed; use no concurrent button traffic.\n--static-dir: the deployed build's .next/static; each served asset must then equal its file byte for byte.");
     process.exit(0);
   }
   const values = new Map<string, string>();
   for (let index = 2; index < process.argv.length; index += 2) {
     const key = process.argv[index];
     const value = process.argv[index + 1];
-    if (!["--base-url", "--settlement-url", "--downloads"].includes(key) || value === undefined) throw new Error(`Invalid option: ${key}`);
+    if (!["--base-url", "--settlement-url", "--downloads", "--static-dir"].includes(key) || value === undefined) throw new Error(`Invalid option: ${key}`);
     values.set(key, value);
   }
   const base = (values.get("--base-url") ?? "http://127.0.0.1:8098").replace(/\/$/, "");
@@ -34,7 +35,7 @@ function options(): { base: string; settlement: string; downloads: number } {
   }
   const downloads = Number(values.get("--downloads") ?? "3");
   if (!Number.isSafeInteger(downloads) || downloads < 1) throw new Error("--downloads must be a positive integer");
-  return { base, settlement, downloads };
+  return { base, settlement, downloads, staticDir: values.get("--static-dir") };
 }
 
 // CSV and JSON keep Chapter 1's Content-Length framing; only pages stream.
@@ -270,6 +271,17 @@ export function pageFigures(html: string): PageFigures {
   return figures;
 }
 
+// Next client assets a page references: script src, preload href and the
+// copies inside the inline RSC payload (where a backslash escape ends them).
+export function assetReferences(html: string): string[] {
+  return [...new Set([...html.matchAll(/\/_next\/static\/[\w.\-/~]+/g)].map((match) => match[0]))].sort();
+}
+const assetTypes: Readonly<Record<string, string>> = { ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
+function headerValue(head: string, name: string): string | undefined {
+  for (const line of head.split("\r\n").slice(1)) if (line.slice(0, line.indexOf(":")).toLowerCase() === name) return line.slice(line.indexOf(":") + 1).trim();
+  return undefined;
+}
+
 // The HTTP request options preserve raw paths; fetch/URL would normalize dot segments.
 // Every response here is a redirect or an error: Content-Length framed, with
 // the exact header names of its class.
@@ -347,7 +359,7 @@ async function rawExchange(base: string, requestLine: string, withHost: boolean,
 }
 
 async function main(): Promise<void> {
-  const { base, settlement, downloads } = options();
+  const { base, settlement, downloads, staticDir } = options();
   const goldenHashes = await readFile(new URL("golden/statements.sha256", repository), "utf8");
   const goldenSummary = await readFile(new URL("golden/summary.tsv", repository), "utf8");
   let hashes = "";
@@ -390,12 +402,19 @@ async function main(): Promise<void> {
   // Pages are read from a raw socket: fetch accepts a chunked body without its
   // terminating chunk. A truncated page, a missing last chunk or any header
   // outside the HTML set fails.
+  // Every client asset any page references (README C-15), checked below.
+  const referenced = new Set<string>();
   const htmlPage = async (path: string): Promise<string> => {
     const { responses } = await rawSocketCase(base, { group: "contract", name: `GET ${path}`, request: Buffer.from(`GET ${path} HTTP/1.1\r\nHost: ${authority}\r\n\r\n`, "latin1"), status: 200, delta: 0, baselineStatus: 200, baselineDelta: 0, framing: "streamed", headers: "html" });
     assert.deepEqual(responses.map((response) => response.status), [200], path);
     assertHeaderClass(responses[0].headers, "html", path);
     assert.match(responses[0].headers, /^content-type:\s*text\/html; charset=utf-8\s*$/im, path);
-    return responses[0].body.toString("utf8");
+    const html = responses[0].body.toString("utf8");
+    const assets = assetReferences(html);
+    // Hydration needs the client runtime on every page.
+    assert.ok(assets.length > 0, `${path}: no client assets referenced`);
+    for (const asset of assets) referenced.add(asset);
+    return html;
   };
   const htmlFigures = async (path: string): Promise<PageFigures> => pageFigures(await htmlPage(path));
   for (const path of pages) {
@@ -438,6 +457,35 @@ async function main(): Promise<void> {
   for (const path of [page, "/m/M001/2026-07.csv", "/api/periods.json"]) await wire(`405 ${path}`, `PUT ${path} HTTP/1.1\r\nHost: ${authority}\r\nContent-Length: 0\r\n\r\n`, 405, "error");
   await wire("400", `GET ${page} HTTP/1.2\r\nHost: ${authority}\r\n\r\n`, 400, "gateway");
   console.log("PASS: HTML 200 (HTTP/1.1 and 1.0), JSON 200, 301, 404, 405 and 400 carry exactly their class's header names; RSC/Next-Router-Prefetch/If-None-Match still return the HTML page; Accept-Encoding: gzip, br still returns it complete and uncompressed. Every CSV 200 below is checked for the CSV header names and its Content-Length.");
+
+  // Next's client assets (README C-15): exactly the build's files, GET only,
+  // immutable, Content-Length framed. Chapter 0 answers 404 for all of them.
+  for (const asset of [...referenced].sort()) {
+    const response = await wire(`asset ${asset}`, `GET ${asset} HTTP/1.1\r\nHost: ${authority}\r\n\r\n`, 200, "asset");
+    assert.match(response.headers, /^cache-control:\s*public, max-age=31536000, immutable\s*$/im, asset);
+    const type = assetTypes[asset.slice(asset.lastIndexOf("."))];
+    assert.ok(type !== undefined, `${asset}: no pinned Content-Type`);
+    assert.equal(headerValue(response.headers, "content-type"), type, asset);
+    assert.equal(headerValue(response.headers, "content-length"), String(response.body.length), `${asset}: Content-Length`);
+    assert.ok(response.body.length > 0, asset);
+    if (staticDir !== undefined) {
+      const file = await readFile(resolve(staticDir, asset.slice("/_next/static/".length)));
+      assert.deepEqual(response.body, file, `${asset}: equals the build file`);
+    }
+  }
+  const [sample] = [...referenced].sort();
+  assert.ok(sample !== undefined, "no client assets referenced by any page");
+  const unlisted = [
+    "/_next/static/chunks/0000000000000.js", sample.replace(/\.js$/, "0.js"), sample + "/", sample.toUpperCase(), sample + ".map",
+    sample.replace("/_next/static/", "/_next/static/./"), sample.replace("/_next/static/chunks/", "/_next/static/chunks/../chunks/"),
+    sample.replace("/_next/static/", "/_next/static%2F"), sample.replace("/_next/", "/%5Fnext/"), "/_next/static/", "/_next/static/chunks/",
+    "/_next/data/build/index.json", "/_next/image?url=%2Ffavicon.ico&w=64&q=75",
+  ];
+  for (const path of unlisted) {
+    assert.equal((await rawStatus(base, path)).status, 404, path);
+  }
+  for (const method of ["POST", "HEAD", "PUT"]) assert.equal((await rawStatus(base, sample, method)).status, 405, `${method} ${sample}`);
+  console.log(`PASS: ${referenced.size} client assets referenced by the ${pages.length + 3} pages return 200 with exactly the asset header names, Cache-Control: public, max-age=31536000, immutable, the pinned Content-Type and Content-Length equal to the bytes received${staticDir === undefined ? "" : " and to the build file"}; ${unlisted.length} unlisted /_next paths return 404 and POST/HEAD/PUT on an asset return 405 (README C-15).`);
 
   const counter = async (): Promise<Counter> => await jsonValue(base + "/api/counter.json") as Counter;
   const before = await counter();

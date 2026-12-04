@@ -22,7 +22,7 @@ export type Framing = "length" | "streamed";
 // Exact public response header names per route class, as the ingress emits
 // them (measured through Envoy on 2026-12-04). Any header a future Next,
 // workerd or Envoy default adds fails parity.
-export type HeaderClass = "html" | "json" | "csv" | "redirect" | "error" | "gateway";
+export type HeaderClass = "html" | "json" | "csv" | "redirect" | "error" | "gateway" | "asset";
 const upstream = ["connection", "date", "server", "x-envoy-upstream-service-time"];
 export function expectedHeaderNames(headerClass: HeaderClass, head: string): string[] {
   const names = {
@@ -35,6 +35,8 @@ export function expectedHeaderNames(headerClass: HeaderClass, head: string): str
     error: [...upstream, "content-type", "content-length"],
     // Replies Envoy generates itself (400, 408, 404 without a route).
     gateway: ["connection", "content-length", "content-type", "date", "server"],
+    // Next's build assets (README C-15): immutable, Content-Length framed.
+    asset: [...upstream, "content-type", "content-length", "cache-control"],
   }[headerClass];
   return names.sort();
 }

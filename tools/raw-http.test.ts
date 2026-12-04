@@ -132,6 +132,8 @@ test("header classes pin the exact public header names per route class", () => {
   assertHeaderClass(head("HTTP/1.1 200 OK", [...base, "Content-Type", "Content-Length", "Content-Disposition"]), "csv", "csv");
   assertHeaderClass(head("HTTP/1.1 301 Moved Permanently", [...base, "Content-Type", "Content-Length", "Location"]), "redirect", "301");
   assertHeaderClass(head("HTTP/1.1 400 Bad Request", ["Content-Length", "Content-Type", "Date", "Server", "Connection"]), "gateway", "400");
+  assertHeaderClass(head("HTTP/1.1 200 OK", [...base, "Content-Type", "Content-Length", "Cache-Control"]), "asset", "asset");
+  assert.throws(() => assertHeaderClass(head("HTTP/1.1 200 OK", [...base, "Content-Type", "Content-Length"]), "asset", "x"), /differ/, "asset without Cache-Control");
   assert.throws(() => assertHeaderClass(head("HTTP/1.1 404 Not Found", [...base, "Content-Type", "Content-Length", "Cache-Control"]), "error", "x"), /differ/);
   assert.throws(() => assertHeaderClass(head("HTTP/1.1 200 OK", [...base, "Content-Type", "Content-Length", "Content-Length"]), "json", "x"), /differ/, "duplicate header");
 });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { pageFigures } from "./parity.ts";
+import { assetReferences, pageFigures } from "./parity.ts";
 
 const repository = new URL("../", import.meta.url);
 const read = (path: string): string => readFileSync(new URL(path, repository), "utf8");
@@ -103,4 +103,12 @@ test("only the boolean hidden attribute hides text, and text after </body> is vi
       assert.deepEqual(pageFigures(before(hidden)), reference, `${path}: ${hidden}`);
     }
   }
+});
+
+test("assetReferences finds every /_next/static path a page names, once, without escapes or quotes", () => {
+  const html = '<link rel="preload" as="script" href="/_next/static/chunks/0uyl-6artxdov.js"/><script src="/_next/static/chunks/turbopack-2lihmh2pdnr2x.js" async=""></script>'
+    + '<script>self.__next_f.push([1,"2:I[\\"/_next/static/chunks/3-tnfsmfboyis.js\\"]"])</script><script src="/_next/static/chunks/0uyl-6artxdov.js" async=""></script>'
+    + "<p>/_next/data/x.json</p>";
+  assert.deepEqual(assetReferences(html), ["/_next/static/chunks/0uyl-6artxdov.js", "/_next/static/chunks/3-tnfsmfboyis.js", "/_next/static/chunks/turbopack-2lihmh2pdnr2x.js"]);
+  assert.deepEqual(assetReferences("<p>no runtime</p>"), []);
 });

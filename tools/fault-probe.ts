@@ -2,10 +2,14 @@ import { connect } from "node:net";
 
 // Observes how one page response ends, over raw HTTP/1.0 and HTTP/1.1. Use it
 // through the ingress while a hole's downstream (settlement or counter) is
-// failing, to see what a client gets when a hole fails after the 200 head.
-// It only sends GET requests; inducing the failure is up to the operator.
+// failing, to see what a client gets when a hole fails. It only sends GET
+// requests; inducing the failure is up to the operator.
 //
 //   node tools/fault-probe.ts --base-url http://127.0.0.1:8098 --path /m/M001/2026-07.html
+//
+// With `--repeat N` it sends N requests per version and prints how many ended
+// each way (`outcome`): a failure before the head is Chapter 1's 502, after the
+// head a truncated 200 (README C-15).
 
 export interface ProbeResult {
   version: "1.0" | "1.1";
@@ -78,20 +82,45 @@ export function probe(base: string, path: string, version: "1.0" | "1.1", timeou
   });
 }
 
+// One line per way a response can end; the tally counts these.
+export function outcome(result: ProbeResult): string {
+  const status = result.statusLine.split(" ")[1] ?? "none";
+  if (status !== "200") return `${status} ${result.framing}`;
+  const complete = result.htmlEnd && result.terminatingChunk !== false;
+  return `200 ${result.framing} ${complete ? "complete" : "truncated"} ${result.ending}`;
+}
+
+export function tally(results: readonly ProbeResult[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const result of results) counts.set(outcome(result), (counts.get(outcome(result)) ?? 0) + 1);
+  return counts;
+}
+
 function option(name: string, fallback?: string): string {
   const index = process.argv.indexOf(name);
   const value = index < 0 ? fallback : process.argv[index + 1];
-  if (value === undefined) throw new Error(`Usage: node tools/fault-probe.ts --base-url http://127.0.0.1:8098 --path /m/M001/2026-07.html`);
+  if (value === undefined) throw new Error(`Usage: node tools/fault-probe.ts --base-url http://127.0.0.1:8098 --path /m/M001/2026-07.html [--repeat N]`);
   return value;
 }
 
 if (import.meta.main) {
   const base = option("--base-url", "http://127.0.0.1:8098");
   const path = option("--path", "/m/M001/2026-07.html");
+  const repeat = Number(option("--repeat", "1"));
   if (new URL(base).protocol !== "http:") throw new Error("A direct HTTP ingress URL is required");
+  if (!Number.isInteger(repeat) || repeat < 1) throw new Error("--repeat must be a positive integer");
   for (const version of ["1.0", "1.1"] as const) {
-    const result = await probe(base, path, version);
-    console.log(`HTTP/${version} ${path}`);
-    for (const [key, value] of Object.entries(result)) if (key !== "version") console.log(`  ${key}: ${String(value)}`);
+    if (repeat === 1) {
+      const result = await probe(base, path, version);
+      console.log(`HTTP/${version} ${path}`);
+      for (const [key, value] of Object.entries(result)) if (key !== "version") console.log(`  ${key}: ${String(value)}`);
+      console.log(`  outcome: ${outcome(result)}`);
+      continue;
+    }
+    const results: ProbeResult[] = [];
+    // Sequential, one connection at a time, like every other probe.
+    for (let index = 0; index < repeat; index++) results.push(await probe(base, path, version));
+    console.log(`HTTP/${version} ${path} x${repeat}`);
+    for (const [line, count] of tally(results)) console.log(`  ${count} x ${line}`);
   }
 }

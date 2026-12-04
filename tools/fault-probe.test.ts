@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { createServer } from "node:net";
 import type { AddressInfo, Socket } from "node:net";
 import { test } from "node:test";
-import { probe } from "./fault-probe.ts";
+import { outcome, probe, tally } from "./fault-probe.ts";
 
 async function serving(answer: (socket: Socket, request: string) => void, run: (base: string) => Promise<void>): Promise<void> {
   const server = createServer((socket) => { socket.on("error", () => {}); socket.once("data", (chunk: Buffer) => answer(socket, chunk.toString("latin1"))); });
@@ -48,5 +48,33 @@ test("htmlEnd needs </html> at the end of the decoded page, not anywhere in it",
   }, async (base) => {
     const result = await probe(base, "/", "1.1");
     assert.deepEqual([result.payloadBytes, result.htmlEnd, result.terminatingChunk], [8, true, true]);
+  });
+});
+
+test("outcome separates Chapter 1's 502 before the head from a truncated or complete 200 after it", async () => {
+  await serving((socket) => {
+    socket.end("HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\nContent-Length: 12\r\nConnection: close\r\n\r\nbad gateway\n");
+  }, async (base) => {
+    assert.equal(outcome(await probe(base, "/", "1.1")), "502 Content-Length 12");
+  });
+  await serving((socket, request) => {
+    const chunked = request.includes("HTTP/1.1");
+    socket.end(`HTTP/1.1 200 OK\r\n${chunked ? "Transfer-Encoding: chunked\r\n" : ""}\r\n${chunked ? "5\r\n<html\r\n" : "<html"}`);
+  }, async (base) => {
+    assert.equal(outcome(await probe(base, "/", "1.1")), "200 chunked truncated FIN");
+    assert.equal(outcome(await probe(base, "/", "1.0")), "200 close-delimited truncated FIN");
+  });
+  await serving((socket) => {
+    // `</html>` arrived but the terminating chunk did not: still truncated.
+    socket.end("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n7\r\n</html>\r\n");
+  }, async (base) => {
+    assert.equal(outcome(await probe(base, "/", "1.1")), "200 chunked truncated FIN");
+  });
+  await serving((socket) => {
+    socket.end("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n7\r\n</html>\r\n0\r\n\r\n");
+  }, async (base) => {
+    const complete = await probe(base, "/", "1.1");
+    assert.equal(outcome(complete), "200 chunked complete FIN");
+    assert.deepEqual([...tally([complete, complete])], [["200 chunked complete FIN", 2]]);
   });
 });

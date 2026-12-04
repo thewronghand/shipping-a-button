@@ -18,6 +18,7 @@ COPY services/interactions/package.json ./interactions/package.json
 COPY services/portal-next/package.json ./portal-next/package.json
 COPY services/api-edge/package.json ./api-edge/package.json
 COPY services/button-worker/package.json ./button-worker/package.json
+COPY services/design-system/package.json ./design-system/package.json
 
 # Plain Node services: production dependencies of their workspaces only, so
 # Next/React/SWC stay out of those images. The root postinstall (kafkajs Node

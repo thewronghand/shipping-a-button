@@ -1,0 +1,28 @@
+/* Acme Payments design tokens. Values are Chapter 0's style sheet, named. */
+:root {
+  --acme-font-body: Georgia, "Times New Roman", serif;
+  --acme-font-figures: "Courier New", monospace;
+
+  --acme-color-text: #111;
+  --acme-color-text-muted: #666;
+  --acme-color-text-faint: #888;
+  --acme-color-page: #fdfcf8;
+  --acme-color-rule: #999;
+  --acme-color-header: #eee;
+  --acme-color-action: #003399;
+  --acme-color-action-text: #fff;
+  --acme-color-action-edge: #6699ff;
+  --acme-color-panel: #fffbe6;
+  /* Bars of the daily chart, in the SVG fallback and the WebGPU canvas. */
+  --acme-color-chart-bar: #003399;
+
+  --acme-size-page: 860px;
+  --acme-size-h1: 1.6em;
+  --acme-size-small: .85em;
+  --acme-size-chart: 160px;
+
+  --acme-space-cell: .3em .6em;
+  --acme-space-action: .6em 1.2em;
+  --acme-space-panel: .6em 1em;
+  --acme-space-block: 1em;
+}

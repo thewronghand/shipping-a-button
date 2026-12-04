@@ -1,0 +1,2 @@
+# Storybook static build (`bun run --cwd design-system storybook:build`)
+storybook-static/

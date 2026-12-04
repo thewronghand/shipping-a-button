@@ -192,7 +192,7 @@ test("a hole failure after the shell was flushed sends a 200 head, then FIN with
   } finally { await f.close(); }
 });
 
-test("a hole failure before any byte of the head answers Chapter 1's 502, and Next's later writes are swallowed", async () => {
+test("a hole failure before the head was committed answers Chapter 1's 502, and Next's later writes are swallowed", async () => {
   const later: string[] = [];
   const f = await fixture(async (request, response) => {
     const context = lookup(String(request.headers[contextHeader]));
@@ -209,6 +209,8 @@ test("a hole failure before any byte of the head answers Chapter 1's 502, and Ne
       response.flushHeaders();
       response.write("<!DOCTYPE html><p>shell</p>");
       response.end("</html>");
+      // Next's handler assigns the status property directly.
+      response.statusCode = 200;
       context.abort(new Error("counter down"));
       later.push("swallowed");
     } catch (error: unknown) { later.push(String(error)); }

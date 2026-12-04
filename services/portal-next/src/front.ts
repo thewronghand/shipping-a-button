@@ -95,7 +95,8 @@ async function stream(request: Parameters<Handler>[0], response: Parameters<Hand
         response.destroy(error instanceof Error ? error : new Error(String(error)));
         return;
       }
-      // Before any byte of the head: Chapter 1's answer, written by the
+      // Before the head was committed (Next 16.5.0 commits it with
+      // flushHeaders() on its first chunk): Chapter 1's answer, written by the
       // kernel's writer with its error body, Content-Length framed. Next keeps
       // rendering for a moment, so its later calls are swallowed for good.
       answered = true;
@@ -124,7 +125,8 @@ async function stream(request: Parameters<Handler>[0], response: Parameters<Hand
       else restore();
       throw error;
     }
-    return await outcome && response.statusCode === 200;
+    // A pre-head 502 is never a success, whatever statusCode Next assigns later.
+    return !answered && await outcome && response.statusCode === 200;
   } finally { release(id); }
 }
 

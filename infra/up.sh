@@ -21,21 +21,32 @@ diagnostics() {
     k --request-timeout=10s -n "$namespace" get events --field-selector "involvedObject.name=${pod#pod/}" --sort-by=.metadata.creationTimestamp >&2 || true
   done
 }
-# Set while 35-transition.yaml is applied: a failed run must not leave the
-# gateway allowed to call button directly.
+# >>> transition guard (tools/up-transition.test.ts runs this block)
+# Set while 35-transition.yaml is applied. No exit path (error, explicit exit,
+# SIGINT/SIGTERM) may leave the gateway allowed to call button directly.
 transition_applied=false
+remove_transition() {
+  [[ "$transition_applied" == true ]] || return 0
+  transition_applied=false
+  k --request-timeout=30s -n acme delete authorizationpolicy chapter-2-transition-button --ignore-not-found >&2 \
+    || echo 'Could not delete authorizationpolicy/chapter-2-transition-button in acme; delete it by hand' >&2
+}
 failed() {
   trap - ERR
   set +e
+  # A failing command substitution fails again in its parent; report once.
+  (( BASH_SUBSHELL == 0 )) || exit 1
   echo "Bootstrap failed at line $1: $2" >&2
+  remove_transition
   for namespace in istio-system acme-data acme; do diagnostics "$namespace"; done
-  if [[ "$transition_applied" == true ]]; then
-    k --request-timeout=30s -n acme delete authorizationpolicy chapter-2-transition-button --ignore-not-found >&2 \
-      || echo 'Could not delete authorizationpolicy/chapter-2-transition-button in acme; delete it by hand' >&2
-  fi
   exit 1
 }
 trap 'failed "$LINENO" "$BASH_COMMAND"' ERR
+# EXIT also covers an explicit exit; signals exit through it.
+trap 'remove_transition' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+# <<< transition guard
 
 for tool in perl node bun docker kind kubectl istioctl; do command -v "$tool" >/dev/null; done
 [[ $(node -p 'process.versions.node.split(".")[0]') == 24 ]] || { echo 'Node 24 is required' >&2; exit 1; }
@@ -218,17 +229,19 @@ k -n acme rollout restart deployment/hierarchy deployment/settlement deployment/
 for service in hierarchy settlement button counter interactions portal-next api-edge button-worker; do
   k -n acme rollout status "deployment/$service" --timeout=600s
 done
+# >>> ingress switch (tools/up-transition.test.ts runs this block)
 k apply -f infra/k8s/50-ingress.yaml
 # Tighten only once the gateway's own route table sends statements to
 # button-worker; until then it may still route them to button.
 for attempt in $(seq 1 60); do
   routes=$(istioctl proxy-config routes --context "$context" deploy/istio-ingressgateway.istio-system -o json)
   if [[ "$routes" == *'outbound|8080||button-worker.acme.svc.cluster.local'* ]]; then break; fi
-  [[ "$attempt" != 60 ]] || { echo 'Ingress never received the button-worker route' >&2; exit 1; }
+  [[ "$attempt" != 60 ]] || { echo 'Ingress never received the button-worker route' >&2; false; }
   sleep 1
 done
 k -n acme delete authorizationpolicy chapter-2-transition-button --ignore-not-found
 transition_applied=false
+# <<< ingress switch
 # Chapter 2 replaced portal with portal-next/api-edge; apply does not prune.
 # Removed only after the ingress stopped routing to it. Foreground deletion
 # with --wait returns only after its ReplicaSets and Pods are gone, so the
@@ -236,9 +249,10 @@ transition_applied=false
 k -n acme delete deployment/portal --ignore-not-found --cascade=foreground --wait=true
 k -n acme delete service/portal serviceaccount/portal --ignore-not-found --wait=true
 istioctl version --context "$context" --output=json | assert_istio_version proxies
-# Final gate: only button-worker may call button.
-if [[ -n $(k -n acme get authorizationpolicy chapter-2-transition-button --ignore-not-found -o name) ]]; then
-  echo 'authorizationpolicy/chapter-2-transition-button is still present' >&2
-  false
-fi
+# >>> transition gate (tools/up-transition.test.ts runs this block)
+# Final gate: only button-worker may call button. Fails closed: a failing
+# `kubectl get` trips errexit on its own assignment.
+present=$(k -n acme get authorizationpolicy chapter-2-transition-button --ignore-not-found -o name)
+[[ -z "$present" ]] || { echo 'authorizationpolicy/chapter-2-transition-button is still present' >&2; false; }
+# <<< transition gate
 echo 'Chapter 2 ready: http://127.0.0.1:8098/'

@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { createServer } from "node:net";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
-import { parseResponses, rawCases, rawSocketCase } from "./raw-http.ts";
+import { assertHeaderClass, parseResponses, rawCases, rawSocketCase } from "./raw-http.ts";
 
 test("raw fixtures measure client bytes, preserve forbidden bytes and partition contract from C-14", () => {
   const cases = rawCases("127.0.0.1:8098");
@@ -31,6 +31,29 @@ test("raw response framing detects extra complete responses and waits for an inc
   assert.equal(parseResponses(first.subarray(0, first.length - 1)).length, 0);
   assert.deepEqual(parseResponses(Buffer.concat([first, second])).map((response) => response.status), [200, 503]);
   assert.throws(() => parseResponses(Buffer.concat([Buffer.from("HTTP/1.1 100 Continue\r\n\r\n"), first])), /framed HTTP/);
+  // Chapter 2 streams HTML: chunked to HTTP/1.1, close-delimited to HTTP/1.0.
+  // Only for a streamed 200 HTML page, and only when the case expects it.
+  const html = "Content-Type: text/html; charset=utf-8\r\n";
+  const streamed = Buffer.from(`HTTP/1.1 200 OK\r\n${html}Transfer-Encoding: chunked\r\n\r\n6\r\n<html>\r\n7;x=y\r\n</html>\r\n0\r\n\r\n`);
+  assert.equal(parseResponses(streamed.subarray(0, streamed.length - 2), false, "streamed").length, 0, "waits for the terminating chunk");
+  assert.deepEqual(parseResponses(streamed, false, "streamed").map((response) => [response.body.toString(), response.length]), [["<html></html>", streamed.length]]);
+  assert.throws(() => parseResponses(streamed), /requires Content-Length/);
+  const closed = Buffer.from(`HTTP/1.0 200 OK\r\n${html}Connection: close\r\n\r\n<html></html>\n`);
+  assert.equal(parseResponses(closed, false, "streamed").length, 0, "a close-delimited body is incomplete until EOF");
+  assert.deepEqual(parseResponses(closed, true, "streamed").map((response) => response.body.toString()), ["<html></html>\n"]);
+  assert.throws(() => parseResponses(closed, true), /requires Content-Length/);
+  // A streamed page must be whole: a close-delimited body that stops short of
+  // </html> fails, and so does a chunked one at EOF without its last chunk.
+  const truncated = Buffer.from(`HTTP/1.0 200 OK\r\n${html}Connection: close\r\n\r\n<html><h1>M001</h1>`);
+  assert.throws(() => parseResponses(truncated, true, "streamed"), /Truncated page/);
+  assert.equal(parseResponses(streamed.subarray(0, streamed.indexOf("0\r\n\r\n")), true, "streamed").length, 0, "no response without the terminating chunk");
+  const unclosed = Buffer.from(`HTTP/1.1 200 OK\r\n${html}Transfer-Encoding: chunked\r\n\r\n6\r\n<html>\r\n0\r\n\r\n`);
+  assert.throws(() => parseResponses(unclosed, true, "streamed"), /Truncated page/);
+  assert.throws(() => parseResponses(Buffer.from(`HTTP/1.1 200 OK\r\n${html}Transfer-Encoding: chunked\r\n\r\nzz\r\n`), false, "streamed"), /chunk size/);
+  // A streamed case still requires Content-Length on anything but a 200 page.
+  for (const head of ["HTTP/1.1 200 OK\r\nContent-Type: text/csv; charset=utf-8", "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8", `HTTP/1.1 404 Not Found\r\n${html.trimEnd()}`, "HTTP/1.1 301 Moved Permanently\r\nContent-Type: text/plain"]) {
+    assert.throws(() => parseResponses(Buffer.from(`${head}\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n0\r\n\r\n`), true, "streamed"), /requires Content-Length/, head);
+  }
 });
 
 test("raw keep-alive client sends a followup after reading a whole response and observes closure", async () => {
@@ -39,7 +62,7 @@ test("raw keep-alive client sends a followup after reading a whole response and 
     socket.on("data", () => {
       requests++;
       if (requests > 1) return;
-      socket.end("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 3\r\n\r\nCSV");
+      socket.end(`HTTP/1.1 200 OK\r\nContent-Type: text/csv; charset=utf-8\r\nContent-Disposition: attachment\r\n${envoy}Content-Length: 3\r\n\r\nCSV`);
     });
   });
   server.listen(0, "127.0.0.1");
@@ -52,4 +75,65 @@ test("raw keep-alive client sends a followup after reading a whole response and 
     assert.deepEqual(result.responses.map((response) => [response.status, response.body.toString()]), [[200, "CSV"]]);
     assert.ok(requests >= 1);
   } finally { await new Promise<void>((resolve) => server.close(() => resolve())); }
+});
+
+// A fake ingress that answers every request with the given bytes, then closes.
+async function answering(reply: string, run: (base: string) => Promise<void>): Promise<void> {
+  const server = createServer((socket) => { socket.once("data", () => socket.end(reply)); socket.on("error", () => {}); });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try { await run(`http://127.0.0.1:${(server.address() as AddressInfo).port}`); }
+  finally { await new Promise<void>((resolve) => server.close(() => resolve())); }
+}
+const envoy = "Date: x\r\nx-envoy-upstream-service-time: 1\r\nServer: istio-envoy\r\nConnection: close\r\n";
+
+test("parity fails a CSV or JSON response without Content-Length and accepts a streamed page", async () => {
+  const cases = rawCases("127.0.0.1:8098");
+  const csv = cases.find((scenario) => scenario.name === "HTTP/1.1 three pipelined CSV requests");
+  const json = cases.find((scenario) => scenario.name === "/api/periods.json: Expect 100-continue");
+  const page = cases.find((scenario) => scenario.name === "/m/M001/2026-07.html: Expect 100-continue");
+  assert.ok(csv && json && page);
+  assert.deepEqual([csv.framing, json.framing, page.framing], ["length", "length", "streamed"]);
+  const chunked = (type: string, extra = ""): string => `HTTP/1.1 200 OK\r\nContent-Type: ${type}\r\n${extra}${envoy}Transfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n`;
+  await answering(chunked("text/csv; charset=utf-8", "Content-Disposition: attachment\r\n"), async (base) => {
+    await assert.rejects(rawSocketCase(base, csv), /requires Content-Length/);
+  });
+  await answering(chunked("application/json; charset=utf-8"), async (base) => {
+    await assert.rejects(rawSocketCase(base, json), /requires Content-Length/);
+  });
+  await answering(`HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n${envoy}\r\nabc`, async (base) => {
+    await assert.rejects(rawSocketCase(base, json), /requires Content-Length/, "close-delimited JSON");
+  });
+  const page200 = (body: string): string => `HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n${envoy}Transfer-Encoding: chunked\r\n\r\n${body}`;
+  await answering(page200("7\r\n</html>\r\n0\r\n\r\n"), async (base) => {
+    assert.deepEqual((await rawSocketCase(base, page)).responses.map((response) => response.body.toString()), ["</html>"]);
+  });
+  // Through a socket: the last chunk missing, or the document cut short.
+  await answering(page200("7\r\n</html>\r\n"), async (base) => {
+    await assert.rejects(rawSocketCase(base, page), /Incomplete raw response/);
+  });
+  await answering(`HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n${envoy}\r\n<html><table>`, async (base) => {
+    await assert.rejects(rawSocketCase(base, page), /Truncated page/);
+  });
+  // The same page with one extra header (a Next default leaking) fails the
+  // header check parity applies to every raw response.
+  await answering(page200("7\r\n</html>\r\n0\r\n\r\n").replace("Content-Type: text/html; charset=utf-8\r\n", "Content-Type: text/html; charset=utf-8\r\nVary: rsc\r\n"), async (base) => {
+    const [response] = (await rawSocketCase(base, page)).responses;
+    assert.throws(() => assertHeaderClass(response.headers, page.headers, page.name), /html response headers/);
+  });
+});
+
+test("header classes pin the exact public header names per route class", () => {
+  const head = (line: string, names: string[]): string => [line, ...names.map((name) => `${name}: x`)].join("\r\n");
+  const base = ["Date", "Server", "Connection", "x-envoy-upstream-service-time"];
+  assertHeaderClass(head("HTTP/1.1 200 OK", [...base, "Content-Type", "Transfer-Encoding"]), "html", "html 1.1");
+  assertHeaderClass(head("HTTP/1.0 200 OK", [...base, "Content-Type"]), "html", "html 1.0");
+  assert.throws(() => assertHeaderClass(head("HTTP/1.0 200 OK", [...base, "Content-Type", "Transfer-Encoding"]), "html", "x"), /differ/);
+  assertHeaderClass(head("HTTP/1.1 200 OK", [...base, "Content-Type", "Content-Length", "Content-Disposition"]), "csv", "csv");
+  assertHeaderClass(head("HTTP/1.1 301 Moved Permanently", [...base, "Content-Type", "Content-Length", "Location"]), "redirect", "301");
+  assertHeaderClass(head("HTTP/1.1 400 Bad Request", ["Content-Length", "Content-Type", "Date", "Server", "Connection"]), "gateway", "400");
+  assertHeaderClass(head("HTTP/1.1 200 OK", [...base, "Content-Type", "Content-Length", "Cache-Control"]), "asset", "asset");
+  assert.throws(() => assertHeaderClass(head("HTTP/1.1 200 OK", [...base, "Content-Type", "Content-Length"]), "asset", "x"), /differ/, "asset without Cache-Control");
+  assert.throws(() => assertHeaderClass(head("HTTP/1.1 404 Not Found", [...base, "Content-Type", "Content-Length", "Cache-Control"]), "error", "x"), /differ/);
+  assert.throws(() => assertHeaderClass(head("HTTP/1.1 200 OK", [...base, "Content-Type", "Content-Length", "Content-Length"]), "json", "x"), /differ/, "duplicate header");
 });

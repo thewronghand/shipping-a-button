@@ -28,7 +28,7 @@ spec:
               - cluster.local/ns/acme/sa/counter
               - cluster.local/ns/acme/sa/button
               - cluster.local/ns/acme/sa/interactions
-              - cluster.local/ns/acme/sa/portal
+              - cluster.local/ns/acme/sa/portal-next
       to:
         - operation: { ports: ["9092"] }
 ---
@@ -67,7 +67,7 @@ spec:
   action: ALLOW
   rules:
     - from:
-        - source: { principals: [cluster.local/ns/acme/sa/portal] }
+        - source: { principals: [cluster.local/ns/acme/sa/portal-next, cluster.local/ns/acme/sa/api-edge] }
       to:
         - operation: { ports: ["8080", "8081"] }
 ---
@@ -80,7 +80,7 @@ spec:
   action: ALLOW
   rules:
     - from:
-        - source: { principals: [cluster.local/ns/acme/sa/portal] }
+        - source: { principals: [cluster.local/ns/acme/sa/portal-next, cluster.local/ns/acme/sa/api-edge] }
       to:
         - operation: { ports: ["8080", "8081"] }
     - from:
@@ -97,11 +97,27 @@ spec:
   action: ALLOW
   rules:
     - from:
-        - source: { principals: [cluster.local/ns/acme/sa/portal] }
+        - source: { principals: [cluster.local/ns/acme/sa/portal-next, cluster.local/ns/acme/sa/api-edge] }
       to:
         - operation: { ports: ["8080", "8081"] }
 ---
+# Chapter 2: button is no longer public. Only the workerd Worker in front of
+# it may call its data port; the ingress reaches button-worker instead.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: button-callers, namespace: acme }
+spec:
+  selector:
+    matchLabels: { app: button }
+  action: ALLOW
+  rules:
+    - from:
+        - source: { principals: [cluster.local/ns/acme/sa/button-worker] }
+      to:
+        - operation: { ports: ["8080"] }
+---
 # The gateway's dedicated account is supplied by the pinned Istio profile.
+# Public workloads: portal-next, api-edge, interactions and button-worker.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata: { name: public-callers, namespace: acme }

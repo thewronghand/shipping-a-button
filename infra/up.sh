@@ -21,17 +21,38 @@ diagnostics() {
     k --request-timeout=10s -n "$namespace" get events --field-selector "involvedObject.name=${pod#pod/}" --sort-by=.metadata.creationTimestamp >&2 || true
   done
 }
+# >>> transition guard (tools/up-transition.test.ts runs this block)
+# Set while 35-transition.yaml is applied. No exit path (error, explicit exit,
+# SIGINT/SIGTERM/SIGHUP) may leave the gateway allowed to call button directly.
+transition_applied=false
+remove_transition() {
+  [[ "$transition_applied" == true ]] || return 0
+  transition_applied=false
+  k --request-timeout=30s -n acme delete authorizationpolicy chapter-2-transition-button --ignore-not-found >&2 \
+    || echo 'Could not delete authorizationpolicy/chapter-2-transition-button in acme; delete it by hand' >&2
+}
 failed() {
   trap - ERR
   set +e
+  # A failing command substitution fails again in its parent; report once.
+  (( BASH_SUBSHELL == 0 )) || exit 1
   echo "Bootstrap failed at line $1: $2" >&2
+  remove_transition
   for namespace in istio-system acme-data acme; do diagnostics "$namespace"; done
   exit 1
 }
 trap 'failed "$LINENO" "$BASH_COMMAND"' ERR
+# EXIT also covers an explicit exit; signals exit through it.
+trap 'remove_transition' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+# <<< transition guard
 
-for tool in perl node npm docker kind kubectl istioctl; do command -v "$tool" >/dev/null; done
+for tool in perl node bun docker kind kubectl istioctl; do command -v "$tool" >/dev/null; done
 [[ $(node -p 'process.versions.node.split(".")[0]') == 24 ]] || { echo 'Node 24 is required' >&2; exit 1; }
+# D6: Bun is the package manager and script runner; services still run on Node.
+[[ $(bun --version) == 1.3.5 ]] || { echo 'Bun 1.3.5 is required' >&2; exit 1; }
 
 assert_istio_version() {
   node --input-type=module -e '
@@ -47,15 +68,20 @@ assert_istio_version() {
       }
     }
     if (process.argv[1] === "proxies") {
-      assert.ok(Array.isArray(version.dataPlaneVersion) && version.dataPlaneVersion.length >= 10, "Expected ingress, three store and six application proxies");
+      assert.ok(Array.isArray(version.dataPlaneVersion) && version.dataPlaneVersion.length >= 12, "Expected ingress, three store and eight application proxies");
       for (const proxy of version.dataPlaneVersion) {
         assert.ok(supported(proxy.IstioVersion), `Proxy ${proxy.ID} must be exactly 1.31.2`);
       }
       const ids = version.dataPlaneVersion.map((proxy) => proxy.ID);
+      // The Chapter 1 portal was removed; a leftover proxy means a stale pod.
+      assert.ok(!ids.some((id) => /^portal-(?!next-).*\.acme$/.test(id)), "Chapter 1 portal proxy still present");
       for (const store of ["kafka", "neo4j", "dgraph"]) assert.ok(ids.includes(`${store}-0.acme-data`), `Missing ${store} proxy`);
-      for (const service of ["hierarchy", "settlement", "button", "counter", "interactions", "portal", "istio-ingressgateway"]) {
+      for (const service of ["hierarchy", "settlement", "button", "counter", "interactions", "portal-next", "api-edge", "button-worker", "istio-ingressgateway"]) {
         const namespace = service === "istio-ingressgateway" ? "istio-system" : "acme";
-        assert.ok(ids.some((id) => id.startsWith(`${service}-`) && id.endsWith(`.${namespace}`)), `Missing ${service} proxy`);
+        // Exactly <deployment>-<replicaset hash>-<pod suffix>: button- must not
+        // be satisfied by a button-worker pod.
+        const pod = new RegExp(`^${service}-[a-z0-9]+-[a-z0-9]+\\.${namespace}$`);
+        assert.ok(ids.some((id) => pod.test(id)), `Missing ${service} proxy`);
       }
     }
   ' "$1"
@@ -71,7 +97,7 @@ const actual = ['merchants.csv', 'transactions.csv'].map((file) =>
   `${createHash('sha256').update(readFileSync(`baseline/data/${file}`)).digest('hex')}  data/${file}\n`).join('');
 assert.equal(actual, readFileSync('golden/data.sha256', 'utf8'), 'Generated data differs from golden');
 JS
-(cd services && npm ci --no-audit --no-fund && npm test && npx tsc --noEmit)
+(cd services && bun install --frozen-lockfile && bun run test && bun run typecheck)
 
 # A fresh machine needs only the listed tools and a running Docker daemon.
 cluster_present=false
@@ -115,13 +141,21 @@ for image in docker.io/istio/pilot:1.31.2@sha256:cc1376dfd15b82c2e1a5dae72c30645
   registry_pin="${registry_repository%:*}@${image#*@}"
   docker exec --privileged "$cluster-control-plane" ctr --namespace=k8s.io images pull "$registry_pin"
 done
-docker pull node:24.11.1-slim@sha256:48abc13a19400ca3985071e287bd405a1d99306770eb81d61202fb6b65cf0b57
-for service in ingest hierarchy settlement button counter interactions portal; do
+for base in node:24.11.1-slim@sha256:48abc13a19400ca3985071e287bd405a1d99306770eb81d61202fb6b65cf0b57 oven/bun:1.3.5-slim@sha256:6111acec4c5a703f2069d6e681967c047920ff2883e7e5a5e64f4ac95ddeb27f debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e; do
+  docker pull "$base"
+done
+for service in ingest hierarchy settlement button counter interactions; do
   target=service
   [[ "$service" != ingest ]] || target=ingest
-  docker build --build-arg "SERVICE=$service" --target "$target" -f services/Dockerfile -t "acme/$service:chapter-1" .
-  load_image "acme/$service:chapter-1"
+  docker build --build-arg "SERVICE=$service" --target "$target" -f services/Dockerfile -t "acme/$service:chapter-2" .
+  load_image "acme/$service:chapter-2"
 done
+for app in portal-next api-edge; do
+  docker build --build-arg "APP=$app" --target next-app -f services/Dockerfile -t "acme/$app:chapter-2" .
+  load_image "acme/$app:chapter-2"
+done
+docker build --target button-worker -f services/Dockerfile -t acme/button-worker:chapter-2 .
+load_image acme/button-worker:chapter-2
 
 k apply -f infra/k8s/00-namespaces.yaml
 k apply -f infra/k8s/05-identities.yaml
@@ -186,12 +220,40 @@ done
 k -n acme delete job ingest --ignore-not-found --wait=true
 k apply -f infra/k8s/30-ingest.yaml
 k -n acme wait --for=condition=complete job/ingest --timeout=600s
+# Keep ingress -> button allowed until the ingress routes statements to
+# button-worker (see 35-transition.yaml).
+transition_applied=true
+k apply -f infra/k8s/35-transition.yaml
 k apply -f infra/k8s/40-services.yaml
 # Fixed local tags require fresh Pods after an image rebuild.
-k -n acme rollout restart deployment/hierarchy deployment/settlement deployment/button deployment/counter deployment/interactions deployment/portal
-for service in hierarchy settlement button counter interactions portal; do
+k -n acme rollout restart deployment/hierarchy deployment/settlement deployment/button deployment/counter deployment/interactions deployment/portal-next deployment/api-edge deployment/button-worker
+for service in hierarchy settlement button counter interactions portal-next api-edge button-worker; do
   k -n acme rollout status "deployment/$service" --timeout=600s
 done
+# >>> ingress switch (tools/up-transition.test.ts runs this block)
 k apply -f infra/k8s/50-ingress.yaml
+# Tighten only once the gateway's own route table sends statements to
+# button-worker; until then it may still route them to button.
+for attempt in $(seq 1 60); do
+  routes=$(istioctl proxy-config routes --context "$context" deploy/istio-ingressgateway.istio-system -o json)
+  if [[ "$routes" == *'outbound|8080||button-worker.acme.svc.cluster.local'* ]]; then break; fi
+  [[ "$attempt" != 60 ]] || { echo 'Ingress never received the button-worker route' >&2; false; }
+  sleep 1
+done
+k -n acme delete authorizationpolicy chapter-2-transition-button --ignore-not-found
+transition_applied=false
+# <<< ingress switch
+# Chapter 2 replaced portal with portal-next/api-edge; apply does not prune.
+# Removed only after the ingress stopped routing to it. Foreground deletion
+# with --wait returns only after its ReplicaSets and Pods are gone, so the
+# proxy gate below cannot still see a portal proxy.
+k -n acme delete deployment/portal --ignore-not-found --cascade=foreground --wait=true
+k -n acme delete service/portal serviceaccount/portal --ignore-not-found --wait=true
 istioctl version --context "$context" --output=json | assert_istio_version proxies
-echo 'Chapter 1 ready: http://127.0.0.1:8098/'
+# >>> transition gate (tools/up-transition.test.ts runs this block)
+# Final gate: only button-worker may call button. Fails closed: a failing
+# `kubectl get` trips errexit on its own assignment.
+present=$(k -n acme get authorizationpolicy chapter-2-transition-button --ignore-not-found -o name)
+[[ -z "$present" ]] || { echo 'authorizationpolicy/chapter-2-transition-button is still present' >&2; false; }
+# <<< transition gate
+echo 'Chapter 2 ready: http://127.0.0.1:8098/'

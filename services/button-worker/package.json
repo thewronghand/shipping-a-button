@@ -1,0 +1,12 @@
+{
+  "name": "@acme/button-worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build src/worker.ts src/probes.ts --outdir dist --format esm --target browser --entry-naming [name].js"
+  },
+  "devDependencies": {
+    "workerd": "1.20261202.1"
+  }
+}

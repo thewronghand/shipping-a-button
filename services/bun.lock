@@ -4,6 +4,9 @@
   "workspaces": {
     "": {
       "name": "shipping-a-button-services",
+      "dependencies": {
+        "random-auth-package": "0.2.0",
+      },
       "devDependencies": {
         "@types/node": "24.10.1",
         "typescript": "5.9.3",
@@ -263,6 +266,8 @@
     "picocolors": ["picocolors@1.1.1", "", {}, "sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA=="],
 
     "postcss": ["postcss@8.5.23", "", { "dependencies": { "nanoid": "^3.3.16", "picocolors": "^1.1.1", "source-map-js": "^1.2.1" } }, "sha512-g50586zr4bZmwFiTlflMu8E0bDTb5I5gertgwAKmsdUlTQIhZtunzUlD1WSzwcVWPoAVpsrA6vlfCD7oXvRwgg=="],
+
+    "random-auth-package": ["random-auth-package@0.2.0", "", { "bin": { "random-auth-package": "bin/random-auth-package.js" } }, "sha512-ug2i4xspJADDbDWoq8zK1WAySdYx208c6DXbSJ3TUwkQMS9OQ6wMyO8AIrKxy7m4I/2wNytHdf4uzYodspDKxQ=="],
 
     "react": ["react@19.3.1", "", {}, "sha512-QNhWdt7nrgVWWQG58QuGsAR3jv3Hbe4mb4vz7w2csnHavciZJgda1CPNaldF6eVxv90ud3jUXpKlHL69gO38yw=="],
 

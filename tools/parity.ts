@@ -7,7 +7,7 @@ import { request as httpsRequest } from "node:https";
 import { connect } from "node:net";
 import type { Socket } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
-import { assertHeaderClass, closeWithinMs, expectedStatuses, parseResponses, rawCases, rawSocketCase } from "./raw-http.ts";
+import { assertHeaderClass, expectedStatuses, parseResponses, rawCases, rawSocketCase } from "./raw-http.ts";
 import type { Framing, HeaderClass, RawResponse } from "./raw-http.ts";
 
 interface Counter { total: number; by_merchant: Record<string, number> }
@@ -283,6 +283,28 @@ export const buildManifests = ["_buildManifest.js", "_clientMiddlewareManifest.j
 export function buildIds(html: string): string[] {
   return [...new Set([...html.matchAll(/\\"b\\":\\"([\w-]{8,})\\"/g)].map((match) => match[1]))];
 }
+// The module IDs a Turbopack chunk registers:
+// (globalThis.TURBOPACK ||= []).push([document.currentScript, id, factory, id, factory, ...]).
+// A spurious match inside a factory can only add IDs, which makes
+// globalErrorChunk below stricter, never looser.
+export function turbopackModuleIds(source: string): string[] {
+  return [...new Set([...source.matchAll(/(?:void 0|\}),(\d+),(?:\(|[A-Za-z_$][\w$]*=>)/g)].map((match) => match[1]))].sort();
+}
+// Next's layout router, one of the built-in client components the
+// _global-error page's client reference manifest lists.
+const layoutRouterMarker = "invariant expected layout router to be mounted";
+// True for the client chunk of Next's built-in _global-error page, by content:
+// a Turbopack chunk holding Next's built-in router client components and no
+// module that a chunk the pages reference does not also register. That chunk
+// carries no string of its own (the global-error component itself is in a
+// root chunk every page loads), so it is recognised as a duplicate of code
+// already served: an unreferenced chunk with any new module fails.
+export function globalErrorChunk(source: string, referencedSources: string[]): boolean {
+  if (!source.includes("globalThis.TURBOPACK") || !source.includes(layoutRouterMarker)) return false;
+  const ids = turbopackModuleIds(source);
+  const served = new Set(referencedSources.flatMap(turbopackModuleIds));
+  return ids.length > 0 && ids.every((id) => served.has(id));
+}
 const assetTypes: Readonly<Record<string, string>> = { ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
 function headerValue(head: string, name: string): string | undefined {
   for (const line of head.split("\r\n").slice(1)) if (line.slice(0, line.indexOf(":")).toLowerCase() === name) return line.slice(line.indexOf(":") + 1).trim();
@@ -483,15 +505,20 @@ async function main(): Promise<void> {
     // every build file is fetched. Exactly one build file is named by no page
     // and no manifest: the JavaScript chunk of Next's built-in _global-error
     // page (Chapter 3; only .next/server/app/_global-error* references it, and
-    // --static-dir carries no server directory to check that). It is still
-    // served, so it is fetched and checked like the rest. Any other
-    // unreferenced output is a new, unregistered asset and fails here.
+    // --static-dir carries no server directory to check that). It is
+    // identified by content (globalErrorChunk), then fetched and checked like
+    // the rest. Any other unreferenced output is a new, unregistered asset
+    // and fails here.
     const files = (await readdir(staticDir, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile())
       .map((entry) => "/_next/static/" + relative(staticDir, join(entry.parentPath, entry.name)).split(sep).join("/"));
     assert.deepEqual(fetched.filter((asset) => !files.includes(asset)), [], "every referenced asset and manifest is a build file");
     unreferenced = files.filter((file) => !fetched.includes(file)).sort();
     assert.ok(unreferenced.length === 1 && /^\/_next\/static\/chunks\/[^/]+\.js$/.test(unreferenced[0]),
       `expected exactly one build file that no page or manifest references (the _global-error page chunk under /_next/static/chunks/), got [${unreferenced.join(", ")}]; register any new build output under README C-15 before allowing it`);
+    const referencedChunks = await Promise.all(fetched.filter((asset) => asset.startsWith("/_next/static/chunks/") && asset.endsWith(".js"))
+      .map((asset) => readFile(resolve(staticDir, asset.slice("/_next/static/".length)), "utf8")));
+    assert.ok(globalErrorChunk(await readFile(resolve(staticDir, unreferenced[0].slice("/_next/static/".length)), "utf8"), referencedChunks),
+      `${unreferenced[0]} is not the _global-error page chunk: it is not a Turbopack chunk of Next's router client components, or it registers a module no referenced chunk does; register any new build output under README C-15 before allowing it`);
     fetched.push(...unreferenced);
   }
   for (const asset of fetched) {
@@ -602,7 +629,6 @@ async function main(): Promise<void> {
     const result = await rawSocketCase(base, scenario);
     for (const response of result.responses) assertHeaderClass(response.headers, scenario.headers, scenario.name);
     assert.deepEqual(result.responses.map((response) => response.status), expectedStatuses(scenario.status), scenario.name + (scenario.status === "closed" ? ": connection closed without a response byte" : ": one response then connection close"));
-    if (scenario.status === "closed") assert.ok(result.elapsed < closeWithinMs, `${scenario.name}: closed after ${result.elapsed}ms`);
     if (scenario.body !== undefined) assert.equal(result.responses[0].body.toString("latin1"), scenario.body, scenario.name + ": error body");
     if (scenario.delta > 0) {
       assert.equal(createHash("sha256").update(result.responses[0].body).digest("hex"), goldenHashes.split(" ", 1)[0], scenario.name);

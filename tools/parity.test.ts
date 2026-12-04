@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { assetReferences, buildIds, pageFigures } from "./parity.ts";
+import { assetReferences, buildIds, globalErrorChunk, pageFigures, turbopackModuleIds } from "./parity.ts";
 
 const repository = new URL("../", import.meta.url);
 const read = (path: string): string => readFileSync(new URL(path, repository), "utf8");
@@ -118,4 +118,18 @@ test("buildIds reads the build ID from the escaped RSC payload only", () => {
     + '<script>self.__next_f.push([1,"7,0:{\\"q\\":\\"\\",\\"b\\":\\"ftUrYlTpdDv8flVw8Yxkc\\"}"])</script><p>"b":"notAnIdFromText"</p>';
   assert.deepEqual(buildIds(html), ["ftUrYlTpdDv8flVw8Yxkc"]);
   assert.deepEqual(buildIds("<p>none</p>"), []);
+});
+
+test("the unreferenced _global-error chunk is recognised by content, and nothing else is", () => {
+  const chunk = (body: string): string => `(()=>{"use strict";(globalThis.TURBOPACK||(globalThis.TURBOPACK=[])).push(["object"==typeof document?document.currentScript:void 0,${body}]);})();`;
+  const router = 'throw Error("invariant expected layout router to be mounted")';
+  const page = chunk(`5721,a=>{let d="Bar chart of daily payout"},28298,(a,b,c)=>{${router}},15783,(a,b,c)=>{}`);
+  const globalError = chunk(`28298,(a,b,c)=>{${router}},15783,(a,b,c)=>{}`);
+  assert.deepEqual(turbopackModuleIds(page), ["15783", "28298", "5721"]);
+  assert.equal(globalErrorChunk(globalError, [page]), true);
+  // A module no referenced chunk registers is new output, not the duplicate.
+  assert.equal(globalErrorChunk(chunk(`28298,(a,b,c)=>{${router}},99999,(a,b,c)=>{}`), [page]), false);
+  // Without Next's router client components, or outside Turbopack's format.
+  assert.equal(globalErrorChunk(chunk("15783,(a,b,c)=>{}"), [page]), false);
+  assert.equal(globalErrorChunk(`console.log(1);${router}`, [page]), false);
 });

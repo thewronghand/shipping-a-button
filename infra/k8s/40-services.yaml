@@ -29,7 +29,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
         - name: hierarchy
-          image: acme/hierarchy:chapter-2
+          image: acme/hierarchy:chapter-3
           imagePullPolicy: Never
           ports: [{ containerPort: 8080 }, { containerPort: 8081 }]
           resources:
@@ -77,7 +77,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
         - name: settlement
-          image: acme/settlement:chapter-2
+          image: acme/settlement:chapter-3
           imagePullPolicy: Never
           ports: [{ containerPort: 8080 }, { containerPort: 8081 }]
           resources:
@@ -125,7 +125,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
         - name: button
-          image: acme/button:chapter-2
+          image: acme/button:chapter-3
           imagePullPolicy: Never
           ports: [{ containerPort: 8080 }, { containerPort: 8081 }]
           resources:
@@ -173,7 +173,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
         - name: counter
-          image: acme/counter:chapter-2
+          image: acme/counter:chapter-3
           imagePullPolicy: Never
           ports: [{ containerPort: 8080 }, { containerPort: 8081 }]
           resources:
@@ -221,7 +221,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
         - name: interactions
-          image: acme/interactions:chapter-2
+          image: acme/interactions:chapter-3
           imagePullPolicy: Never
           ports: [{ containerPort: 8080 }, { containerPort: 8081 }]
           resources:
@@ -271,7 +271,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
         - name: portal-next
-          image: acme/portal-next:chapter-2
+          image: acme/portal-next:chapter-3
           imagePullPolicy: Never
           ports: [{ containerPort: 8080 }, { containerPort: 8081 }]
           resources:
@@ -321,7 +321,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
         - name: button-worker
-          image: acme/button-worker:chapter-2
+          image: acme/button-worker:chapter-3
           imagePullPolicy: Never
           ports: [{ containerPort: 8080 }, { containerPort: 8081 }]
           resources:

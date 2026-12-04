@@ -177,15 +177,15 @@ done
 for service in ingest hierarchy settlement button counter interactions; do
   target=service
   [[ "$service" != ingest ]] || target=ingest
-  docker build --build-arg "SERVICE=$service" --target "$target" -f services/Dockerfile -t "acme/$service:chapter-2" .
-  load_image "acme/$service:chapter-2"
+  docker build --build-arg "SERVICE=$service" --target "$target" -f services/Dockerfile -t "acme/$service:chapter-3" .
+  load_image "acme/$service:chapter-3"
 done
 for app in portal-next api-edge; do
-  docker build --build-arg "APP=$app" --target next-app -f services/Dockerfile -t "acme/$app:chapter-2" .
-  load_image "acme/$app:chapter-2"
+  docker build --build-arg "APP=$app" --target next-app -f services/Dockerfile -t "acme/$app:chapter-3" .
+  load_image "acme/$app:chapter-3"
 done
-docker build --target button-worker -f services/Dockerfile -t acme/button-worker:chapter-2 .
-load_image acme/button-worker:chapter-2
+docker build --target button-worker -f services/Dockerfile -t acme/button-worker:chapter-3 .
+load_image acme/button-worker:chapter-3
 
 k apply -f infra/k8s/00-namespaces.yaml
 k apply -f infra/k8s/05-identities.yaml
@@ -270,8 +270,8 @@ if [[ -z $(k -n acme get service/api-edge --ignore-not-found -o 'jsonpath={.meta
 fi
 k apply -f infra/k8s/45-api-edge.yaml
 # A running revision Pod keeps the image it started with; replace it so a
-# rebuilt acme/api-edge:chapter-2 is used. A scaled-to-zero revision has none.
-k -n acme delete pod -l serving.knative.dev/revision=api-edge-r1 --ignore-not-found --wait=true
+# rebuilt acme/api-edge:chapter-3 is used. A scaled-to-zero revision has none.
+k -n acme delete pod -l serving.knative.dev/revision=api-edge-r2 --ignore-not-found --wait=true
 k -n acme wait ksvc/api-edge --for=condition=Ready --timeout=300s
 # <<< Chapter 3: api-edge as a Knative Service
 # >>> ingress switch (tools/up-transition.test.ts runs this block)
@@ -290,8 +290,8 @@ transition_applied=false
 # Chapter 3: return only once the gateway routes /api/ to the revision.
 for attempt in $(seq 1 60); do
   routes=$(istioctl proxy-config routes --context "$context" deploy/istio-ingressgateway.istio-system -o json)
-  if [[ "$routes" == *'outbound|80||api-edge-r1.acme.svc.cluster.local'* ]]; then break; fi
-  [[ "$attempt" != 60 ]] || { echo 'Ingress never received the api-edge-r1 route' >&2; false; }
+  if [[ "$routes" == *'outbound|80||api-edge-r2.acme.svc.cluster.local'* ]]; then break; fi
+  [[ "$attempt" != 60 ]] || { echo 'Ingress never received the api-edge-r2 route' >&2; false; }
   sleep 1
 done
 # Chapter 2 replaced portal with portal-next/api-edge; apply does not prune.

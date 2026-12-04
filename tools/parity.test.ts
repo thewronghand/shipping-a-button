@@ -87,3 +87,20 @@ test("any extra, hidden-only or missing visible text outside the extracted regio
   assert.notDeepEqual(pageFigures(period.replace(/(<p class="crumb">[^<]*)/, "$1 extra")), pageFigures(period));
   assert.notDeepEqual(pageFigures(period.replace("Download settlement statement (CSV)", "Download statement (CSV)")), pageFigures(period));
 });
+
+test("only the boolean hidden attribute hides text, and text after </body> is visible", () => {
+  for (const path of ["baseline/out/index.html", "baseline/out/m/M007/2026-08.html"]) {
+    const html = read(path);
+    const reference = pageFigures(html);
+    const before = (insert: string): string => html.replace("<h1>", insert + "<h1>");
+    for (const stray of ['<div aria-hidden="true">Maintenance tonight</div>', '<div class="sr-hidden">Maintenance tonight</div>', '<p class="a hidden b">Maintenance tonight</p>']) {
+      assert.notDeepEqual(pageFigures(before(stray)), reference, `${path}: ${stray}`);
+    }
+    assert.notDeepEqual(pageFigures(html.replace("</body>", "</body><p>Maintenance tonight</p>")), reference, `${path}: after </body>`);
+    assert.notDeepEqual(pageFigures(html.replace("</html>", "</html>Maintenance tonight")), reference, `${path}: after </html>`);
+    // Genuinely hidden content stays excluded, in any element and spelling.
+    for (const hidden of ['<p hidden>Maintenance tonight</p>', '<div hidden="">Maintenance <div>tonight</div></div>', '<section data-x="1" HIDDEN="hidden"><p>Maintenance tonight</p></section>', '<input hidden value="x">']) {
+      assert.deepEqual(pageFigures(before(hidden)), reference, `${path}: ${hidden}`);
+    }
+  }
+});

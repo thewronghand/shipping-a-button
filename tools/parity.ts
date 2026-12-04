@@ -183,29 +183,48 @@ function attributes(tag: string): Record<string, string> {
 }
 function first(html: string, pattern: RegExp): string | undefined { return pattern.exec(html)?.[1]; }
 
-// Removes every <div> carrying a `hidden` attribute, with its content.
+// True when a start tag carries the boolean `hidden` attribute itself, not
+// `aria-hidden` or a class or other value that merely contains "hidden".
+function hasHiddenAttribute(tag: string): boolean {
+  const attributes = tag.replace(/^<[a-zA-Z][^\s/>]*/, "");
+  for (const match of attributes.matchAll(/([^\s"'=<>/]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?/g)) {
+    if (match[1].toLowerCase() === "hidden") return true;
+  }
+  return false;
+}
+
+// Removes every element carrying the `hidden` attribute, with its content.
 function withoutHidden(html: string): string {
   let page = html;
-  for (let open = /<div\b[^>]*\bhidden\b[^>]*>/.exec(page); open; open = /<div\b[^>]*\bhidden\b[^>]*>/.exec(page)) {
-    const tags = /<div\b[^>]*>|<\/div>/g;
+  for (;;) {
+    const open = [...page.matchAll(/<([a-zA-Z][a-zA-Z0-9]*)\b[^>]*>/g)].find((tag) => hasHiddenAttribute(tag[0]));
+    if (open?.index === undefined) return page;
+    const name = open[1].toLowerCase();
+    if (/^(?:area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/.test(name)) {
+      page = page.slice(0, open.index) + page.slice(open.index + open[0].length);
+      continue;
+    }
+    const tags = new RegExp(`<${name}\\b[^>]*>|</${name}\\s*>`, "gi");
     tags.lastIndex = open.index + open[0].length;
     let depth = 1;
     let close: RegExpExecArray | null = null;
-    while (depth > 0 && (close = tags.exec(page)) !== null) depth += close[0] === "</div>" ? -1 : 1;
-    if (close === null) throw new Error("Unterminated hidden element");
+    while (depth > 0 && (close = tags.exec(page)) !== null) depth += close[0].startsWith("</") ? -1 : 1;
+    if (close === null) throw new Error(`Unterminated hidden <${name}>`);
     page = page.slice(0, open.index) + page.slice(close.index + close[0].length);
   }
-  return page;
 }
 
 // The full visible text of a revealed page body, word by word, so that any
 // extra, missing or reordered text fails. Not rendered: <title> (React may
-// place it in the body), <template>, hidden elements and scripts. The agreed
+// place it in the body), <template>, elements with the `hidden` attribute
+// and scripts. The agreed
 // exclusions: the footer names the chapter, and the counter panel is compared
 // by its normalized shape (`counter`). Tags separate words; React's comment
 // separators do not.
 function visibleWords(page: string, counter: string | undefined): string[] {
-  let body = /<body\b[^>]*>([\s\S]*)<\/body>/.exec(page)?.[1] ?? page;
+  // Everything from <body> to the end of the page: a parser moves content
+  // after </body> or </html> into the body, so it is visible too.
+  let body = /<body\b[^>]*>([\s\S]*)$/.exec(page)?.[1] ?? page;
   body = withoutHidden(body.replace(/<footer>[\s\S]*?<\/footer>/g, "").replace(/<title>[\s\S]*?<\/title>/g, "").replace(/<template\b[^>]*>[\s\S]*?<\/template>/g, ""));
   // The panel's words are compared through `counter`; keep only its position.
   if (counter !== undefined) body = body.replace(/<div class="counter">[\s\S]*?<\/div>/, " <counter-panel> ");

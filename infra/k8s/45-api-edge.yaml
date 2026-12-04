@@ -19,12 +19,21 @@ metadata:
 spec:
   template:
     metadata:
-      name: api-edge-r2
+      name: api-edge-r3
       labels: { app: api-edge }
       annotations:
         autoscaling.knative.dev/min-scale: "0"
         # Chapter 2 ran one replica; keep that ceiling on the laptop.
         autoscaling.knative.dev/max-scale: "1"
+        # Keep the activator in the request path at every scale, not only
+        # at zero. The ingress routes to the revision's public Service, and
+        # the AuthorizationPolicies in 25-authorization.yaml admit only the
+        # activator on queue-proxy's 8012; if Knative took the activator
+        # out of the path (which it may do whenever the spare burst capacity
+        # is positive, and the default 211 would be with max-scale raised),
+        # the ingress would call the revision directly and be denied. -1 is
+        # "unlimited": the activator always stays.
+        autoscaling.knative.dev/target-burst-capacity: "-1"
         sidecar.istio.io/rewriteAppHTTPProbers: "true"
         proxy.istio.io/config: '{"holdApplicationUntilProxyStarts":true}'
         sidecar.istio.io/proxyCPU: "10m"

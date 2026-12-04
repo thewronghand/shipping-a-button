@@ -30,7 +30,7 @@ test("bootstrap's actual version gate admits only Istio 1.31.2 clients, control 
   assert.notEqual(status("1.31.2", ["1.31.2"], "proxies", [...proxies, { ID: "portal-6c9d8f7b5-k2x4q.acme", IstioVersion: "1.31.2" }]), 0);
   // Chapter 3: a running api-edge revision is optional and admitted; a
   // leftover Chapter 2 api-edge Deployment pod fails the gate.
-  assert.equal(status("1.31.2", ["1.31.2"], "proxies", [...proxies, { ID: "api-edge-r2-deployment-7f575b95cb-zcg57.acme", IstioVersion: "1.31.2" }]), 0);
+  assert.equal(status("1.31.2", ["1.31.2"], "proxies", [...proxies, { ID: "api-edge-r3-deployment-7f575b95cb-zcg57.acme", IstioVersion: "1.31.2" }]), 0);
   assert.notEqual(status("1.31.2", ["1.31.2"], "proxies", [...proxies, { ID: "api-edge-96bd5987c-tml7s.acme", IstioVersion: "1.31.2" }]), 0);
   // An activator in another namespace must not stand in for Knative's.
   assert.notEqual(status("1.31.2", ["1.31.2"], "proxies", proxies.map((proxy) => proxy.ID.startsWith("activator-") ? { ...proxy, ID: "activator-74bf66d98c-4hdqd.acme" } : proxy)), 0);

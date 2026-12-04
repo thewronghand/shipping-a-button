@@ -79,7 +79,7 @@ export class Graphs {
     // projection before replay; the immutable Kafka log remains authoritative.
     const drift = await this.driver.executeQuery("MATCH (n:Acme) WHERE n.fee_bp IS NOT NULL AND valueType(n.fee_bp) <> 'INTEGER NOT NULL' RETURN n.id LIMIT 1");
     if (drift.records.length) {
-      console.warn("Neo4j fee_bp type drift: rebuilding Acme projection from Kafka");
+      console.log("Neo4j fee_bp type drift: rebuilding Acme projection from Kafka");
       await this.driver.executeQuery("MATCH (n:Acme) DETACH DELETE n");
     }
     const current = await this.dgraphRequest("/query", `schema(pred: [${schema.map((row) => row.predicate).join(", ")}]) { type index tokenizer upsert list reverse count lang }`);
@@ -145,7 +145,7 @@ acme.parent: uid .`, "text/plain");
       return record !== undefined && count(record.get("nodes")) === inputCounts[topics.nodes]
         && count(record.get("edges")) === inputCounts[topics.edges]
         && total(data.nodes) === inputCounts[topics.nodes] && total(data.edges) === inputCounts[topics.edges];
-    } catch (error: unknown) { console.warn("Graph readiness unavailable", error); return false; }
+    } catch (error: unknown) { console.log("Graph readiness unavailable", error); return false; }
   }
 
   async merchants(mid?: string): Promise<Merchant[]> {

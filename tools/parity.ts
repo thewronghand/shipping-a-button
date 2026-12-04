@@ -667,5 +667,5 @@ async function main(): Promise<void> {
 
 if (import.meta.main) {
   try { await main(); }
-  catch (error: unknown) { console.error(error); process.exitCode = 1; }
+  catch (error: unknown) { console.log(error); process.exitCode = 1; }
 }

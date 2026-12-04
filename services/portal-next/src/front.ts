@@ -100,7 +100,7 @@ async function stream(request: Parameters<Handler>[0], response: Parameters<Hand
       // kernel's writer with its error body, Content-Length framed. Next keeps
       // rendering for a moment, so its later calls are swallowed for good.
       answered = true;
-      console.error(error);
+      console.log(error);
       restore();
       void writeResponse(response, 502, errorBody(502) + "\n");
       silence(response);

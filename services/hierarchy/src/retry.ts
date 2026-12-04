@@ -14,7 +14,7 @@ export async function retryStore<T>(operation: () => Promise<T>, label: string, 
     try { return await operation(); }
     catch (error: unknown) {
       options.signal?.throwIfAborted();
-      console.warn(`${label}: retrying in ${backoff}ms`, error);
+      console.log(`${label}: retrying in ${backoff}ms`, error);
       await (options.wait ?? ((ms, signal) => delay(ms, undefined, { signal })))(backoff, options.signal);
       backoff = Math.min(backoff * 2, 5_000);
     }

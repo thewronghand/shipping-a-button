@@ -30,7 +30,7 @@ export async function json(read: () => Promise<unknown>): Promise<Response> {
   try { return respond(200, stringifyJson(await read()) + "\n", "application/json; charset=utf-8"); }
   catch (error: unknown) {
     const status = error instanceof HttpError ? error.status : 500;
-    console.error(error);
+    console.log(error);
     return respond(status, errorBody(status) + "\n", "text/plain");
   }
 }

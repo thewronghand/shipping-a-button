@@ -105,7 +105,7 @@ export function httpServers(handler: Handler, ready: () => boolean | Promise<boo
         await handler(request, response);
       } catch (error: unknown) {
         const status = error instanceof HttpError ? error.status : 500;
-        console.error(error);
+        console.log(error);
         if (!response.headersSent) await writeResponse(response, status, errorBody(status) + "\n");
       }
     })();
@@ -119,7 +119,7 @@ export function httpServers(handler: Handler, ready: () => boolean | Promise<boo
       if (path !== "/healthz" && path !== "/readyz") { await writeResponse(response, 404, "not found\n"); return; }
       const ok = path === "/healthz" || await ready();
       await writeResponse(response, ok ? 200 : 503, ok ? "ok\n" : "unavailable\n");
-    })().catch(async (error: unknown) => { console.error(error); await writeResponse(response, 503, "unavailable\n"); });
+    })().catch(async (error: unknown) => { console.log(error); await writeResponse(response, 503, "unavailable\n"); });
   });
   return { application, probes, drain: async () => { await Promise.all(active); } };
 }
@@ -141,7 +141,7 @@ export function serve(handler: Handler, ready: () => boolean | Promise<boolean>,
     clearTimeout(deadline);
     process.exit(0);
   };
-  for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => { void shutdown().catch((error: unknown) => { console.error(error); process.exit(1); }); });
+  for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => { void shutdown().catch((error: unknown) => { console.log(error); process.exit(1); }); });
   return application;
 }
 

@@ -77,17 +77,18 @@ USER node
 EXPOSE 8080 8081
 CMD ["node", "src/server.ts"]
 
-FROM node:24.11.1-slim@sha256:48abc13a19400ca3985071e287bd405a1d99306770eb81d61202fb6b65cf0b57 AS workerd
-WORKDIR /opt/workerd
-RUN npm install --no-audit --no-fund --no-save @cloudflare/workerd-linux-arm64@1.20261202.1
-
-# T1: workerd exits at start on a slim image without a CA bundle.
+# T1: workerd exits at start on a slim image without a CA bundle. The CA
+# bundle and its openssl/libssl3 dependencies are pinned to the bookworm-security
+# versions current on 2026-12-04; Debian drops superseded security versions,
+# so a later build fails here instead of silently taking a newer bundle.
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS button-worker
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates \
+ && apt-get install -y --no-install-recommends ca-certificates=20250419~deb12u2 openssl=3.0.22-1~deb12u2 libssl3=3.0.22-1~deb12u2 \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 1000 --home-dir /app worker
-COPY --from=workerd /opt/workerd/node_modules/@cloudflare/workerd-linux-arm64/bin/workerd /usr/local/bin/workerd
+# The workerd binary comes from the Bun lockfile (button-worker devDependency,
+# integrity-checked by the frozen install in the build stage).
+COPY --from=build /app/services/node_modules/@cloudflare/workerd-linux-arm64/bin/workerd /usr/local/bin/workerd
 WORKDIR /app/button-worker
 COPY --from=build /app/services/button-worker/dist ./dist
 COPY services/button-worker/config.capnp ./config.capnp

@@ -5,5 +5,8 @@
   "type": "module",
   "scripts": {
     "build": "bun build src/worker.ts src/probes.ts --outdir dist --format esm --target browser --entry-naming [name].js"
+  },
+  "devDependencies": {
+    "workerd": "1.20261202.1"
   }
 }

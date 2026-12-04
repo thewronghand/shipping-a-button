@@ -76,7 +76,8 @@ Fix round 1 addressed the HIGH finding, all MEDIUM findings and four LOW finding
 - **Knative would have asked Docker Hub** to resolve the local `acme/api-edge` image to a digest; `index.docker.io` was added to the registries it skips.
 - **Every repeated `kubectl apply` was a template change.** Knative's CRD has no merge schema, so `apply` resent the container list and the webhook rejected a changed template under an unchanged revision name. The manifest now spells out the two defaulted fields.
 - **The build writes a file nothing references:** the client chunk of Next's built-in `_global-error` page. It is served (the allow-list is the build's file list), and parity identifies it by content.
-- **Cold start:** the first `/api/` request after a scale to zero took 5.5–6.4 s in three samples; the revision scales to zero about 92 s after its last request.
+- **Cold start:** the first `/api/` request after a scale to zero took a median of 5.62 s (range 5.20–6.81 s, n=5); the revision scales to zero 90–95 s after its last request.
+- **The images carried Storybook's static build.** `COPY services` took `services/design-system/storybook-static/` (6.9 MB, never served) into every measured image, because `infra/up.sh` builds Storybook first and `.dockerignore` did not exclude it. It is now excluded (`**/storybook-static`); the measurements in §8 were taken before the change.
 
 ## 5. Analysis
 
@@ -129,22 +130,22 @@ None of the projected edges was observed. The unprojected ones were added to the
 
 ## 8. Measurements
 
-Measured on 2026-12-05; methods are in the README §9 footnotes. TODO: fill from README §9 once the numbers are final.
+Measured on 2026-12-05 at `27d8791`; later commits change only docs, `tools/` and the lint configuration. Methods are in the README §9 footnotes.
 
 | Metric | Chapter 0 | Chapter 1 | Chapter 2 | Chapter 3 |
 |---|---|---|---|---|
-| Time until the button worked | 2 min 24 s | 51 min 29 s | 1 h 21 min 51 s | TBD |
-| Lines of code | 724 | 2,337 + 1,176 test lines | 3,622 + 2,082 test lines | TBD |
-| Languages | 1 | 3 + Perl for data | 3 + Perl for data | TBD |
-| Dependencies | 0 | 2 direct / 22 npm; 22 container images | 5 direct / 98 npm; 24 container images | TBD |
-| Build time (cold / warm) | 0.48 s / 0.24 s | 72.1 s / 5.8 s | 513.8 s / 3.6 s | TBD |
-| Memory | 13 MB | 2.9 GiB | 3.89 GiB (`docker stats`) / 2.89 GiB (anon) | TBD |
-| Button → CSV latency (p50 / p95) | 0.33 ms / 0.41 ms | 3.62 ms / 4.78 ms | 4.54 ms / 5.94 ms | TBD |
-| Processes / containers | 1 / 0 | 21 pods / 29 containers | 23 pods / 33 containers | TBD |
-| Configuration lines (YAML) | 1 (0) | 1,015 (1,015) | 1,252 (1,187) | TBD |
+| Time until the button worked | 2 min 24 s | 51 min 29 s | 1 h 21 min 51 s | 1 h 22 min 55 s (lower bound 51 min 33 s) |
+| Lines of code | 724 | 2,337 + 1,176 test lines | 3,622 + 2,082 test lines | 4,342 + 2,562 test lines |
+| Languages | 1 | 3 + Perl for data | 3 + Perl for data | 5 + WGSL inside TypeScript + Perl for data |
+| Dependencies | 0 | 2 direct / 22 npm; 22 container images | 5 direct / 98 npm; 24 container images | 6 direct / 464 npm; 31 container images |
+| Build time (cold / warm) | 0.48 s / 0.24 s | 72.1 s / 5.8 s | 513.8 s / 3.6 s | 495.6 s / 3.2 s |
+| Memory | 13 MB | 2.9 GiB | 3.89 GiB (`docker stats`) / 2.89 GiB (anon) | 4.55 GiB (`docker stats`) / 3.36 GiB (anon); at zero 4.46 / 3.25 GiB |
+| Button → CSV latency (p50 / p95) | 0.33 ms / 0.41 ms | 3.62 ms / 4.78 ms | 4.54 ms / 5.94 ms | 4.42 ms / 5.27 ms |
+| Processes / containers | 1 / 0 | 21 pods / 29 containers | 23 pods / 33 containers | 29 pods / 42 containers; at zero 28 / 39 |
+| Configuration lines (YAML) | 1 (0) | 1,015 (1,015) | 1,252 (1,187) | 18,535 (18,470), of which 16,950 vendored Knative |
 | Independent review rounds | 7 | 6 | 6 | 2 |
 
-TODO: one paragraph on what the Chapter 3 figures show (Knative's share of memory, pods and YAML; the API's cold start; the Storybook build).
+Knative is most of what Chapter 3 added to the running system: all 6 new pods (api-edge's pod is now a Knative revision's, as it was a Deployment's), all 7 new images and 16,950 of the 17,283 new YAML lines are its control plane and release manifests. Its control plane uses 164 MiB at all times, while scaling api-edge to zero saves about 0.1 GiB, so the cluster uses more memory than Chapter 2 either way (4.55 GiB running, 4.46 GiB at zero, against 3.89 GiB). The cost of scaling to zero falls on the next `/api/` request, which waits a median of 5.62 s instead of about 5 ms; the CSV path does not pass Knative and did not slow down (p50 4.42 ms against 4.54 ms). The npm tree grew from 98 to 464 entries, and 365 of the 366 new entries are ESLint, Storybook and other development tools; the one new runtime package, `random-auth-package`, is never imported. The Storybook static build takes under a second, but its output went into every image until it was excluded after measurement. Build time and the 1,000-user step did not get worse: the cold build was 18 s faster and the load step served the same requests per second with fewer failures, differences this project has not attributed.
 
 ## 9. Disposition
 

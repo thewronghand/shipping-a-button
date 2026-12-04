@@ -10,7 +10,7 @@ const effectMessage = "S-04: remove all useEffect. Effects are not permitted in 
 
 export default [
   {
-    ignores: ["**/node_modules/", "**/.next/", "**/dist/", "**/next-env.d.ts", "baseline/", "golden/"],
+    ignores: ["**/node_modules/", "**/.next/", "**/dist/", "**/storybook-static/", "**/next-env.d.ts", "baseline/", "golden/"],
   },
   {
     files: ["services/**/*.{ts,tsx}", "tools/**/*.ts"],

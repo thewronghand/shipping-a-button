@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { assetReferences, pageFigures } from "./parity.ts";
+import { assetReferences, buildIds, pageFigures } from "./parity.ts";
 
 const repository = new URL("../", import.meta.url);
 const read = (path: string): string => readFileSync(new URL(path, repository), "utf8");
@@ -111,4 +111,11 @@ test("assetReferences finds every /_next/static path a page names, once, without
     + "<p>/_next/data/x.json</p>";
   assert.deepEqual(assetReferences(html), ["/_next/static/chunks/0uyl-6artxdov.js", "/_next/static/chunks/3-tnfsmfboyis.js", "/_next/static/chunks/turbopack-2lihmh2pdnr2x.js"]);
   assert.deepEqual(assetReferences("<p>no runtime</p>"), []);
+});
+
+test("buildIds reads the build ID from the escaped RSC payload only", () => {
+  const html = '<script>self.__next_f.push([1,"0:{\\"P\\":null,\\"b\\":\\"ftUrYlTpdDv8flVw8Yxkc\\",\\"c\\":[]}"])</script>'
+    + '<script>self.__next_f.push([1,"7,0:{\\"q\\":\\"\\",\\"b\\":\\"ftUrYlTpdDv8flVw8Yxkc\\"}"])</script><p>"b":"notAnIdFromText"</p>';
+  assert.deepEqual(buildIds(html), ["ftUrYlTpdDv8flVw8Yxkc"]);
+  assert.deepEqual(buildIds("<p>none</p>"), []);
 });

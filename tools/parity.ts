@@ -276,6 +276,13 @@ export function pageFigures(html: string): PageFigures {
 export function assetReferences(html: string): string[] {
   return [...new Set([...html.matchAll(/\/_next\/static\/[\w.\-/~]+/g)].map((match) => match[0]))].sort();
 }
+// Next 16.5.0 writes three manifests under `/_next/static/<build id>/`. No
+// page links them, so their path is built from the build ID that every page
+// carries in its RSC payload (`"b":"<id>"`).
+export const buildManifests = ["_buildManifest.js", "_clientMiddlewareManifest.js", "_ssgManifest.js"] as const;
+export function buildIds(html: string): string[] {
+  return [...new Set([...html.matchAll(/\\"b\\":\\"([\w-]{8,})\\"/g)].map((match) => match[1]))];
+}
 const assetTypes: Readonly<Record<string, string>> = { ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
 function headerValue(head: string, name: string): string | undefined {
   for (const line of head.split("\r\n").slice(1)) if (line.slice(0, line.indexOf(":")).toLowerCase() === name) return line.slice(line.indexOf(":") + 1).trim();
@@ -404,6 +411,7 @@ async function main(): Promise<void> {
   // outside the HTML set fails.
   // Every client asset any page references (README C-15), checked below.
   const referenced = new Set<string>();
+  const pageBuildIds = new Set<string>();
   const htmlPage = async (path: string): Promise<string> => {
     const { responses } = await rawSocketCase(base, { group: "contract", name: `GET ${path}`, request: Buffer.from(`GET ${path} HTTP/1.1\r\nHost: ${authority}\r\n\r\n`, "latin1"), status: 200, delta: 0, baselineStatus: 200, baselineDelta: 0, framing: "streamed", headers: "html" });
     assert.deepEqual(responses.map((response) => response.status), [200], path);
@@ -414,6 +422,7 @@ async function main(): Promise<void> {
     // Hydration needs the client runtime on every page.
     assert.ok(assets.length > 0, `${path}: no client assets referenced`);
     for (const asset of assets) referenced.add(asset);
+    for (const id of buildIds(html)) pageBuildIds.add(id);
     return html;
   };
   const htmlFigures = async (path: string): Promise<PageFigures> => pageFigures(await htmlPage(path));
@@ -460,7 +469,11 @@ async function main(): Promise<void> {
 
   // Next's client assets (README C-15): exactly the build's files, GET only,
   // immutable, Content-Length framed. Chapter 0 answers 404 for all of them.
-  for (const asset of [...referenced].sort()) {
+  assert.equal(pageBuildIds.size, 1, `pages name one build ID, got [${[...pageBuildIds].join(", ")}]`);
+  const [buildId] = pageBuildIds;
+  const manifests = buildManifests.map((name) => `/_next/static/${buildId}/${name}`);
+  const assetCounter = await jsonValue(base + "/api/counter.json") as Counter;
+  for (const asset of [...referenced].sort().concat(manifests)) {
     const response = await wire(`asset ${asset}`, `GET ${asset} HTTP/1.1\r\nHost: ${authority}\r\n\r\n`, 200, "asset");
     assert.match(response.headers, /^cache-control:\s*public, max-age=31536000, immutable\s*$/im, asset);
     const type = assetTypes[asset.slice(asset.lastIndexOf("."))];
@@ -476,7 +489,9 @@ async function main(): Promise<void> {
   const [sample] = [...referenced].sort();
   assert.ok(sample !== undefined, "no client assets referenced by any page");
   const unlisted = [
-    "/_next/static/chunks/0000000000000.js", sample.replace(/\.js$/, "0.js"), sample + "/", sample.toUpperCase(), sample + ".map",
+    "/_next/static/chunks/0000000000000.js", sample.replace(/\.js$/, "0.js"), sample + "/", sample + ".map",
+    // Case variants of the file name only, and of the prefix.
+    sample.replace(/[^/]+\.js$/, (name) => name.slice(0, -3).toUpperCase() + ".js"), sample.replace(/\.js$/, ".JS"), sample.replace("/_next/", "/_NEXT/"),
     sample.replace("/_next/static/", "/_next/static/./"), sample.replace("/_next/static/chunks/", "/_next/static/chunks/../chunks/"),
     sample.replace("/_next/static/", "/_next/static%2F"), sample.replace("/_next/", "/%5Fnext/"), "/_next/static/", "/_next/static/chunks/",
     "/_next/data/build/index.json", "/_next/image?url=%2Ffavicon.ico&w=64&q=75",
@@ -485,7 +500,14 @@ async function main(): Promise<void> {
     assert.equal((await rawStatus(base, path)).status, 404, path);
   }
   for (const method of ["POST", "HEAD", "PUT"]) assert.equal((await rawStatus(base, sample, method)).status, 405, `${method} ${sample}`);
-  console.log(`PASS: ${referenced.size} client assets referenced by the ${pages.length + 3} pages return 200 with exactly the asset header names, Cache-Control: public, max-age=31536000, immutable, the pinned Content-Type and Content-Length equal to the bytes received${staticDir === undefined ? "" : " and to the build file"}; ${unlisted.length} unlisted /_next paths return 404 and POST/HEAD/PUT on an asset return 405 (README C-15).`);
+  const http10 = await wire(`asset ${sample} over HTTP/1.0`, `GET ${sample} HTTP/1.0\r\nHost: ${authority}\r\n\r\n`, 200, "asset");
+  assert.equal(headerValue(http10.headers, "content-length"), String(http10.body.length), `${sample}: HTTP/1.0 Content-Length`);
+  // Assets never reach button: the counter must not move across this block.
+  await delay(1_000);
+  const afterAssets = await jsonValue(base + "/api/counter.json") as Counter;
+  assert.equal(afterAssets.total, assetCounter.total, "client asset block: press delta");
+  assert.deepEqual(afterAssets.by_merchant, assetCounter.by_merchant, "client asset block: press delta per merchant");
+  console.log(`PASS: ${referenced.size} client assets referenced by the ${pages.length + 3} pages and the build's ${manifests.length} manifests (build ID ${buildId}) return 200 with exactly the asset header names, Cache-Control: public, max-age=31536000, immutable, the pinned Content-Type and Content-Length equal to the bytes received${staticDir === undefined ? "" : " and to the build file"}; ${unlisted.length} unlisted /_next paths return 404 POST/HEAD/PUT on an asset return 405, one asset also over HTTP/1.0, and the counter did not move across the block (README C-15).`);
 
   const counter = async (): Promise<Counter> => await jsonValue(base + "/api/counter.json") as Counter;
   const before = await counter();

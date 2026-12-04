@@ -9,7 +9,8 @@ S-02 asked for Bun tooling, Node for server-side rendering and Workers in front 
 - Round 3 was deployed at `08855fc` (`up.sh` EXIT=0, 77 s) and passed cluster parity (190 cases, counter +22, EXIT=0). That run included the new checks: complete pages, exact header names and equal visible text in order. Its review passed.
 - Round 4 was deployed at `f1ba4b2` (`up.sh` EXIT=0, 75 s; the transition policy was deleted, leaving the AuthorizationPolicies `button-callers`, `counter-callers`, `default-deny`, `hierarchy-callers`, `public-callers` and `settlement-callers`) and passed cluster parity (190 cases, counter +22, EXIT=0), including the hidden-attribute, after-`</body>` and `Accept-Encoding` checks. Its review passed with four LOW findings; the review loop stopped there. SIGHUP handling in `up.sh` was added afterwards (see below); the remaining two are recorded as known limits under Parity.
 - Round 5 (`d0ea259`) was deployed and checked by the orchestrator. Following the user's decision (2026-12-04), it registers README C-15, answers a hole failure before the head with Chapter 1's 502, and serves Next's client assets so pages hydrate. Cluster parity passed (190 cases, counter +22, EXIT=0) including the asset block. The Envoy fault-probe and the browser check through the ingress also passed (both below). Its review passed with one MEDIUM and three LOW findings.
-- Round 6 is the current round and is not deployed yet. It fixes those findings: no publish after a pre-head 502 even if Next later sets `statusCode = 200`, wording of the pre-head boundary, a test against the real Next build, and wider parity coverage of the assets (manifests, file-name case, HTTP/1.0, measured press delta).
+- Round 6 fixed those findings: no publish after a pre-head 502 even if Next later sets `statusCode = 200`, wording of the pre-head boundary, a test against the real Next build, and wider parity coverage of the assets (manifests, file-name case, HTTP/1.0, measured press delta). Its re-review passed with three LOW findings, fixed in `1f0a3a8`, `c464d81` and `4772343` without a further review.
+- **Final (`4772343`).** Deployed with `up.sh` (EXIT=0). Cluster parity with `--static-dir` copied out of the deployed portal-next image passed: 190 cases, counter +22, EXIT=0. The 9 fetched assets equalled the build's file list; the 15 unlisted `/_next` paths returned 404; POST, HEAD and PUT on an asset returned 405; the counter did not move across the asset block.
 
 Header sets and page reveals below were measured through the round 1 ingress. The fault-probe results were measured by the orchestrator through the round 2 ingress. Everything else not marked as a cluster or T1 measurement was measured locally against fixture-backed downstreams.
 
@@ -109,7 +110,7 @@ No existing parity or contract case requests a `/_next/` path (checked with `git
 - Network: each page fetched exactly its referenced chunks (each 200 with the immutable header) and nothing else. The modern browser skips the `noModule` polyfill.
 - Beacon: one `POST /i/button-hovered` with `{"merchant_id":"M001","period":"2026-07"}` per hover (1 after the first hover, 2 after the second).
 
-**Through the ingress (orchestrator, round 5 deployment):** hydration OK, no console messages, and the beacon got 204 once per hover.
+**Through the ingress (orchestrator, round 5 deployment, Playwright):** the three pages hydrated on Next 16.5.0, the console had no messages, and the beacon fired once per hover and got 204.
 
 ### Framing: streamed HTML is chunked
 
@@ -296,10 +297,7 @@ The round 5 version of this block (page-referenced assets only) passed on the cl
 7. **`output: 'standalone'` is used with a custom server**, which Next's custom-server guide says standalone does not trace. The image copies standalone's traced tree and adds the front server, the kernel (as a workspace link, because Node will not strip types under `node_modules`) and KafkaJS. Standalone's `server.js` is not run.
 8. README C-09 now says `workerd serve` (pinned 1.20261202.1) in a pod. `wrangler dev` adds upstream headers that would change what button sees (T1).
 9. **A hole failing before anything was flushed** got a 200 head first in rounds 2–4. Round 5 answers Chapter 1's 502 instead (above). No downstream fault reaches that branch on the current build, locally or through Envoy (round 5 cluster probe), so it is pinned by tests only.
-10. Outstanding:
-    - a cluster parity run with round 6's asset rules (manifests, case variants, HTTP/1.0, measured delta), ideally with `--static-dir` from the deployed image;
-    - resource and latency measurements;
-    - the 200,001-user run.
+10. Done since round 5: the cluster parity run with round 6's asset rules and `--static-dir` from the deployed image (final status above); resource, latency and 1,000-user load measurements (README §9 and §9.1, taken on the `b781bcd` deployment). Latency was not re-taken after round 5 because the CSV path does not pass portal-next and nothing on it changed. Not run in Chapter 2: the 5,000- and 200,001-user steps.
 
 ## Run and verify
 

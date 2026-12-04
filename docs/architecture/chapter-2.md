@@ -1,6 +1,6 @@
 # Chapter 2 — Stack and runtime (S-02)
 
-S-02 asked for Bun tooling, Node for server-side rendering and Workers in front of the button API. Chapter 2 accepts all three on top of Chapter 1's mesh: the portal becomes a Next.js App Router application with partial prerendering and streaming SSR, the public JSON API becomes a second Next.js application whose handlers run in Next's edge runtime, and statement downloads pass through a workerd Worker before reaching `button`. The figure contract is still [Chapter 0 §3](../chapters/00-baseline.md#3-the-contract-this-chapter-establishes) with the comments in [button.pl](../../baseline/button.pl) authoritative; the HTTP envelope is still Chapter 1's, including README C-11–C-14. `baseline/` and `golden/` are unchanged.
+S-02 asked for Bun tooling, Node for server-side rendering and Workers in front of the button API. Chapter 2 accepts all three on top of Chapter 1's mesh: the portal becomes a Next.js App Router application with partial prerendering and streaming SSR, the public JSON API becomes a second Next.js application whose handlers run in Next's edge runtime, and statement downloads pass through a workerd Worker before reaching `button`. The figure contract is still [Chapter 0 §3](../chapters/00-baseline.md#3-the-contract-this-chapter-establishes) with the comments in [button.pl](../../baseline/button.pl) authoritative; the HTTP envelope is still Chapter 1's, including README C-11–C-14, with Chapter 2's own exceptions registered as README C-15. `baseline/` and `golden/` are unchanged.
 
 **Status, 2026-12-04.**
 
@@ -8,6 +8,7 @@ S-02 asked for Bun tooling, Node for server-side rendering and Workers in front 
 - Round 2 was deployed at `f55a58d` (`up.sh` EXIT=0, 83 s) and passed cluster parity (190 cases, counter +22, EXIT=0). Its review passed.
 - Round 3 was deployed at `08855fc` (`up.sh` EXIT=0, 77 s) and passed cluster parity (190 cases, counter +22, EXIT=0). That run included the new checks: complete pages, exact header names and equal visible text in order. Its review passed.
 - Round 4 was deployed at `f1ba4b2` (`up.sh` EXIT=0, 75 s; the transition policy was deleted, leaving the AuthorizationPolicies `button-callers`, `counter-callers`, `default-deny`, `hierarchy-callers`, `public-callers` and `settlement-callers`) and passed cluster parity (190 cases, counter +22, EXIT=0), including the hidden-attribute, after-`</body>` and `Accept-Encoding` checks. Its review passed with four LOW findings; the review loop stopped there. SIGHUP handling in `up.sh` was added afterwards (see below); the remaining two are recorded as known limits under Parity.
+- Round 5 is the current round and is not deployed yet. Following the user's decision (2026-12-04), it registers README C-15, answers a hole failure before the head with Chapter 1's 502, and serves Next's client assets so pages hydrate.
 
 Header sets and page reveals below were measured through the round 1 ingress. The fault-probe results were measured by the orchestrator through the round 2 ingress. Everything else not marked as a cluster or T1 measurement was measured locally against fixture-backed downstreams.
 
@@ -65,7 +66,7 @@ The hover beacon script is Chapter 1's text unchanged (`presentation.beaconSourc
 - `class="button"` was at byte 10,984, inside a later hidden segment;
 - `</body>` was at byte 40,249.
 
-A browser runs an inline script when the parser reaches it, so `document.querySelector('.button')` returns null at that point and no listener is attached. This holds whatever the network timing is, because the button comes later in the same byte stream. In the shipped placement (live page through the ingress, 40,240 bytes), the script is at byte 11,001, inside hidden segment `S:1` (from byte 10,099), after `class="button"` at byte 10,464. It runs when parsed, finds the button, and the listener survives React's `$RS`/`$RC` moves. The same script text also appears twice inside Next's inline RSC payload strings (`self.__next_f.push`). Those are data and never execute, because no client runtime loads.
+A browser runs an inline script when the parser reaches it, so `document.querySelector('.button')` returns null at that point and no listener is attached. This holds whatever the network timing is, because the button comes later in the same byte stream. In the shipped placement (live page through the ingress, 40,240 bytes), the script is at byte 11,001, inside hidden segment `S:1` (from byte 10,099), after `class="button"` at byte 10,464. It runs when parsed, finds the button, and the listener survives React's `$RS`/`$RC` moves. The same script text also appears twice inside Next's inline RSC payload strings (`self.__next_f.push`). Those are data and never execute: React hydrates the existing script element and does not run it again. Since round 5 the client runtime loads and hydrates the page (below), and the listener attached at parse time survives hydration: in a local Chromium check one hover sent one beacon and a second hover a second one. The position is registered as README C-15.
 
 ### The front server (contract shim)
 
@@ -89,11 +90,29 @@ How each T1 row ends up matching Chapter 0 or Chapter 1's registered behaviour:
 
 Response pinning (`kernel/src/front.ts`): before Next runs, the front server sets `Content-Type: text/html; charset=utf-8` and `Connection: close` and replaces `setHeader`/`appendHeader`/`removeHeader`/`writeHead` so Next can set nothing else (only a `Content-Length` it computed for a buffered body would pass). Next writes headers only through these methods (`send-payload.js`, `base-http/node.js`). The originals are restored when the response emits `'close'`, not when `render()` resolves, because Next may still write after its handler promise settles. In api-edge's buffer mode an earlier restore would drop buffered chunks; a unit test ends the body after `render()` resolved and checks the `Content-Length` framing. If `render()` throws before any header was sent, the originals are restored at once so the kernel can write its error reply. Request headers that switch Next to another output are deleted before Next sees them: `RSC`, `Next-*`, `x-nextjs-*`, `x-middleware-*`, `x-prerender-*`, `Purpose`, `If-*`. A client sending `RSC: 1` therefore still gets the HTML page.
 
-Client bundles are not served. `/_next/static/*` is not in Chapter 0's allow-list and returns 404, as it does in Chapter 0. The page references those scripts, so a browser logs failed loads, but nothing depends on them: the Suspense reveal scripts (`$RC`) are inline, the beacon is inline, and the pages use plain anchors.
+### Client assets and hydration (README C-15)
+
+Until round 4 `/_next/static/*` returned 404, as in Chapter 0, so Next's client runtime never loaded and pages did not hydrate. Round 5 serves exactly the files the build wrote:
+
+- **Allow-list.** At start the front server reads every file under the app's `.next/static` (`src/assets.ts`) into memory, keyed by its public path `/_next/static/<relative path>`. The current build has 9 files, about 573 KB: six content-hashed `/_next/static/chunks/*.js` and three `/_next/static/<build id>/_{build,clientMiddleware,ssg}Manifest.js`. The 76 swept pages reference six of them (the six chunks). A file whose extension has no pinned `Content-Type` (only `.js` and `.css` have one), or an empty directory, fails the start. Standalone output leaves `.next/static` out, so the image copies it explicitly.
+- **Order.** The method check comes first, so HEAD, POST and PUT on an asset are 405. Next the raw path, with the query removed as on every route, is looked up exactly: no prefix match, no normalization, no decoding, no case folding. A hit is answered from memory by the kernel's `writeResponse`; Next never sees it and nothing is published.
+- **Headers.** `Content-Type` (`text/javascript; charset=utf-8` or `text/css; charset=utf-8`), `Content-Length` (the file size), `Cache-Control: public, max-age=31536000, immutable`, `Connection: close` and Node's `Date`.
+- **Everything else stays 404**, decided by Chapter 0's allow-list exactly as before: unknown hashes, `/_next/data/…`, `/_next/image?…`, `/_next/static/` and `/chunks/`, trailing slash, dot segments, `%2F`/`%5F`/`%2E` variants, case changes and `.map`. `portal-next/src/front.test.ts` covers each of these.
+
+No existing parity or contract case requests a `/_next/` path (checked with `git grep _next` before registering), so no case changes status or press delta. The CSV download path is untouched: the ingress sends statements to button-worker, which never reaches portal-next.
+
+**Browser check (local, 2026-12-04).** Playwright 1.60 with Chromium against a local portal-next (fixture downstreams, the round 5 build) loaded `/m/M001/2026-07.html`, `/` and `/m/M001/`:
+
+- Hydration: React's container key is on `document` and fiber keys are on `h1` and `.button`; `window.next.version` is `16.5.0`.
+- Console: no messages of any level, no page errors and no failed requests.
+- Network: each page fetched exactly its referenced chunks (each 200 with the immutable header) and nothing else. The modern browser skips the `noModule` polyfill.
+- Beacon: one `POST /i/button-hovered` with `{"merchant_id":"M001","period":"2026-07"}` per hover (1 after the first hover, 2 after the second).
+
+The orchestrator repeats this check through the ingress.
 
 ### Framing: streamed HTML is chunked
 
-Chapter 1 sent every response with `Content-Length`. A streamed page cannot know its length before the first byte, so HTML is now `Transfer-Encoding: chunked` to HTTP/1.1 clients (Node's framing; T1 measured the same for PPR pages) and close-delimited to HTTP/1.0 clients. Status, `Content-Type` and `Connection: close` are unchanged. **This cannot be satisfied literally together with streaming SSR**; its registration is pending the user's decision.
+Chapter 1 sent every response with `Content-Length`. A streamed page cannot know its length before the first byte, so HTML is now `Transfer-Encoding: chunked` to HTTP/1.1 clients (Node's framing; T1 measured the same for PPR pages) and close-delimited to HTTP/1.0 clients. Status, `Content-Type` and `Connection: close` are unchanged. **This cannot be satisfied literally together with streaming SSR**; it is registered as README C-15.
 
 Framing is a per-case expectation in parity. A case may be `streamed` only if it is a 200 HTML page request, and even then `tools/raw-http.ts` accepts a body without `Content-Length` only for a 200 `text/html; charset=utf-8` response. Every CSV, JSON, 301 and 4xx/5xx response must carry `Content-Length`, as in Chapter 1:
 
@@ -112,19 +131,23 @@ Measured locally: with `cacheComponents`, Next performs a prospective prerender 
 
 `404/301/405/503` and the merchant/period reads are decided before any streaming starts, so they are unchanged. The three hole reads happen after the 200 head is sent.
 
-**Behaviour change, only when settlement or counter fails after admission (the readiness gate passed and the merchant/period reads succeeded):** before, Chapter 1 answered **502 `bad gateway`**. Now the response is a **200** whose body stops early, and no `PageViewed`/`PeriodSelected` is published. The hole calls the request's `abort()`, which closes the socket rather than letting React stream a client-side error fallback. That fallback would never render, because no client JS is served, so the page would otherwise "finish" as a 200 with missing figures. Registering this is pending the user's decision.
+**Behaviour change, only when settlement or counter fails after admission (the readiness gate passed and the merchant/period reads succeeded):** before, Chapter 1 answered **502 `bad gateway`**. Now the response is a **200** whose body stops early, and no `PageViewed`/`PeriodSelected` is published. The hole calls the request's `abort()`, which closes the socket rather than letting React stream a client-side error fallback, so the page never "finishes" as a 200 with missing figures. Registered as README C-15.
 
-**A second visible change, made in round 2. Condition: a hole fails before Next has flushed anything.**
+**Before the head: Chapter 1's 502 again (round 5).** The boundary is Node's `headersSent`, which turns true when the head is committed (Next flushes it with its first body chunk).
 
-- Before (round 1): the application closed the socket without sending a byte. Through the ingress (`retries: 0`) a client would then get a gateway 5xx (not measured).
-- After (round 2): `abort()` commits the pinned 200 head first (`flushHeaders()`), then destroys the response. The client always gets a 200 with an empty or short body.
-- Consequence: the kernel's 502 path can no longer be reached by a hole failure.
+- Round 2 to round 4: `abort()` committed the pinned 200 head first (`flushHeaders()`), then destroyed the response, so the kernel's 502 could not be reached by a hole failure.
+- Round 5, **condition: a hole fails before any byte of the head was sent.** `abort()` hands the original response methods back and answers with the kernel's `writeResponse(502, errorBody(502))`: `HTTP/1.1 502 Bad Gateway`, exactly `Content-Type: text/plain`, `Content-Length: 12`, `Connection: close` and `Date`, body `bad gateway\n`, then FIN, to HTTP/1.1 and HTTP/1.0 clients alike. That is byte for byte what the kernel's catch writes for a 502. Next keeps rendering briefly; every header or body call it makes afterwards is a no-op, so nothing is added to the reply and nothing throws. Nothing is published.
+- After the head, nothing changed: the C-15 truncated 200 below.
 
-In practice the window is small: the shell is normally flushed before any downstream read can fail. The direction is pending the user's decision on the hole-failure entry, and round 3 leaves the round 2 behaviour as it is. Exactly what the application socket emits, pinned by `portal-next/src/front.test.ts` for a failure both after and before the shell was flushed:
+`portal-next/src/front.test.ts` pins both sides. Mutation check: restoring the old `flushHeaders()` before the boundary test fails the 502 test, and removing the no-op guard fails it too (Next's later `setHeader` then throws).
+
+**How often is the pre-head branch reached?** On this build, never by a real downstream failure. With PPR the prerendered shell is written before the resumed render issues any hole read. Measured locally with timing logs: head and shell flushed 1.5 ms after Next was called, and the first settlement read arrived 6 ms after. With the summary read failing immediately (500), 200 HTTP/1.0 and 200 HTTP/1.1 probes (`--repeat 200`) all got the truncated 200; with the counter read failing, the same. The branch was exercised with the real Next build by calling `abort()` before Next ran: 502 with `Content-Length: 12` on both versions, and the handler finished within 22 ms in every run (Next's render resolved, so draining is not held up). Through Envoy a hole read is slower still (two sidecars), so a downstream fault cannot provoke the pre-head branch there either. `tools/fault-probe.ts --repeat N` counts the outcomes (`502 Content-Length 12`, `200 chunked truncated FIN`, …), so the orchestrator can confirm under a fault that no pre-head 502 occurs and that every response is the C-15 truncation.
+
+Exactly what the application socket emits after the head, pinned by `portal-next/src/front.test.ts`:
 
 | Client | Application socket |
 |---|---|
-| HTTP/1.1 | `HTTP/1.1 200 OK` with exactly `Content-Type`, `Connection: close`, `Date`, `Transfer-Encoding: chunked`; the chunks written so far (none if the shell had not been flushed); **no terminating `0\r\n\r\n` chunk**; then **FIN** (a normal close, not RST) |
+| HTTP/1.1 | `HTTP/1.1 200 OK` with exactly `Content-Type`, `Connection: close`, `Date`, `Transfer-Encoding: chunked`; the chunks written so far; **no terminating `0\r\n\r\n` chunk**; then **FIN** (a normal close, not RST) |
 | HTTP/1.0 | `HTTP/1.1 200 OK` with exactly `Content-Type`, `Connection: close`, `Date` (close-delimited: no `Content-Length`, no `Transfer-Encoding`); the bytes written so far; then **FIN**. To the client this is a complete-looking response. The only signs of failure are the missing `</html>` and missing figures (the reviewer measured 2,031 bytes without the daily table) |
 
 Node's `response.destroy()` closes the socket with FIN. RST would need `resetAndDestroy()`, and the request has no unread body that would make the kernel send one. Undici `fetch` resolved the truncated chunked body without an error, so even over HTTP/1.1 a lenient client may not notice.
@@ -142,6 +165,7 @@ The command:
 
 ```sh
 node tools/fault-probe.ts --base-url http://127.0.0.1:8098 --path /m/M001/2026-07.html
+node tools/fault-probe.ts --base-url http://127.0.0.1:8098 --path /m/M001/2026-07.html --repeat 50
 ```
 
 The probe only sends GETs and changes nothing in the cluster. For HTTP/1.0 and HTTP/1.1 it prints:
@@ -151,7 +175,8 @@ The probe only sends GETs and changes nothing in the cluster. For HTTP/1.0 and H
 - the total and body wire bytes, and the decoded page length (`payloadBytes`, chunk-size lines removed);
 - whether the terminating chunk arrived;
 - whether the decoded page, with trailing whitespace trimmed, ends with `</html>`;
-- whether the connection ended with FIN or RST.
+- whether the connection ended with FIN or RST;
+- the `outcome` line: `<status> <framing>` for a non-200, otherwise `200 <framing> complete|truncated <ending>`. With `--repeat N` only the count of each outcome is printed.
 
 On the healthy round 1 deployment, both versions reported 200, `</html>` and FIN. HTTP/1.1 was chunked with a terminating chunk; HTTP/1.0 was close-delimited.
 
@@ -239,24 +264,28 @@ Beyond those regions it compares **every visible word of the body in document or
 | 301 | the JSON 200 set plus `location` |
 | Application 404/405/413/503 | the JSON 200 set |
 | Envoy's own 400/408/404 | `content-length`, `content-type`, `date`, `server`, `connection` |
+| Client asset 200 (C-15) | the JSON 200 set plus `cache-control` |
 
 These sets are checked on every raw case, every raw HTTP/1.0 exchange, every `node:http` status probe and every page in the sweep. They are also checked on each JSON fetch in the 110-endpoint sweep and on each CSV download fetch. `fetch` exposes every received header name but merges repeated names, so duplicates are caught only on the raw paths. A dedicated block also covers HTML 200 over HTTP/1.1 and 1.0, JSON, 301, application 404s on all three backends, 405 on all three backends and Envoy's 400. One more HTML request carries `RSC: 1`, `Next-Router-Prefetch: 1` and `If-None-Match: *`; it must still return 200 with the HTML header set and figures equal to the baseline page. Another carries `Accept-Encoding: gzip, br`. It must return a complete, uncompressed 200 page (no `content-encoding`) with exactly the HTML header names and equal figures and visible text. Chapter 1 never compressed, and neither `compress: false` in Next nor the ingress may start to. The raw HTML cases compare these figures instead of bytes; CSV stays byte-exact (golden hash) and JSON value-exact; every status and press delta is unchanged. Locally, with random 0–150 ms hole delays, 8 fetches of one period page produced 8 different body hashes and identical figures, and all 73 pages matched.
+
+**Client assets (C-15).** Every page read in the sweep must reference at least one `/_next/static/` asset, and the union is collected from the 73 pages and 3 aliases (script `src`, preload `href` and the copies in the inline RSC payload). After the header-class block, each collected asset must return 200 over a raw socket with exactly the asset header names, `Cache-Control: public, max-age=31536000, immutable`, the pinned `Content-Type` for its extension and `Content-Length` equal to the bytes received. With `--static-dir <deployed build's .next/static>` each body must also equal the build file byte for byte; this is optional because the build ID directory differs between builds (the chunk names are content hashes and matched across the local builds). Then 13 unlisted `/_next` paths must return 404 (an unknown chunk, a changed hash, trailing slash, upper case, `.map`, `./` and `../` segments, `%2F`, `%5F`, `/_next/static/`, `/_next/static/chunks/`, `/_next/data/…`, `/_next/image?…`), and POST, HEAD and PUT on an asset must return 405. All of this runs before the counter baseline is read, so the press delta is unchanged. Locally, against fixture downstreams and without Envoy's two headers, the 76 pages referenced 6 assets; each matched its file byte for byte, and every unlisted path and method returned 404 or 405.
 
 **Known limits (round 4 review, not fixed).** Visible-text comparison starts at `<body>`, so text placed before `<body>` or inside `<head>` (which a parser moves into the body) is not compared, and HTML comments are stripped after hidden elements are removed, so a comment containing a hidden start tag such as `<!--<p hidden>-->` can hide the visible text that follows it. `tools/up-transition.test.ts` prepends its own `set -Eeuo pipefail` instead of reading up.sh's line 2, and the order of `transition_applied=true` before applying `35-transition.yaml` sits outside the tested blocks. These are contrived shapes rather than regressions the current build produces; the review loop was stopped at four LOW findings.
 
 ## Not satisfied literally / open items
 
-1. **Streamed HTML is chunked or close-delimited, not `Content-Length`** (above). Registration is pending the user's decision. Parity accepts that framing only for 200 HTML page responses.
-2. **Hole failures answer a truncated 200 (no terminating chunk on HTTP/1.1; a short close-delimited body on HTTP/1.0; FIN in both) instead of 502** (above). Registration is pending the user's decision. The behaviour through Envoy has been measured with `tools/fault-probe.ts` on the round 2 deployment (results above). Still to do: a re-probe that records the decoded HTTP/1.1 `payloadBytes`, because the 1,925 bytes are a raw count.
+1. **Streamed HTML is chunked or close-delimited, not `Content-Length`** (above). Registered as README C-15. Parity accepts that framing only for 200 HTML page responses.
+2. **Hole failures after the head answer a truncated 200 (no terminating chunk on HTTP/1.1; a short close-delimited body on HTTP/1.0; FIN in both) instead of 502** (above). Registered as README C-15. Before the head, a hole failure answers Chapter 1's 502 again (round 5). The behaviour through Envoy has been measured with `tools/fault-probe.ts` on the round 2 deployment (results above). Still to do: a re-probe that records the decoded HTTP/1.1 `payloadBytes`, because the 1,925 bytes are a raw count.
 3. **The navigation is in the first dynamic boundary, not the build-time static shell:** it depends on runtime periods.
-4. **`/_next/static/*` is 404**, so Next's client runtime never loads (no hydration). This preserves Chapter 0's allow-list; nothing visible depends on it. Registration is pending the user's decision.
-5. **The beacon script is at the end of the page content, not just before `</body>`** (measured above: React gives no way to emit content after the last boundary).
+4. **The build's exact `/_next/static/` files return 200** where Chapter 0 answers 404, so the client runtime loads and pages hydrate (round 5). Registered as README C-15; every other `/_next/` path stays 404.
+5. **The beacon script is at the end of the page content, not just before `</body>`** (measured above: React gives no way to emit content after the last boundary). Registered as README C-15.
 6. **`runtime = 'edge'` is deprecated in Next 16.5.0** (build warning), and in self-hosting it means a `vm` sandbox inside the Node process.
 7. **`output: 'standalone'` is used with a custom server**, which Next's custom-server guide says standalone does not trace. The image copies standalone's traced tree and adds the front server, the kernel (as a workspace link, because Node will not strip types under `node_modules`) and KafkaJS. Standalone's `server.js` is not run.
 8. README C-09 now says `workerd serve` (pinned 1.20261202.1) in a pod. `wrangler dev` adds upstream headers that would change what button sees (T1).
-9. **A hole failing before anything was flushed now gets a 200 head first (round 2), not a closed socket.** The direction is pending the user's decision.
+9. **A hole failing before anything was flushed** got a 200 head first in rounds 2–4. Round 5 answers Chapter 1's 502 instead (above); no downstream fault reaches that branch on the current build.
 10. Outstanding:
-    - the decoded-`payloadBytes` re-probe (item 2);
+    - the decoded-`payloadBytes` re-probe (item 2), which can now use `--repeat`;
+    - the browser check through the ingress (C-15);
     - resource and latency measurements;
     - the 200,001-user run.
 

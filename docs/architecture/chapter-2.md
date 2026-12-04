@@ -6,7 +6,8 @@ S-02 asked for Bun tooling, Node for server-side rendering and Workers in front 
 
 - Round 1 was deployed with `infra/up.sh` (EXIT=0) and passed cluster parity (190 cases, counter +22).
 - Round 2 was deployed at `f55a58d` (`up.sh` EXIT=0, 83 s) and passed cluster parity (190 cases, counter +22, EXIT=0). Its review passed.
-- Round 3 (the round 2 review fixes) is committed locally and **not deployed**. No traffic was sent to the cluster for round 3, so its parity changes were verified only by unit tests and against a local fixture-backed portal-next.
+- Round 3 was deployed at `08855fc` (`up.sh` EXIT=0, 77 s) and passed cluster parity (190 cases, counter +22, EXIT=0). That run included the new checks: complete pages, exact header names and equal visible text in order. Its review passed.
+- Round 4 (the round 3 review fixes) is the current round: committed locally and **not deployed**. No traffic was sent to the cluster for rounds 3 and 4. Round 4's parity changes are verified only by unit tests and against a local fixture-backed portal-next; the `up.sh` exit-path changes only by stubbed bash tests.
 
 Header sets and page reveals below were measured through the round 1 ingress. The fault-probe results were measured by the orchestrator through the round 2 ingress. Everything else not marked as a cluster or T1 measurement was measured locally against fixture-backed downstreams.
 
@@ -150,7 +151,9 @@ The probe only sends GETs and changes nothing in the cluster. For HTTP/1.0 and H
 - the total and body wire bytes, and the decoded page length (`payloadBytes`, chunk-size lines removed);
 - whether the terminating chunk arrived;
 - whether the decoded page, with trailing whitespace trimmed, ends with `</html>`;
-- whether the connection ended with FIN or RST. On the healthy round 1 deployment both versions reported 200, `</html>` and FIN, with chunked framing and a terminating chunk for HTTP/1.1, and close-delimited framing for HTTP/1.0.
+- whether the connection ended with FIN or RST.
+
+On the healthy round 1 deployment, both versions reported 200, `</html>` and FIN. HTTP/1.1 was chunked with a terminating chunk; HTTP/1.0 was close-delimited.
 
 ### Publishing after a successful response: `'finish'`, not `after()`
 
@@ -203,7 +206,14 @@ On a redeploy over Chapter 1, button's new Pods lose that label before `50-ingre
 
 The final state allows only button-worker to call button.
 
-If `up.sh` fails after applying the transition policy, its ERR trap deletes `chapter-2-transition-button`. The final gate fails if the policy is still present.
+Every exit path after `35-transition.yaml` is applied removes `chapter-2-transition-button`:
+
+- A failing command: the ERR trap deletes the policy first, then prints diagnostics. A failing command substitution is reported once.
+- The route-wait timeout now fails with `false`, so it goes through the same ERR path.
+- Any other exit, including an explicit `exit`: the EXIT trap deletes it.
+- SIGINT and SIGTERM: they exit with 130 and 143 through the EXIT trap.
+
+The final gate fails closed. It assigns the `kubectl get` result on its own line, so a failing `get` trips errexit, then fails if the policy is present. `tools/up-transition.test.ts` runs up.sh's own marked blocks with stubbed `kubectl`, `istioctl` and diagnostics. It covers the timeout, both signals, a failing substitution, the successful switch and the gate (policy absent, present, and `get` failing). Mutation checks: removing the EXIT trap together with `false`, removing the signal traps, or removing the single-report guard each fails a test.
 
 One window remains: Chapter 1's `portal` calls hierarchy, settlement and counter, and `25-authorization.yaml` no longer allows it, from that step until the ingress stops routing pages to it. Old portal pages may answer 502 during a redeploy.
 
@@ -217,7 +227,7 @@ Resources (from the manifests, excluding sidecars): portal-next and api-edge req
 
 Extraction (`pageFigures`) first applies React's reveals (`revealed()`): every `<div hidden id="S:n">` segment is moved into the placeholder that its `$RC("B:m","S:n")` or `$RS("S:n","P:m")` call names. That gives the order a browser shows. A segment no call reveals, or a placeholder that never receives content, fails, because in a browser that content would stay hidden or missing. Scripts, styles and React's comment separators are then ignored and entities decoded. It compares: title, h1, crumb, nav text and links, h2 headings **in document order**, header rows **in document order**, the summary row, daily rows in order, merchant rows and their links, the download button's attributes and text, the meta-refresh target and continue link, and the counter panel's *shape*. Counts and the clock vary, and Chapter 1 changed the caption wording from "access log" to "event log".
 
-Beyond those regions it compares **every visible word of the body in document order**. Tags separate words and React's comment separators do not. Excluded: `<title>` (React can place it in the body), `<template>`, hidden elements, scripts and styles, the footer (it names the chapter), and the counter panel, which is compared by shape and kept only as a position marker. Any extra, missing or reordered text elsewhere fails; a unit test inserts a stray paragraph.
+Beyond those regions it compares **every visible word of the body in document order**. Tags separate words and React's comment separators do not. The text read runs from `<body>` to the end of the page, because a parser moves anything after `</body>` or `</html>` into the body. Excluded: `<title>` (React can place it in the body), `<template>`, elements carrying the boolean `hidden` attribute (in any element; not `aria-hidden`, and not a class that merely contains "hidden"), scripts and styles, the footer (it names the chapter), and the counter panel, which is compared by shape and kept only as a position marker. Any extra, missing or reordered text elsewhere fails; a unit test inserts a stray paragraph.
 
 **Header names per route class** are pinned from the wire. These are the sets measured through the ingress on 2026-12-04; any extra header (for example a future Next, workerd or Envoy default) fails:
 
@@ -230,12 +240,12 @@ Beyond those regions it compares **every visible word of the body in document or
 | Application 404/405/413/503 | the JSON 200 set |
 | Envoy's own 400/408/404 | `content-length`, `content-type`, `date`, `server`, `connection` |
 
-These sets are checked on every raw case, every raw HTTP/1.0 exchange, every `node:http` status probe and every page in the sweep. They are also checked on each JSON fetch in the 110-endpoint sweep and on each CSV download fetch. `fetch` exposes every received header name but merges repeated names, so duplicates are caught only on the raw paths. A dedicated block also covers HTML 200 over HTTP/1.1 and 1.0, JSON, 301, application 404s on all three backends, 405 on all three backends and Envoy's 400. One more HTML request carries `RSC: 1`, `Next-Router-Prefetch: 1` and `If-None-Match: *`; it must still return 200 with the HTML header set and figures equal to the baseline page. The raw HTML cases compare these figures instead of bytes; CSV stays byte-exact (golden hash) and JSON value-exact; every status and press delta is unchanged. Locally, with random 0–150 ms hole delays, 8 fetches of one period page produced 8 different body hashes and identical figures, and all 73 pages matched.
+These sets are checked on every raw case, every raw HTTP/1.0 exchange, every `node:http` status probe and every page in the sweep. They are also checked on each JSON fetch in the 110-endpoint sweep and on each CSV download fetch. `fetch` exposes every received header name but merges repeated names, so duplicates are caught only on the raw paths. A dedicated block also covers HTML 200 over HTTP/1.1 and 1.0, JSON, 301, application 404s on all three backends, 405 on all three backends and Envoy's 400. One more HTML request carries `RSC: 1`, `Next-Router-Prefetch: 1` and `If-None-Match: *`; it must still return 200 with the HTML header set and figures equal to the baseline page. Another carries `Accept-Encoding: gzip, br`. It must return a complete, uncompressed 200 page (no `content-encoding`) with exactly the HTML header names and equal figures and visible text. Chapter 1 never compressed, and neither `compress: false` in Next nor the ingress may start to. The raw HTML cases compare these figures instead of bytes; CSV stays byte-exact (golden hash) and JSON value-exact; every status and press delta is unchanged. Locally, with random 0–150 ms hole delays, 8 fetches of one period page produced 8 different body hashes and identical figures, and all 73 pages matched.
 
 ## Not satisfied literally / open items
 
 1. **Streamed HTML is chunked or close-delimited, not `Content-Length`** (above). Registration is pending the user's decision. Parity accepts that framing only for 200 HTML page responses.
-2. **Hole failures answer a truncated 200 (no terminating chunk on HTTP/1.1; a short close-delimited body on HTTP/1.0; FIN in both) instead of 502** (above). Registration is pending the user's decision. Behaviour through Envoy is to be measured with `tools/fault-probe.ts`.
+2. **Hole failures answer a truncated 200 (no terminating chunk on HTTP/1.1; a short close-delimited body on HTTP/1.0; FIN in both) instead of 502** (above). Registration is pending the user's decision. The behaviour through Envoy has been measured with `tools/fault-probe.ts` on the round 2 deployment (results above). Still to do: a re-probe that records the decoded HTTP/1.1 `payloadBytes`, because the 1,925 bytes are a raw count.
 3. **The navigation is in the first dynamic boundary, not the build-time static shell:** it depends on runtime periods.
 4. **`/_next/static/*` is 404**, so Next's client runtime never loads (no hydration). This preserves Chapter 0's allow-list; nothing visible depends on it. Registration is pending the user's decision.
 5. **The beacon script is at the end of the page content, not just before `</body>`** (measured above: React gives no way to emit content after the last boundary).
@@ -244,8 +254,8 @@ These sets are checked on every raw case, every raw HTTP/1.0 exchange, every `no
 8. README C-09 now says `workerd serve` (pinned 1.20261202.1) in a pod. `wrangler dev` adds upstream headers that would change what button sees (T1).
 9. **A hole failing before anything was flushed now gets a 200 head first (round 2), not a closed socket.** The direction is pending the user's decision.
 10. Outstanding:
-    - deploying round 3 and running parity with its stricter page checks;
-    - re-probing HTTP/1.1 with the decoded `payloadBytes`;
+    - deploying round 4 and running parity: hidden-attribute matching, text after `</body>`, and the `Accept-Encoding` case;
+    - the decoded-`payloadBytes` re-probe (item 2);
     - resource and latency measurements;
     - the 200,001-user run.
 

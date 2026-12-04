@@ -11,18 +11,21 @@ export interface RawCase {
   followups?: Buffer[];
   timeout?: boolean;
   bodyPath?: string;
+  // Exact expected body of a non-200 reply, where it identifies the responder.
+  body?: string;
   // "streamed" only for a 200 HTML page (D1). Everything else must keep
-  // Chapter 1's Content-Length framing.
+  // Chapter 1's Content-Length framing. "activator" only for the registered
+  // C-14 400 that Knative's activator writes chunked (Chapter 3).
   framing: Framing;
   headers: HeaderClass;
 }
 
-export type Framing = "length" | "streamed";
+export type Framing = "length" | "streamed" | "activator";
 
 // Exact public response header names per route class, as the ingress emits
 // them (measured through Envoy on 2026-12-04). Any header a future Next,
 // workerd or Envoy default adds fails parity.
-export type HeaderClass = "html" | "json" | "csv" | "redirect" | "error" | "gateway" | "asset";
+export type HeaderClass = "html" | "json" | "csv" | "redirect" | "error" | "gateway" | "asset" | "activator";
 const upstream = ["connection", "date", "server", "x-envoy-upstream-service-time"];
 export function expectedHeaderNames(headerClass: HeaderClass, head: string): string[] {
   const names = {
@@ -37,6 +40,8 @@ export function expectedHeaderNames(headerClass: HeaderClass, head: string): str
     gateway: ["connection", "content-length", "content-type", "date", "server"],
     // Next's build assets (README C-15): immutable, Content-Length framed.
     asset: [...upstream, "content-type", "content-length", "cache-control"],
+    // Knative's activator rejecting a malformed /api/ target (README C-14).
+    activator: [...upstream, "content-type", "transfer-encoding"],
   }[headerClass];
   return names.sort();
 }
@@ -94,7 +99,8 @@ export function parseResponses(bytes: Buffer, atEof = false, framing: Framing = 
     const isChunked = /^transfer-encoding:\s*chunked\s*$/im.test(headers);
     if (!status || status[1].startsWith("1") || (length && isChunked)) throw new Error("Raw parity requires a framed HTTP/1.x response with Content-Length");
     const streamedPage = framing === "streamed" && status[1] === "200" && /^content-type:\s*text\/html; charset=utf-8\s*$/im.test(headers);
-    if (!length && !streamedPage) throw new Error(`Raw parity requires Content-Length for this response (${headers.split("\r\n", 1)[0]})`);
+    const activatorError = framing === "activator" && status[1] === "400" && isChunked && /^content-type:\s*text\/plain; charset=utf-8\s*$/im.test(headers);
+    if (!length && !streamedPage && !activatorError) throw new Error(`Raw parity requires Content-Length for this response (${headers.split("\r\n", 1)[0]})`);
     let body: Buffer;
     let end: number;
     if (length) {
@@ -216,6 +222,26 @@ export function rawCases(authority: string): RawCase[] {
   const queryHead = request(csv + "?q=");
   add("contract", "CSV query: exactly 8192 client header bytes", bytes(request(csv + "?q=" + "x".repeat(8_192 - queryHead.length))), 200, 1);
   add("contract", "incomplete CSV headers: 408 after 5s", bytes(`GET ${csv} HTTP/1.1\r\nHost: ${authority}\r\nX-Incomplete: value`), 408, 0).timeout = true;
+  // Chapter 3: invalid percent-encoding in the path. Chapter 0 never decodes
+  // and answers 404. On /api/ Knative's activator (Go's URL parser) rejects it
+  // with a chunked 400 before api-edge; pages and statements keep the 404.
+  const apiEscape = (scenario: RawCase): void => { scenario.headers = "activator"; scenario.framing = "activator"; scenario.body = "400 Bad Request"; };
+  for (const target of paths) {
+    for (const escape of ["%zz", "%", "%ZZ", "%4"]) {
+      const scenario = add("C-14", `${target}: invalid percent-encoding ${escape} in path`, bytes(request(target + escape)), target.startsWith("/api/") ? 400 : 404, 0, 404, 0);
+      if (target.startsWith("/api/")) apiEscape(scenario);
+      else { scenario.headers = "error"; scenario.body = "not found\n"; }
+    }
+  }
+  for (const target of ["/api/%", "/api/%ZZ"]) apiEscape(add("C-14", `${target}: invalid percent-encoding`, bytes(request(target)), 400, 0, 404, 0));
+  // Gateway replies since Chapter 1: Envoy rejects a Host with characters
+  // outside RFC 3986 reg-name (400) and a transfer coding other than chunked
+  // (501). Chapter 0 never parses headers and serves the target.
+  for (const target of paths) {
+    const delta = target === csv ? 1 : 0;
+    for (const character of ["{", "^", "\"", "\\"]) add("C-14", `${target}: invalid Host character ${character}`, bytes(`GET ${target} HTTP/1.1\r\nHost: acme${character}example\r\n\r\n`), 400, 0, 200, delta);
+    for (const version of ["1.0", "1.1"]) add("C-14", `${target}: HTTP/${version} Transfer-Encoding identity`, bytes(`GET ${target} HTTP/${version}\r\nHost: ${authority}\r\nTransfer-Encoding: identity\r\n\r\n`), 501, 0, 200, delta);
+  }
   for (const target of ["/missing", csv, "host.example:443"]) add("C-14", `CONNECT ${target}`, bytes(request(target, "", "CONNECT")), target.startsWith("/") ? 400 : 404, 0, 405, 0);
   add("C-14", "OPTIONS * HTTP/1.1", bytes(request("*", "", "OPTIONS")), 404, 0, 405, 0);
   return cases;

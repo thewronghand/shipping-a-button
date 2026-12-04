@@ -48,7 +48,7 @@ test("every raw fixture agrees with the frozen Chapter 0 parser and press log in
       for (let attempt = 0; actual < previousPresses && attempt < 100; attempt++) { await delay(2); actual = presses(await log()); }
       assert.equal(actual, previousPresses, scenario.name + ": Chapter 0 press delta");
     }
-    assert.equal(previousPresses, 21);
+    assert.equal(previousPresses, 27);
   } finally {
     child.kill("SIGTERM");
     await once(child, "exit");

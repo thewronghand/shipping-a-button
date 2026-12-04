@@ -19,8 +19,9 @@ test("raw fixtures measure client bytes, preserve forbidden bytes and partition 
     if (byte) assert.ok(scenario.request.includes(Number(byte[1])), scenario.name);
   }
   assert.equal(cases.filter((scenario) => scenario.group === "contract").length, 57);
-  assert.equal(cases.filter((scenario) => scenario.group === "C-14").length, 58);
+  assert.equal(cases.filter((scenario) => scenario.group === "C-14").length, 90);
   assert.equal(cases.reduce((total, scenario) => total + scenario.delta, 0), 14);
+  assert.equal(cases.reduce((total, scenario) => total + scenario.baselineDelta, 0), 27);
   assert.equal(cases.filter((scenario) => scenario.bodyPath !== undefined).length, 9);
   assert.ok(cases.filter((scenario) => scenario.group === "C-14").every((scenario) => !/client header bytes/.test(scenario.name)));
 });
@@ -136,4 +137,19 @@ test("header classes pin the exact public header names per route class", () => {
   assert.throws(() => assertHeaderClass(head("HTTP/1.1 200 OK", [...base, "Content-Type", "Content-Length"]), "asset", "x"), /differ/, "asset without Cache-Control");
   assert.throws(() => assertHeaderClass(head("HTTP/1.1 404 Not Found", [...base, "Content-Type", "Content-Length", "Cache-Control"]), "error", "x"), /differ/);
   assert.throws(() => assertHeaderClass(head("HTTP/1.1 200 OK", [...base, "Content-Type", "Content-Length", "Content-Length"]), "json", "x"), /differ/, "duplicate header");
+});
+
+test("only the registered activator 400 may be chunked outside a streamed page", () => {
+  const reply = (status: string, type: string): Buffer => Buffer.from(`HTTP/1.1 ${status}\r\nContent-Type: ${type}\r\n${envoy}Transfer-Encoding: chunked\r\n\r\nf\r\n400 Bad Request\r\n0\r\n\r\n`, "latin1");
+  const scenario = rawCases("127.0.0.1:8098").find((entry) => entry.name === "/api/periods.json: invalid percent-encoding %zz in path");
+  assert.ok(scenario);
+  assert.deepEqual([scenario.status, scenario.baselineStatus, scenario.framing, scenario.headers, scenario.body], [400, 404, "activator", "activator", "400 Bad Request"]);
+  const [response] = parseResponses(reply("400 Bad Request", "text/plain; charset=utf-8"), true, "activator");
+  assert.equal(response.body.toString(), "400 Bad Request");
+  assertHeaderClass(response.headers, "activator", "activator");
+  assert.throws(() => parseResponses(reply("400 Bad Request", "text/plain; charset=utf-8"), true, "length"), /requires Content-Length/);
+  assert.throws(() => parseResponses(reply("404 Not Found", "text/plain; charset=utf-8"), true, "activator"), /requires Content-Length/);
+  assert.throws(() => parseResponses(reply("400 Bad Request", "text/plain"), true, "activator"), /requires Content-Length/);
+  const page = rawCases("127.0.0.1:8098").find((entry) => entry.name === "/m/M001/2026-07.csv: invalid percent-encoding %4 in path");
+  assert.deepEqual([page?.status, page?.framing, page?.headers, page?.body], [404, "length", "error", "not found\n"]);
 });

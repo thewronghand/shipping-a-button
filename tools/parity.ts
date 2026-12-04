@@ -589,6 +589,7 @@ async function main(): Promise<void> {
     const result = await rawSocketCase(base, scenario);
     for (const response of result.responses) assertHeaderClass(response.headers, scenario.headers, scenario.name);
     assert.deepEqual(result.responses.map((response) => response.status), [scenario.status], scenario.name + ": one response then connection close");
+    if (scenario.body !== undefined) assert.equal(result.responses[0].body.toString("latin1"), scenario.body, scenario.name + ": error body");
     if (scenario.delta > 0) {
       assert.equal(createHash("sha256").update(result.responses[0].body).digest("hex"), goldenHashes.split(" ", 1)[0], scenario.name);
       assert.match(result.responses[0].headers, /^connection:\s*close\s*$/im, scenario.name);

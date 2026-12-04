@@ -11,3 +11,5 @@ services/*/.next
 services/*/next-env.d.ts
 services/*/tsconfig.tsbuildinfo
 services/button-worker/dist
+
+**/storybook-static

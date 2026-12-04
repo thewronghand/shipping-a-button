@@ -150,7 +150,6 @@ export async function rawSocketCase(base: string, scenario: RawCase): Promise<{ 
       try {
         const bytes = Buffer.concat(chunks);
         const responses = parseResponses(bytes, true, scenario.framing);
-        for (const response of responses) assertHeaderClass(response.headers, scenario.headers, scenario.name);
         const framedLength = responses.reduce((total, response) => total + response.length, 0);
         if (responses.length === 0 || framedLength !== bytes.length) throw new Error(`Incomplete raw response: ${scenario.name}`);
         resolve({ responses, elapsed: Date.now() - started });

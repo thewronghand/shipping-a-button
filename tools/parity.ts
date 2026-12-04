@@ -190,7 +190,7 @@ export function pageFigures(html: string): PageFigures {
   const button = /(<a class="button"[^>]*>)([\s\S]*?)<\/a>/.exec(page);
   if (button) figures.button = { ...attributes(button[1]), text: text(button[2]) };
   // Counter panel shape: counts and the counted-at clock vary with history;
-  // Chapter 1 renamed the caption's source ("access log" → "event log").
+  // Chapter 1 renamed the caption's source ("access log" -> "event log").
   const counter = first(page, /<div class="counter">([\s\S]*?)<\/div>/);
   if (counter !== undefined) {
     const panel = text(counter);
@@ -345,6 +345,7 @@ async function main(): Promise<void> {
     const framing: Framing = headers === "html" ? "streamed" : "length";
     const { responses } = await rawSocketCase(base, { group: "contract", name, request: Buffer.from(request, "latin1"), status, delta: 0, baselineStatus: status, baselineDelta: 0, framing, headers });
     assert.deepEqual(responses.map((response) => response.status), [status], name);
+    assertHeaderClass(responses[0].headers, headers, name);
     return responses[0];
   };
   for (const version of ["1.1", "1.0"]) {
@@ -431,6 +432,7 @@ async function main(): Promise<void> {
       : scenario.bodyPath.endsWith(".html") ? Buffer.from(await (await fetch(base + scenario.bodyPath, { signal: AbortSignal.timeout(15_000) })).arrayBuffer())
       : await bytes(base + scenario.bodyPath);
     const result = await rawSocketCase(base, scenario);
+    for (const response of result.responses) assertHeaderClass(response.headers, scenario.headers, scenario.name);
     assert.deepEqual(result.responses.map((response) => response.status), [scenario.status], scenario.name + ": one response then connection close");
     if (scenario.delta > 0) {
       assert.equal(createHash("sha256").update(result.responses[0].body).digest("hex"), goldenHashes.split(" ", 1)[0], scenario.name);

@@ -14,8 +14,8 @@ type Context = { merchant_id?: string; period?: string };
 
 // The thin front server in front of Next (Chapter 2 contract shim). It sees the raw
 // request target before Next normalizes anything and applies Chapter 1's
-// allow-list: method → 405, exact path → 404, existence → 404, slash → 301,
-// readiness → 503. Only fully admitted HTML requests reach Next, and every
+// allow-list: method -> 405, exact path -> 404, existence -> 404,
+// slash -> 301, readiness -> 503. Only fully admitted HTML requests reach Next, and every
 // status is decided before a byte of the streamed body is written.
 export function portalFront(
   origins: Origins & { hierarchy: string },

@@ -100,9 +100,11 @@ test("parity fails a CSV or JSON response without Content-Length and accepts a s
   await answering(chunked("text/html; charset=utf-8"), async (base) => {
     assert.deepEqual((await rawSocketCase(base, page)).responses.map((response) => response.body.toString()), ["abc"]);
   });
-  // The same page with one extra header (a Next default leaking) fails.
+  // The same page with one extra header (a Next default leaking) fails the
+  // header check parity applies to every raw response.
   await answering(chunked("text/html; charset=utf-8", "Vary: rsc\r\n"), async (base) => {
-    await assert.rejects(rawSocketCase(base, page), /html response headers/);
+    const [response] = (await rawSocketCase(base, page)).responses;
+    assert.throws(() => assertHeaderClass(response.headers, page.headers, page.name), /html response headers/);
   });
 });
 

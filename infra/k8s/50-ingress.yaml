@@ -43,7 +43,7 @@ spec:
       route:
         - destination: { host: portal-next.acme.svc.cluster.local, port: { number: 8080 } }
 ---
-# The Worker → button hop is mesh-internal. Istio's default sidecar retry
+# The Worker -> button hop is mesh-internal. Istio's default sidecar retry
 # policy would retry it; a press must have exactly one upstream attempt, as
 # at the gateway.
 apiVersion: networking.istio.io/v1

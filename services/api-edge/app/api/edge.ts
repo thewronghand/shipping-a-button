@@ -3,8 +3,8 @@ import { parseJson, stringifyJson } from "@acme/kernel/json";
 
 // Edge-sandbox code: Web APIs only. The kernel's JSON and error modules have
 // no Node built-ins, so the BigInt serializer is the same function Chapter 1
-// used — no port was needed. kernel/src/front.test.ts keeps these modules
-// free of Node built-ins so the edge bundle can keep importing them.
+// used; no port was needed. api-edge/src/edge-imports.test.ts follows these
+// imports transitively and keeps them free of Node built-ins.
 export const origins = {
   hierarchy: process.env.HIERARCHY_URL ?? "http://hierarchy.acme.svc.cluster.local:8080",
   settlement: process.env.SETTLEMENT_URL ?? "http://settlement.acme.svc.cluster.local:8080",

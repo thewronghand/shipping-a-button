@@ -1,4 +1,4 @@
-# 하네스 정본은 voltron-personal이 추적 — 공개 레포에는 올리지 않는다
+# Agent harness files are tracked in a separate private repository, never here
 .claude/
 CLAUDE.md
 AGENTS.md

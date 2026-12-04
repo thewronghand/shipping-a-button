@@ -70,3 +70,20 @@ test("hidden segments must be revealed into a placeholder, and document order co
   const swapped = html.slice(0, summary) + html.slice(daily, html.indexOf("</table>", daily) + 9) + html.slice(summary, daily) + html.slice(html.indexOf("</table>", daily) + 9);
   assert.notDeepEqual(pageFigures(swapped), pageFigures(html));
 });
+
+test("any extra, hidden-only or missing visible text outside the extracted regions fails", () => {
+  for (const path of ["baseline/out/index.html", "baseline/out/m/M001/index.html", "baseline/out/m/M007/2026-08.html"]) {
+    const html = read(path);
+    const reference = pageFigures(html);
+    assert.ok(reference.visible.length > 0, path);
+    // A stray paragraph, anywhere in the body, fails.
+    assert.notDeepEqual(pageFigures(html.replace(/<h1>|<a href/, "<p>Maintenance tonight</p>$&")), reference, path);
+    assert.notDeepEqual(pageFigures(html.replace(/<footer>|$/, "<p>x</p>$&")), reference, path);
+    // Hidden content and the footer text do not count.
+    assert.deepEqual(pageFigures(html.replace(/<h1>|<a href/, '<div hidden=""><p>staged</p></div>$&').replace(/<footer>[^<]*/, "<footer>Chapter 9")), reference, path);
+  }
+  const period = read("baseline/out/m/M007/2026-08.html");
+  // Changed words fail as well.
+  assert.notDeepEqual(pageFigures(period.replace(/(<p class="crumb">[^<]*)/, "$1 extra")), pageFigures(period));
+  assert.notDeepEqual(pageFigures(period.replace("Download settlement statement (CSV)", "Download statement (CSV)")), pageFigures(period));
+});

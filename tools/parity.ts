@@ -56,6 +56,21 @@ function parseValue(text: string): unknown {
   }) as unknown;
 }
 async function jsonValue(url: string): Promise<unknown> { return parseValue((await bytes(url)).toString("utf8")); }
+
+// fetch exposes every received header name (lowercased); it merges repeated
+// names into one, so duplicates are only caught by the raw socket checks.
+function fetchedHeaderClass(response: Response, headerClass: HeaderClass, label: string): void {
+  assertHeaderClass([`HTTP/1.1 ${response.status}`, ...[...response.headers.keys()].map((name) => `${name}: `)].join("\r\n"), headerClass, label);
+}
+// A public JSON body: Content-Length framed, the JSON header set, parsed.
+async function publicJson(url: string): Promise<unknown> {
+  const response = await fetch(url, { signal: AbortSignal.timeout(15_000), redirect: "manual" });
+  assert.equal(response.status, 200, url);
+  fetchedHeaderClass(response, "json", url);
+  const body = Buffer.from(await response.arrayBuffer());
+  assert.equal(response.headers.get("content-length"), String(body.length), url + ": Content-Length framing");
+  return parseValue(body.toString("utf8"));
+}
 function withoutCountedAt(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(withoutCountedAt);
   if (value !== null && typeof value === "object") return Object.fromEntries(Object.entries(value).filter(([key]) => key !== "counted_at").map(([key, entry]) => [key, withoutCountedAt(entry)]));
@@ -145,6 +160,8 @@ export interface PageFigures {
   counter?: string;
   refresh?: string;
   continueLink?: string;
+  // Every visible word of the body in document order (see visibleWords).
+  visible: string[];
 }
 
 const entities: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", middot: "\u00b7", rsaquo: "\u203a", nbsp: "\u00a0" };
@@ -166,9 +183,38 @@ function attributes(tag: string): Record<string, string> {
 }
 function first(html: string, pattern: RegExp): string | undefined { return pattern.exec(html)?.[1]; }
 
+// Removes every <div> carrying a `hidden` attribute, with its content.
+function withoutHidden(html: string): string {
+  let page = html;
+  for (let open = /<div\b[^>]*\bhidden\b[^>]*>/.exec(page); open; open = /<div\b[^>]*\bhidden\b[^>]*>/.exec(page)) {
+    const tags = /<div\b[^>]*>|<\/div>/g;
+    tags.lastIndex = open.index + open[0].length;
+    let depth = 1;
+    let close: RegExpExecArray | null = null;
+    while (depth > 0 && (close = tags.exec(page)) !== null) depth += close[0] === "</div>" ? -1 : 1;
+    if (close === null) throw new Error("Unterminated hidden element");
+    page = page.slice(0, open.index) + page.slice(close.index + close[0].length);
+  }
+  return page;
+}
+
+// The full visible text of a revealed page body, word by word, so that any
+// extra, missing or reordered text fails. Not rendered: <title> (React may
+// place it in the body), <template>, hidden elements and scripts. The agreed
+// exclusions: the footer names the chapter, and the counter panel is compared
+// by its normalized shape (`counter`). Tags separate words; React's comment
+// separators do not.
+function visibleWords(page: string, counter: string | undefined): string[] {
+  let body = /<body\b[^>]*>([\s\S]*)<\/body>/.exec(page)?.[1] ?? page;
+  body = withoutHidden(body.replace(/<footer>[\s\S]*?<\/footer>/g, "").replace(/<title>[\s\S]*?<\/title>/g, "").replace(/<template\b[^>]*>[\s\S]*?<\/template>/g, ""));
+  // The panel's words are compared through `counter`; keep only its position.
+  if (counter !== undefined) body = body.replace(/<div class="counter">[\s\S]*?<\/div>/, " <counter-panel> ");
+  return decode(body.replace(/<!--[\s\S]*?-->/g, "").replace(/<counter-panel>/g, "[counter]").replace(/<[^>]*>/g, " ")).split(/\s+/).filter(Boolean);
+}
+
 export function pageFigures(html: string): PageFigures {
   const page = revealed(html).replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "");
-  const figures: PageFigures = { headings: [], headerRows: [], summary: [], daily: [], merchants: [] };
+  const figures: PageFigures = { headings: [], headerRows: [], summary: [], daily: [], merchants: [], visible: [] };
   const title = first(page, /<title>([\s\S]*?)<\/title>/);
   if (title !== undefined) figures.title = text(title);
   const h1 = first(page, /<h1>([\s\S]*?)<\/h1>/);
@@ -201,6 +247,7 @@ export function pageFigures(html: string): PageFigures {
   if (refresh) figures.refresh = attributes(refresh[0]).content;
   const continueLink = /(<a\b[^>]*>)Continue<\/a>/.exec(page);
   if (continueLink) figures.continueLink = attributes(continueLink[1]).href;
+  figures.visible = visibleWords(page, figures.counter);
   return figures;
 }
 
@@ -312,20 +359,26 @@ async function main(): Promise<void> {
   const paths = await apiPaths();
   assert.equal(paths.length, 111, "Build the full baseline API before parity");
   for (const path of paths) {
-    if (path === "/api/counter.json") { counterShape(await jsonValue(base + path)); continue; }
+    if (path === "/api/counter.json") { counterShape(await publicJson(base + path)); continue; }
     const reference = parseValue(await readFile(new URL("baseline/out" + path, repository), "utf8"));
-    assert.deepEqual(withoutCountedAt(await jsonValue(base + path)), withoutCountedAt(reference), path);
+    assert.deepEqual(withoutCountedAt(await publicJson(base + path)), withoutCountedAt(reference), path);
   }
-  console.log("PASS: 110 FR-5 JSON endpoints equal baseline/out/api; counter JSON matches shape and is checked by deltas below.");
+  console.log("PASS: 110 FR-5 JSON endpoints equal baseline/out/api with Content-Length framing and exactly the JSON header names; counter JSON matches shape and is checked by deltas below.");
 
   const pages = await htmlPaths();
   assert.equal(pages.length, 73, "Build the full baseline HTML before parity");
-  const htmlFigures = async (path: string): Promise<PageFigures> => {
-    const response = await fetch(base + path, { signal: AbortSignal.timeout(15_000), redirect: "manual" });
-    assert.equal(response.status, 200, path);
-    assert.equal(response.headers.get("content-type"), "text/html; charset=utf-8", path);
-    return pageFigures(await response.text());
+  const authority = new URL(base).host;
+  // Pages are read from a raw socket: fetch accepts a chunked body without its
+  // terminating chunk. A truncated page, a missing last chunk or any header
+  // outside the HTML set fails.
+  const htmlPage = async (path: string): Promise<string> => {
+    const { responses } = await rawSocketCase(base, { group: "contract", name: `GET ${path}`, request: Buffer.from(`GET ${path} HTTP/1.1\r\nHost: ${authority}\r\n\r\n`, "latin1"), status: 200, delta: 0, baselineStatus: 200, baselineDelta: 0, framing: "streamed", headers: "html" });
+    assert.deepEqual(responses.map((response) => response.status), [200], path);
+    assertHeaderClass(responses[0].headers, "html", path);
+    assert.match(responses[0].headers, /^content-type:\s*text\/html; charset=utf-8\s*$/im, path);
+    return responses[0].body.toString("utf8");
   };
+  const htmlFigures = async (path: string): Promise<PageFigures> => pageFigures(await htmlPage(path));
   for (const path of pages) {
     const reference = pageFigures(await readFile(new URL("baseline/out" + path, repository), "utf8"));
     assert.deepEqual(await htmlFigures(path), reference, path);
@@ -333,12 +386,11 @@ async function main(): Promise<void> {
   for (const [alias, path] of [["/", "/index.html"], ["/m/M001/", "/m/M001/index.html"], ["/m/M001/2026-07.html?q=x", "/m/M001/2026-07.html"]]) {
     assert.deepEqual(await htmlFigures(alias), pageFigures(await readFile(new URL("baseline/out" + path, repository), "utf8")), alias);
   }
-  console.log(`PASS: ${pages.length} baseline HTML pages and 3 aliases return 200 with equal figures and visible text (D1: extracted, not byte-compared; footer excluded).`);
+  console.log(`PASS: ${pages.length} baseline HTML pages and 3 aliases return complete 200 pages (terminating chunk, </html>) with exactly the HTML header names, equal figures and equal visible text in document order (D1: extracted, not byte-compared; footer excluded, counter by shape).`);
   assert.deepEqual(await rawStatus(base, "/m/M001", "GET", "redirect"), { status: 301, location: "/m/M001/" });
 
   // Exact public header names per route class, read from the wire. A header
   // that a Next, workerd or Envoy default adds later fails here.
-  const authority = new URL(base).host;
   const page = "/m/M001/2026-07.html";
   const pageReference = pageFigures(await readFile(new URL("baseline/out" + page, repository), "utf8"));
   const wire = async (name: string, request: string, status: number, headers: HeaderClass): Promise<RawResponse> => {
@@ -361,7 +413,7 @@ async function main(): Promise<void> {
   for (const path of ["/missing", "/m/M999/2026-07.html", "/m/M999/2026-07.csv", "/api/m/M999/2026-07/summary.json"]) await wire(`404 ${path}`, `GET ${path} HTTP/1.1\r\nHost: ${authority}\r\n\r\n`, 404, "error");
   for (const path of [page, "/m/M001/2026-07.csv", "/api/periods.json"]) await wire(`405 ${path}`, `PUT ${path} HTTP/1.1\r\nHost: ${authority}\r\nContent-Length: 0\r\n\r\n`, 405, "error");
   await wire("400", `GET ${page} HTTP/1.2\r\nHost: ${authority}\r\n\r\n`, 400, "gateway");
-  console.log("PASS: HTML 200 (HTTP/1.1 and 1.0), JSON 200, 301, 404, 405 and 400 carry exactly their class's header names; RSC/Next-Router-Prefetch/If-None-Match still return the HTML page. CSV 200 is checked on every press below.");
+  console.log("PASS: HTML 200 (HTTP/1.1 and 1.0), JSON 200, 301, 404, 405 and 400 carry exactly their class's header names; RSC/Next-Router-Prefetch/If-None-Match still return the HTML page. Every CSV 200 below is checked for the CSV header names and its Content-Length.");
 
   const counter = async (): Promise<Counter> => await jsonValue(base + "/api/counter.json") as Counter;
   const before = await counter();
@@ -381,6 +433,7 @@ async function main(): Promise<void> {
   const download = async (suffix: string): Promise<void> => {
     const response = await fetch(base + statement + suffix, { signal: AbortSignal.timeout(15_000) });
     assert.equal(response.status, 200);
+    fetchedHeaderClass(response, "csv", statement + suffix);
     assert.equal(response.headers.get("content-type"), "text/csv; charset=utf-8");
     assert.equal(response.headers.get("content-disposition"), `attachment; filename="acme-statement-${mid}-2026-07.csv"`);
     assert.equal(response.headers.get("content-length"), String(statementLength), "statement Content-Length framing");
@@ -429,7 +482,7 @@ async function main(): Promise<void> {
     // API bytes must equal an ordinary GET. HTML is compared by its extracted
     // figures and visible text (D1); the prior press delta has settled.
     const reference = scenario.bodyPath === undefined || scenario.bodyPath.endsWith(".csv") ? undefined
-      : scenario.bodyPath.endsWith(".html") ? Buffer.from(await (await fetch(base + scenario.bodyPath, { signal: AbortSignal.timeout(15_000) })).arrayBuffer())
+      : scenario.bodyPath.endsWith(".html") ? Buffer.from(await htmlPage(scenario.bodyPath), "utf8")
       : await bytes(base + scenario.bodyPath);
     const result = await rawSocketCase(base, scenario);
     for (const response of result.responses) assertHeaderClass(response.headers, scenario.headers, scenario.name);

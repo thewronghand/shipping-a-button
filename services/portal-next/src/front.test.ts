@@ -114,6 +114,29 @@ test("405, 404, 301 and 503 are decided before Next renders anything", async () 
   } finally { await f.close(); }
 });
 
+test("headers Next sets after render() resolved are still pinned", async () => {
+  // Next's pipe can keep writing after its handler promise settles.
+  const f = await fixture(async (_request, response) => {
+    setTimeout(() => {
+      response.setHeader("Vary", "rsc");
+      response.setHeader("x-nextjs-cache", "HIT");
+      response.appendHeader("Link", "</x>; rel=preload");
+      response.setHeader("Content-Type", "text/html; charset=utf-8");
+      response.flushHeaders();
+      response.write("<!DOCTYPE html><p>late</p>");
+      response.end("</html>");
+    }, 20);
+  });
+  try {
+    const response = await fetch(f.base + "/m/M001/2026-07.html");
+    assert.equal(response.status, 200);
+    assert.deepEqual([...response.headers.keys()].sort(), ["connection", "content-type", "date", "transfer-encoding"]);
+    assert.equal(await response.text(), "<!DOCTYPE html><p>late</p></html>");
+    await f.drain();
+    assert.equal(f.sent.length, 2);
+  } finally { await f.close(); }
+});
+
 // What the application socket emits when a hole fails. The ingress may
 // reframe it; tools/fault-probe.ts measures that path.
 async function rawExchange(base: string, version: "1.0" | "1.1"): Promise<{ text: string; ending: string }> {

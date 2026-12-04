@@ -51,7 +51,7 @@ Bun installs the packages and runs the scripts (`bun install`, `bun.lock`, `bun 
 | `notFound()` inside a Suspense boundary streams a **200** | Every 404 has to be decided before streaming starts |
 | Two Suspense boundaries resolved in a different order give different bytes for the same page | HTML can no longer be compared byte for byte |
 | `X-Powered-By`, `Vary`, `x-nextjs-*`, `Cache-Control`, `ETag`, `Connection: keep-alive`, chunked API responses, `application/json` without a charset | Response headers have to be pinned |
-| `bun test` passed 7 of 23 test files of the existing suite | Bun runs the scripts; `node --test` runs the tests |
+| `bun test` passed only 7 of 23 on the existing suite (16 failed, 10 errors) | Bun runs the scripts; `node --test` runs the tests |
 | `wrangler dev` adds `CF-Worker` and `Accept-Encoding` upstream; `workerd serve` does not | The cluster runs `workerd serve` (C-09) |
 | A slim image without CA certificates kills workerd at start | The Worker image pins its CA bundle |
 

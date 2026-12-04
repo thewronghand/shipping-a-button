@@ -1,5 +1,0 @@
-{
-  "name": "@acme/portal", "version": "1.0.0", "private": true, "type": "module",
-  "dependencies": { "@acme/kernel": "1.0.0" },
-  "scripts": { "start": "node src/main.ts" }
-}

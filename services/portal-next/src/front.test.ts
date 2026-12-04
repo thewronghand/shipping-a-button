@@ -1,0 +1,141 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { IncomingMessage, Server, ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { connect } from "node:net";
+import { test } from "node:test";
+import { topics } from "@acme/kernel";
+import type { BeaconEvent, Merchant, Topic } from "@acme/kernel";
+import { httpServers, json, writeResponse } from "@acme/kernel/http";
+import { contextHeader, lookup } from "./context.ts";
+import { portalFront } from "./front.ts";
+
+const listen = async (server: Server): Promise<string> => {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+};
+const close = (server: Server): Promise<void> => new Promise((resolve) => server.close(() => resolve()));
+const merchant: Merchant = {
+  merchant_id: "M001", merchant_name: "Shop", agency_id: "A01", agency_name: "Agency",
+  distributor_id: "D01", distributor_name: "Distributor", fee_bp: 150,
+};
+
+async function fixture(render: (request: IncomingMessage, response: ServerResponse) => Promise<void>) {
+  const downstream = createServer((request, response) => {
+    void (async () => {
+      if (request.url === "/internal/merchants") await json(response, [merchant]);
+      else if (request.url === "/internal/m/M001") await json(response, merchant);
+      else if (request.url === "/internal/periods") await json(response, { periods: ["2026-07"] });
+      else await writeResponse(response, 404, "not found\n");
+    })();
+  });
+  const backend = await listen(downstream);
+  const sent: { topic: Topic; event: BeaconEvent; key?: string }[] = [];
+  const state = { available: true };
+  const handler = portalFront({ hierarchy: backend, settlement: backend, counter: backend }, async () => state.available,
+    async (topic, event, key) => { sent.push({ topic, event, key }); }, render);
+  const { application, drain } = httpServers(handler, () => true);
+  const base = await listen(application);
+  return { base, sent, state, drain, close: () => Promise.all([application, downstream].map(close)) };
+}
+
+// Streams like Next: headers it should not leak, chunked body in two parts.
+const streamingNext = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
+  const context = lookup(String(request.headers[contextHeader]));
+  assert.ok(context);
+  response.setHeader("Vary", "rsc");
+  response.setHeader("x-nextjs-stale-time", "300");
+  response.setHeader("Cache-Control", "private, no-store");
+  response.setHeader("Content-Type", "text/html; charset=utf-8");
+  response.flushHeaders();
+  response.write(`<!DOCTYPE html><p>${request.url} ${context.data.type} ${request.headers.rsc ?? "-"}</p>`);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  response.end("</html>");
+};
+
+test("admitted HTML streams through Next with Chapter 1 headers and publishes only after finish", async () => {
+  const f = await fixture(streamingNext);
+  try {
+    for (const [path, internal, type] of [["/", "/", "index"], ["/index.html", "/", "index"], ["/m/M001/", "/m/M001", "merchant"],
+      ["/m/M001/index.html", "/m/M001", "merchant"], ["/m/M001/2026-07.html", "/m/M001/2026-07", "period"], ["/m/M001/2026-07.html?q=x", "/m/M001/2026-07", "period"]]) {
+      const response = await fetch(f.base + path, { headers: { RSC: "1" } });
+      assert.equal(response.status, 200, path);
+      assert.deepEqual([...response.headers.keys()].sort(), ["connection", "content-type", "date", "transfer-encoding"], path);
+      assert.equal(response.headers.get("content-type"), "text/html; charset=utf-8");
+      assert.equal(response.headers.get("connection"), "close");
+      assert.equal(await response.text(), `<!DOCTYPE html><p>${internal} ${type} -</p></html>`, path);
+      await f.drain();
+    }
+    assert.deepEqual(f.sent.map(({ topic, event, key }) => [topic, event.type, event.merchant_id, event.period, key]), [
+      [topics["page-viewed"], "PageViewed", undefined, undefined, undefined],
+      [topics["page-viewed"], "PageViewed", undefined, undefined, undefined],
+      [topics["page-viewed"], "PageViewed", "M001", undefined, "M001"],
+      [topics["page-viewed"], "PageViewed", "M001", undefined, "M001"],
+      ...Array.from({ length: 2 }, () => [
+        [topics["page-viewed"], "PageViewed", "M001", "2026-07", "M001"],
+        [topics["period-selected"], "PeriodSelected", "M001", "2026-07", "M001"],
+      ]).flat(),
+    ]);
+  } finally { await f.close(); }
+});
+
+test("405, 404, 301 and 503 are decided before Next renders anything", async () => {
+  let renders = 0;
+  const f = await fixture(async (request, response) => { renders++; await streamingNext(request, response); });
+  try {
+    for (const [path, method, status] of [
+      ["/m/M001", "GET", 301], ["/m/M999/2026-07.html", "GET", 404], ["/m/M001/2026-13.html", "GET", 404],
+      ["/m/M001/2026-07.html", "HEAD", 405], ["/m/M001/2026-07.html", "POST", 405], ["/missing", "PUT", 405],
+      ["/api/periods.json", "GET", 404], ["/_next/static/chunks/x.js", "GET", 404], ["/m/M001/2026-07.HTML", "GET", 404],
+    ] as const) {
+      const response = await fetch(f.base + path, { method, redirect: "manual" });
+      assert.equal(response.status, status, `${method} ${path}`);
+      if (status === 301) assert.equal(response.headers.get("location"), "/m/M001/");
+      await response.arrayBuffer();
+    }
+    // Raw targets that Next would normalize into a match never reach it.
+    for (const target of ["/m/M001/./2026-07.html", "/m/X/../M001/2026-07.html", "//m/M001/2026-07.html", "/m/M001%2f2026-07.html", "/m/M001/2026-07.html/"]) {
+      const status = await new Promise<string>((resolve, reject) => {
+        const socket = connect(Number(new URL(f.base).port), "127.0.0.1", () => socket.write(`GET ${target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`));
+        let text = "";
+        socket.on("data", (chunk: Buffer) => { text += chunk.toString("latin1"); });
+        socket.on("end", () => resolve(text.slice(9, 12)));
+        socket.on("error", reject);
+      });
+      assert.equal(status, "404", target);
+    }
+    f.state.available = false;
+    assert.equal((await fetch(f.base + "/m/M001/2026-07.html")).status, 503);
+    await f.drain();
+    assert.equal(renders, 0);
+    assert.equal(f.sent.length, 0);
+  } finally { await f.close(); }
+});
+
+test("a hole failure after the head destroys the connection and publishes nothing", async () => {
+  const f = await fixture(async (request, response) => {
+    const context = lookup(String(request.headers[contextHeader]));
+    assert.ok(context);
+    response.setHeader("Content-Type", "text/html; charset=utf-8");
+    response.flushHeaders();
+    response.write("<!DOCTYPE html><p>shell</p>");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    context.abort(new Error("settlement down"));
+  });
+  try {
+    const raw = await new Promise<string>((resolve, reject) => {
+      const socket = connect(Number(new URL(f.base).port), "127.0.0.1", () => socket.write("GET /m/M001/2026-07.html HTTP/1.1\r\nHost: x\r\n\r\n"));
+      let text = "";
+      socket.on("data", (chunk: Buffer) => { text += chunk.toString("latin1"); });
+      socket.on("close", () => resolve(text));
+      socket.on("error", reject);
+    });
+    assert.match(raw, /^HTTP\/1\.1 200 OK\r\n[\s\S]*transfer-encoding: chunked\r\n/i);
+    assert.ok(raw.includes("<p>shell</p>"));
+    assert.ok(!raw.endsWith("0\r\n\r\n"), "the chunked body has no terminating chunk: the client sees a truncated response");
+    await f.drain();
+    assert.equal(f.sent.length, 0);
+  } finally { await f.close(); }
+});

@@ -23,7 +23,7 @@ diagnostics() {
 }
 # >>> transition guard (tools/up-transition.test.ts runs this block)
 # Set while 35-transition.yaml is applied. No exit path (error, explicit exit,
-# SIGINT/SIGTERM) may leave the gateway allowed to call button directly.
+# SIGINT/SIGTERM/SIGHUP) may leave the gateway allowed to call button directly.
 transition_applied=false
 remove_transition() {
   [[ "$transition_applied" == true ]] || return 0
@@ -46,6 +46,7 @@ trap 'failed "$LINENO" "$BASH_COMMAND"' ERR
 trap 'remove_transition' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+trap 'exit 129' HUP
 # <<< transition guard
 
 for tool in perl node bun docker kind kubectl istioctl; do command -v "$tool" >/dev/null; done

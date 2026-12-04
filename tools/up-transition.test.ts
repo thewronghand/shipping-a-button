@@ -48,8 +48,8 @@ test("up.sh removes the transition policy on the route-wait timeout, before diag
   assert.match(result.stderr, /Ingress never received the button-worker route/);
 });
 
-test("up.sh removes the transition policy on SIGINT and SIGTERM", () => {
-  for (const [signal, status] of [["INT", 130], ["TERM", 143]] as const) {
+test("up.sh removes the transition policy on SIGINT, SIGTERM and SIGHUP", () => {
+  for (const [signal, status] of [["INT", 130], ["TERM", 143], ["HUP", 129]] as const) {
     const result = run(`transition_applied=true\nkill -${signal} $$\n:`);
     assert.equal(result.status, status, signal);
     assert.deepEqual(result.log, [deletion], signal);

@@ -7,7 +7,7 @@ S-02 asked for Bun tooling, Node for server-side rendering and Workers in front 
 - Round 1 was deployed with `infra/up.sh` (EXIT=0) and passed cluster parity (190 cases, counter +22).
 - Round 2 was deployed at `f55a58d` (`up.sh` EXIT=0, 83 s) and passed cluster parity (190 cases, counter +22, EXIT=0). Its review passed.
 - Round 3 was deployed at `08855fc` (`up.sh` EXIT=0, 77 s) and passed cluster parity (190 cases, counter +22, EXIT=0). That run included the new checks: complete pages, exact header names and equal visible text in order. Its review passed.
-- Round 4 (the round 3 review fixes) is the current round: committed locally and **not deployed**. No traffic was sent to the cluster for rounds 3 and 4. Round 4's parity changes are verified only by unit tests and against a local fixture-backed portal-next; the `up.sh` exit-path changes only by stubbed bash tests.
+- Round 4 was deployed at `f1ba4b2` (`up.sh` EXIT=0, 75 s; the transition policy was deleted, leaving the AuthorizationPolicies `button-callers`, `counter-callers`, `default-deny`, `hierarchy-callers`, `public-callers` and `settlement-callers`) and passed cluster parity (190 cases, counter +22, EXIT=0), including the hidden-attribute, after-`</body>` and `Accept-Encoding` checks. Its review passed with four LOW findings; the review loop stopped there. SIGHUP handling in `up.sh` was added afterwards (see below); the remaining two are recorded as known limits under Parity.
 
 Header sets and page reveals below were measured through the round 1 ingress. The fault-probe results were measured by the orchestrator through the round 2 ingress. Everything else not marked as a cluster or T1 measurement was measured locally against fixture-backed downstreams.
 
@@ -211,9 +211,9 @@ Every exit path after `35-transition.yaml` is applied removes `chapter-2-transit
 - A failing command: the ERR trap deletes the policy first, then prints diagnostics. A failing command substitution is reported once.
 - The route-wait timeout now fails with `false`, so it goes through the same ERR path.
 - Any other exit, including an explicit `exit`: the EXIT trap deletes it.
-- SIGINT and SIGTERM: they exit with 130 and 143 through the EXIT trap.
+- SIGINT, SIGTERM and SIGHUP (a closed terminal or dropped SSH session): they exit with 130, 143 and 129 through the EXIT trap.
 
-The final gate fails closed. It assigns the `kubectl get` result on its own line, so a failing `get` trips errexit, then fails if the policy is present. `tools/up-transition.test.ts` runs up.sh's own marked blocks with stubbed `kubectl`, `istioctl` and diagnostics. It covers the timeout, both signals, a failing substitution, the successful switch and the gate (policy absent, present, and `get` failing). Mutation checks: removing the EXIT trap together with `false`, removing the signal traps, or removing the single-report guard each fails a test.
+The final gate fails closed. It assigns the `kubectl get` result on its own line, so a failing `get` trips errexit, then fails if the policy is present. `tools/up-transition.test.ts` runs up.sh's own marked blocks with stubbed `kubectl`, `istioctl` and diagnostics. It covers the timeout, the three signals, a failing substitution, the successful switch and the gate (policy absent, present, and `get` failing). Mutation checks: removing the EXIT trap together with `false`, removing the signal traps, or removing the single-report guard each fails a test.
 
 One window remains: Chapter 1's `portal` calls hierarchy, settlement and counter, and `25-authorization.yaml` no longer allows it, from that step until the ingress stops routing pages to it. Old portal pages may answer 502 during a redeploy.
 
@@ -242,6 +242,8 @@ Beyond those regions it compares **every visible word of the body in document or
 
 These sets are checked on every raw case, every raw HTTP/1.0 exchange, every `node:http` status probe and every page in the sweep. They are also checked on each JSON fetch in the 110-endpoint sweep and on each CSV download fetch. `fetch` exposes every received header name but merges repeated names, so duplicates are caught only on the raw paths. A dedicated block also covers HTML 200 over HTTP/1.1 and 1.0, JSON, 301, application 404s on all three backends, 405 on all three backends and Envoy's 400. One more HTML request carries `RSC: 1`, `Next-Router-Prefetch: 1` and `If-None-Match: *`; it must still return 200 with the HTML header set and figures equal to the baseline page. Another carries `Accept-Encoding: gzip, br`. It must return a complete, uncompressed 200 page (no `content-encoding`) with exactly the HTML header names and equal figures and visible text. Chapter 1 never compressed, and neither `compress: false` in Next nor the ingress may start to. The raw HTML cases compare these figures instead of bytes; CSV stays byte-exact (golden hash) and JSON value-exact; every status and press delta is unchanged. Locally, with random 0–150 ms hole delays, 8 fetches of one period page produced 8 different body hashes and identical figures, and all 73 pages matched.
 
+**Known limits (round 4 review, not fixed).** Visible-text comparison starts at `<body>`, so text placed before `<body>` or inside `<head>` (which a parser moves into the body) is not compared, and HTML comments are stripped after hidden elements are removed, so a comment containing a hidden start tag such as `<!--<p hidden>-->` can hide the visible text that follows it. `tools/up-transition.test.ts` prepends its own `set -Eeuo pipefail` instead of reading up.sh's line 2, and the order of `transition_applied=true` before applying `35-transition.yaml` sits outside the tested blocks. These are contrived shapes rather than regressions the current build produces; the review loop was stopped at four LOW findings.
+
 ## Not satisfied literally / open items
 
 1. **Streamed HTML is chunked or close-delimited, not `Content-Length`** (above). Registration is pending the user's decision. Parity accepts that framing only for 200 HTML page responses.
@@ -254,7 +256,6 @@ These sets are checked on every raw case, every raw HTTP/1.0 exchange, every `no
 8. README C-09 now says `workerd serve` (pinned 1.20261202.1) in a pod. `wrangler dev` adds upstream headers that would change what button sees (T1).
 9. **A hole failing before anything was flushed now gets a 200 head first (round 2), not a closed socket.** The direction is pending the user's decision.
 10. Outstanding:
-    - deploying round 4 and running parity: hidden-attribute matching, text after `</body>`, and the `Accept-Encoding` case;
     - the decoded-`payloadBytes` re-probe (item 2);
     - resource and latency measurements;
     - the 200,001-user run.

@@ -1,15 +1,28 @@
 import { connect } from "node:net";
 
+// A status code, or "closed": the peer closes the connection without
+// sending a single response byte (README C-13, half-closed client).
+export type Outcome = number | "closed";
+// The statuses one connection must yield for an outcome, in order.
+export function expectedStatuses(outcome: Outcome): number[] {
+  return outcome === "closed" ? [] : [outcome];
+}
+// Bound for the close a "closed" outcome expects. An idle socket past this is
+// a timeout, never a close.
+export const closeWithinMs = 3_000;
+
 export interface RawCase {
   name: string;
-  group: "contract" | "C-14";
+  group: "contract" | "C-13" | "C-14";
   request: Buffer;
-  status: number;
+  status: Outcome;
   delta: number;
-  baselineStatus: number;
+  baselineStatus: Outcome;
   baselineDelta: number;
   followups?: Buffer[];
   timeout?: boolean;
+  // Half-close the write side (FIN) right after the request, still reading.
+  halfClose?: boolean;
   bodyPath?: string;
   // Exact expected body of a non-200 reply, where it identifies the responder.
   body?: string;
@@ -133,16 +146,23 @@ export async function rawSocketCase(base: string, scenario: RawCase): Promise<{ 
   const url = new URL(base);
   if (url.protocol !== "http:") throw new Error("Raw parity requires a direct HTTP ingress URL");
   return new Promise((resolve, reject) => {
-    const socket = connect({ host: url.hostname, port: Number(url.port || 80) });
+    // allowHalfOpen keeps reading after our FIN; the socket closes once the
+    // peer has ended too.
+    const socket = connect({ host: url.hostname, port: Number(url.port || 80), allowHalfOpen: scenario.halfClose === true });
     const chunks: Buffer[] = [];
     let sent = 0;
     let started = 0;
     let failure: Error | undefined;
-    socket.setTimeout(scenario.timeout ? 8_000 : 15_000, () => {
+    const mayClose = scenario.status === "closed" || scenario.baselineStatus === "closed";
+    socket.setTimeout(scenario.timeout ? 8_000 : mayClose ? closeWithinMs : 15_000, () => {
       failure = new Error(`Raw socket timed out: ${scenario.name}`);
       socket.destroy();
     });
-    socket.once("connect", () => { started = Date.now(); socket.write(scenario.request); });
+    socket.once("connect", () => {
+      started = Date.now();
+      socket.write(scenario.request);
+      if (scenario.halfClose) socket.end();
+    });
     socket.on("data", (chunk: Buffer) => {
       chunks.push(chunk);
       try {
@@ -163,6 +183,9 @@ export async function rawSocketCase(base: string, scenario: RawCase): Promise<{ 
       if (failure) { reject(failure); return; }
       try {
         const bytes = Buffer.concat(chunks);
+        // Zero bytes is a result only where an expectation is "closed"; then
+        // any byte at all must still parse as whole responses or fail here.
+        if (bytes.length === 0 && mayClose) { resolve({ responses: [], elapsed: Date.now() - started }); return; }
         const responses = parseResponses(bytes, true, scenario.framing);
         const framedLength = responses.reduce((total, response) => total + response.length, 0);
         if (responses.length === 0 || framedLength !== bytes.length) throw new Error(`Incomplete raw response: ${scenario.name}`);
@@ -183,10 +206,11 @@ export function rawCases(authority: string): RawCase[] {
     if (head.length > size) throw new Error("Authority exceeds raw header fixture size");
     return bytes(request(target, `X-Pad: ${"x".repeat(size - head.length)}\r\n`));
   };
-  const add = (group: RawCase["group"], name: string, wire: Buffer, status: number, delta: number, baselineStatus = status, baselineDelta = delta): RawCase => {
+  const add = (group: RawCase["group"], name: string, wire: Buffer, status: Outcome, delta: number, baselineStatus = status, baselineDelta = delta): RawCase => {
     // Every 200 here targets one of `paths`; every error is Envoy's own reply.
+    // A "closed" case has no response, so it keeps its route's class.
     const target = paths.find((path) => wire.includes(path)) ?? "";
-    const headers: HeaderClass = status !== 200 ? "gateway" : target.endsWith(".html") ? "html" : target.endsWith(".csv") ? "csv" : "json";
+    const headers: HeaderClass = status !== 200 && status !== "closed" ? "gateway" : target.endsWith(".html") ? "html" : target.endsWith(".csv") ? "csv" : "json";
     const scenario: RawCase = { group, name, request: wire, status, delta, baselineStatus, baselineDelta, framing: headers === "html" ? "streamed" : "length", headers };
     cases.push(scenario);
     return scenario;
@@ -244,5 +268,15 @@ export function rawCases(authority: string): RawCase[] {
   }
   for (const target of ["/missing", csv, "host.example:443"]) add("C-14", `CONNECT ${target}`, bytes(request(target, "", "CONNECT")), target.startsWith("/") ? 400 : 404, 0, 405, 0);
   add("C-14", "OPTIONS * HTTP/1.1", bytes(request("*", "", "OPTIONS")), 404, 0, 405, 0);
+  // README C-13: a complete request followed at once by the client's FIN.
+  // Chapter 0 answers it (a statement still counts); since Chapter 1 the
+  // ingress Envoy has no half-close support and closes without a response.
+  for (const target of paths) {
+    const delta = target === csv ? 1 : 0;
+    for (const version of ["1.0", "1.1"]) {
+      const wire = bytes(`GET ${target} HTTP/${version}\r\n${version === "1.1" ? `Host: ${authority}\r\n` : ""}\r\n`);
+      add("C-13", `${target}: HTTP/${version} request then half-close`, wire, "closed", 0, 200, delta).halfClose = true;
+    }
+  }
   return cases;
 }

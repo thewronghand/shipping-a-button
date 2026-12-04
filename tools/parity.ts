@@ -7,7 +7,7 @@ import { request as httpsRequest } from "node:https";
 import { connect } from "node:net";
 import type { Socket } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
-import { assertHeaderClass, parseResponses, rawCases, rawSocketCase } from "./raw-http.ts";
+import { assertHeaderClass, closeWithinMs, expectedStatuses, parseResponses, rawCases, rawSocketCase } from "./raw-http.ts";
 import type { Framing, HeaderClass, RawResponse } from "./raw-http.ts";
 
 interface Counter { total: number; by_merchant: Record<string, number> }
@@ -601,7 +601,8 @@ async function main(): Promise<void> {
       : await bytes(base + scenario.bodyPath);
     const result = await rawSocketCase(base, scenario);
     for (const response of result.responses) assertHeaderClass(response.headers, scenario.headers, scenario.name);
-    assert.deepEqual(result.responses.map((response) => response.status), [scenario.status], scenario.name + ": one response then connection close");
+    assert.deepEqual(result.responses.map((response) => response.status), expectedStatuses(scenario.status), scenario.name + (scenario.status === "closed" ? ": connection closed without a response byte" : ": one response then connection close"));
+    if (scenario.status === "closed") assert.ok(result.elapsed < closeWithinMs, `${scenario.name}: closed after ${result.elapsed}ms`);
     if (scenario.body !== undefined) assert.equal(result.responses[0].body.toString("latin1"), scenario.body, scenario.name + ": error body");
     if (scenario.delta > 0) {
       assert.equal(createHash("sha256").update(result.responses[0].body).digest("hex"), goldenHashes.split(" ", 1)[0], scenario.name);
@@ -618,7 +619,7 @@ async function main(): Promise<void> {
     await waitForCounter();
     console.log(`CASE ${scenario.group} ${scenario.name}: ${scenario.status}, +${scenario.delta}; Chapter 0 ${scenario.baselineStatus}, +${scenario.baselineDelta}.`);
   }
-  console.log(`PASS: ${additionalCases.length} raw contract/C-14 cases matched their expected statuses and press deltas.`);
+  console.log(`PASS: ${additionalCases.length} raw contract/C-13/C-14 cases matched their expected statuses and press deltas.`);
 
   for (const path of ["/M/M001/2026-07.csv", "/m/m001/2026-07.csv", "/m/M001/2026-07.CSV", "/m/M001/2026-07.csv/", "/m/M999/2026-07.csv", "/m/M001/2026-13.csv", "/m/M001/./2026-07.csv", "/m/M001/../M001/2026-07.csv", "/m//M001/2026-07.csv", "/m%2fM001/2026-07.csv", "/m%2FM001/2026-07.csv", "/m%5cM001/2026-07.csv", "/healthz", "/readyz"]) {
     assert.equal((await rawStatus(base, path)).status, 404, path);

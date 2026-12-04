@@ -292,23 +292,25 @@ function headerValue(head: string, name: string): string | undefined {
 // The HTTP request options preserve raw paths; fetch/URL would normalize dot segments.
 // Every response here is a redirect or an error: Content-Length framed, with
 // the exact header names of its class.
-async function rawStatus(base: string, path: string, method = "GET", headerClass: HeaderClass = "error"): Promise<{ status: number; location?: string }> {
+async function rawStatus(base: string, path: string, method = "GET", headerClass: HeaderClass = "error"): Promise<{ status: number; location?: string; body: string }> {
   const url = new URL(base);
   return new Promise((resolve, reject) => {
     const request = (url.protocol === "https:" ? httpsRequest : httpRequest)({
       hostname: url.hostname, port: url.port, method, path, headers: { Connection: "close" },
     }, (response) => {
-      let length = 0;
-      response.on("data", (chunk: Buffer) => { length += chunk.length; });
+      const chunks: Buffer[] = [];
+      response.on("data", (chunk: Buffer) => { chunks.push(chunk); });
       response.on("end", () => {
         try {
+          const body = Buffer.concat(chunks);
+          const length = body.length;
           const label = `${method} ${path}`;
           const names = response.rawHeaders.filter((_, index) => index % 2 === 0);
           assertHeaderClass([`HTTP/${response.httpVersion} ${response.statusCode}`, ...names.map((name) => `${name}: `)].join("\r\n"), headerClass, label);
           // A HEAD response announces the GET length without a body.
           assert.equal(response.headers["content-length"], method === "HEAD" ? response.headers["content-length"] ?? "missing" : String(length), `${label}: Content-Length framing`);
           assert.equal(response.headers["transfer-encoding"], undefined, `${label}: Content-Length framing`);
-          resolve({ status: response.statusCode ?? 0, location: response.headers.location });
+          resolve({ status: response.statusCode ?? 0, location: response.headers.location, body: body.toString("latin1") });
         } catch (error: unknown) { reject(error); }
       });
       response.on("error", reject);
@@ -434,7 +436,8 @@ async function main(): Promise<void> {
     assert.deepEqual(await htmlFigures(alias), pageFigures(await readFile(new URL("baseline/out" + path, repository), "utf8")), alias);
   }
   console.log(`PASS: ${pages.length} baseline HTML pages and 3 aliases return complete 200 pages (terminating chunk, </html>) with exactly the HTML header names, equal figures and equal visible text in document order (D1: extracted, not byte-compared; footer excluded, counter by shape).`);
-  assert.deepEqual(await rawStatus(base, "/m/M001", "GET", "redirect"), { status: 301, location: "/m/M001/" });
+  const redirect = await rawStatus(base, "/m/M001", "GET", "redirect");
+  assert.deepEqual({ status: redirect.status, location: redirect.location }, { status: 301, location: "/m/M001/" });
 
   // Exact public header names per route class, read from the wire. A header
   // that a Next, workerd or Envoy default adds later fails here.
@@ -477,15 +480,19 @@ async function main(): Promise<void> {
   let unreferenced: string[] = [];
   if (staticDir !== undefined) {
     // The whole allow-list: nothing fetched may be missing from the build, and
-    // every build file is fetched. A file no page or manifest names (Chapter 3:
-    // the chunk of Next's built-in _global-error page) is still served, so it
-    // is fetched and checked like the rest and listed in the PASS line.
+    // every build file is fetched. Exactly one build file is named by no page
+    // and no manifest: the JavaScript chunk of Next's built-in _global-error
+    // page (Chapter 3; only .next/server/app/_global-error* references it, and
+    // --static-dir carries no server directory to check that). It is still
+    // served, so it is fetched and checked like the rest. Any other
+    // unreferenced output is a new, unregistered asset and fails here.
     const files = (await readdir(staticDir, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile())
       .map((entry) => "/_next/static/" + relative(staticDir, join(entry.parentPath, entry.name)).split(sep).join("/"));
     assert.deepEqual(fetched.filter((asset) => !files.includes(asset)), [], "every referenced asset and manifest is a build file");
     unreferenced = files.filter((file) => !fetched.includes(file)).sort();
+    assert.ok(unreferenced.length === 1 && /^\/_next\/static\/chunks\/[^/]+\.js$/.test(unreferenced[0]),
+      `expected exactly one build file that no page or manifest references (the _global-error page chunk under /_next/static/chunks/), got [${unreferenced.join(", ")}]; register any new build output under README C-15 before allowing it`);
     fetched.push(...unreferenced);
-    assert.deepEqual([...fetched].sort(), files.sort(), "fetched assets equal the build's static file list");
   }
   for (const asset of fetched) {
     const response = await wire(`asset ${asset}`, `GET ${asset} HTTP/1.1\r\nHost: ${authority}\r\n\r\n`, 200, "asset");
@@ -616,6 +623,22 @@ async function main(): Promise<void> {
   for (const path of ["/M/M001/2026-07.csv", "/m/m001/2026-07.csv", "/m/M001/2026-07.CSV", "/m/M001/2026-07.csv/", "/m/M999/2026-07.csv", "/m/M001/2026-13.csv", "/m/M001/./2026-07.csv", "/m/M001/../M001/2026-07.csv", "/m//M001/2026-07.csv", "/m%2fM001/2026-07.csv", "/m%2FM001/2026-07.csv", "/m%5cM001/2026-07.csv", "/healthz", "/readyz"]) {
     assert.equal((await rawStatus(base, path)).status, 404, path);
     console.log(`CASE ${path}: +0; not an existing, exactly allow-listed statement path (404).`);
+  }
+  // The same variants of the two JSON routes (Chapter 3 moved /api/ behind the
+  // Knative activator). Chapter 0 answers 404 "not found\n" to each, measured
+  // on the frozen baseline; the press delta is checked by the final counter.
+  const jsonVariants = [
+    "/API/periods.json", "/api/PERIODS.json", "/api/periods.JSON", "/api/periods.json/", "/api/./periods.json", "/./api/periods.json", "/api/../api/periods.json",
+    "//api/periods.json", "/api//periods.json", "/api%2fperiods.json", "/api%2Fperiods.json", "/api%5cperiods.json", "/api/periods%2ejson",
+    "/API/m/M001/2026-07/summary.json", "/api/M/M001/2026-07/summary.json", "/api/m/m001/2026-07/summary.json", "/api/m/M001/2026-07/SUMMARY.json",
+    "/api/m/M001/2026-07/summary.JSON", "/api/m/M001/2026-07/summary.json/", "/api/m/M001/2026-13/summary.json", "/api/m/M001/./2026-07/summary.json",
+    "/api/m/M001/../M001/2026-07/summary.json", "/api/m//M001/2026-07/summary.json", "//api/m/M001/2026-07/summary.json", "/api/m%2fM001/2026-07/summary.json",
+    "/api/m%2FM001/2026-07/summary.json", "/api/m%5cM001/2026-07/summary.json", "/api/m/M001/2026-07%2fsummary.json",
+  ];
+  for (const path of jsonVariants) {
+    const { status, body } = await rawStatus(base, path);
+    assert.deepEqual({ status, body }, { status: 404, body: "not found\n" }, path);
+    console.log(`CASE ${path}: +0; not an exactly allow-listed JSON path (404, as Chapter 0).`);
   }
   for (const extension of ["html", "csv"]) {
     for (const authority of [new URL(base).host, "evil.example"]) {

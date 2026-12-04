@@ -307,4 +307,4 @@ istioctl version --context "$context" --output=json | assert_istio_version proxi
 present=$(k -n acme get authorizationpolicy chapter-2-transition-button --ignore-not-found -o name)
 [[ -z "$present" ]] || { echo 'authorizationpolicy/chapter-2-transition-button is still present' >&2; false; }
 # <<< transition gate
-echo 'Chapter 2 ready: http://127.0.0.1:8098/'
+echo 'Chapter 3 ready: http://127.0.0.1:8098/'

@@ -16,7 +16,7 @@ function streamed(html: string, order: "summary-first" | "daily-first"): string 
     .replace(/<h2>Settlement summary — /, "<h2>Settlement summary — <!-- -->")
     .replace(/pressed <strong>\d+<\/strong>/, "pressed <strong>1,234</strong>")
     .replace("Counted from the access log", "Counted from the event log")
-    .replace(/Chapter 0: [^<]*/, "Chapter 2: Next.js, streaming and an edge runtime.")
+    .replace(/Chapter 0: [^<]*/, "Chapter 3: a design system, WebGPU and a serverless API.")
     .replace(/<meta http-equiv="refresh" content="([^"]*)">/, '<meta http-equiv="refresh" content="$1"/>');
   const segments = tables.map((table, index) => {
     page = page.replace(table, `<!--$?--><template id="B:${index}"></template><!--/$-->`);

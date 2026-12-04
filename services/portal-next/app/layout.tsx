@@ -12,7 +12,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     <html lang="en">
       <body>
         <Suspense fallback={null}>{children}</Suspense>
-        <Footer>Acme Payments merchant portal · fictional data · Chapter 2: Next.js, streaming and an edge runtime.</Footer>
+        <Footer>Acme Payments merchant portal · fictional data · Chapter 3: a design system, WebGPU and a serverless API.</Footer>
       </body>
     </html>
   );

@@ -97,7 +97,9 @@ const actual = ['merchants.csv', 'transactions.csv'].map((file) =>
   `${createHash('sha256').update(readFileSync(`baseline/data/${file}`)).digest('hex')}  data/${file}\n`).join('');
 assert.equal(actual, readFileSync('golden/data.sha256', 'utf8'), 'Generated data differs from golden');
 JS
-(cd services && bun install --frozen-lockfile && bun run test && bun run typecheck)
+# Chapter 3 gates: lint (S-04 no useEffect, S-03 console.log only) and the
+# dependency audit (C-06). Any finding fails the bring-up.
+(cd services && bun install --frozen-lockfile && bun run test && bun run typecheck && bun run lint && bun audit)
 
 # A fresh machine needs only the listed tools and a running Docker daemon.
 cluster_present=false

@@ -427,12 +427,17 @@ async function main(): Promise<void> {
   const control = await wire("HTML page with RSC, Next-Router-Prefetch and If-None-Match", `GET ${page} HTTP/1.1\r\nHost: ${authority}\r\nRSC: 1\r\nNext-Router-Prefetch: 1\r\nIf-None-Match: *\r\n\r\n`, 200, "html");
   assert.match(control.headers, /^content-type:\s*text\/html; charset=utf-8\s*$/im);
   assert.deepEqual(pageFigures(control.body.toString("utf8")), pageReference, "Next control request headers");
+  // Chapter 1 never compressed; neither Next (`compress: false`) nor the
+  // ingress may start to when a client offers it.
+  const offered = await wire("HTML page with Accept-Encoding: gzip, br", `GET ${page} HTTP/1.1\r\nHost: ${authority}\r\nAccept-Encoding: gzip, br\r\n\r\n`, 200, "html");
+  assert.doesNotMatch(offered.headers, /^content-encoding:/im, "uncompressed page");
+  assert.deepEqual(pageFigures(offered.body.toString("utf8")), pageReference, "Accept-Encoding: gzip, br");
   await wire("JSON", `GET /api/periods.json HTTP/1.1\r\nHost: ${authority}\r\n\r\n`, 200, "json");
   await wire("301", `GET /m/M001 HTTP/1.1\r\nHost: ${authority}\r\n\r\n`, 301, "redirect");
   for (const path of ["/missing", "/m/M999/2026-07.html", "/m/M999/2026-07.csv", "/api/m/M999/2026-07/summary.json"]) await wire(`404 ${path}`, `GET ${path} HTTP/1.1\r\nHost: ${authority}\r\n\r\n`, 404, "error");
   for (const path of [page, "/m/M001/2026-07.csv", "/api/periods.json"]) await wire(`405 ${path}`, `PUT ${path} HTTP/1.1\r\nHost: ${authority}\r\nContent-Length: 0\r\n\r\n`, 405, "error");
   await wire("400", `GET ${page} HTTP/1.2\r\nHost: ${authority}\r\n\r\n`, 400, "gateway");
-  console.log("PASS: HTML 200 (HTTP/1.1 and 1.0), JSON 200, 301, 404, 405 and 400 carry exactly their class's header names; RSC/Next-Router-Prefetch/If-None-Match still return the HTML page. Every CSV 200 below is checked for the CSV header names and its Content-Length.");
+  console.log("PASS: HTML 200 (HTTP/1.1 and 1.0), JSON 200, 301, 404, 405 and 400 carry exactly their class's header names; RSC/Next-Router-Prefetch/If-None-Match still return the HTML page; Accept-Encoding: gzip, br still returns it complete and uncompressed. Every CSV 200 below is checked for the CSV header names and its Content-Length.");
 
   const counter = async (): Promise<Counter> => await jsonValue(base + "/api/counter.json") as Counter;
   const before = await counter();

@@ -38,7 +38,12 @@ spec:
         - name: api-edge
           image: acme/api-edge:chapter-2
           imagePullPolicy: Never
-          ports: [{ containerPort: 8080 }]
+          # Knative's CRD has no merge schema: kubectl apply sends the whole
+          # containers list whenever it differs from the live object, and
+          # the webhook then sees an unnamed template change. Spell out the
+          # two values the API server and webhook default (protocol and
+          # successThreshold) so a repeat apply sends nothing.
+          ports: [{ containerPort: 8080, protocol: TCP }]
           resources:
             requests: { cpu: 50m, memory: 128Mi }
             limits: { cpu: 500m, memory: 384Mi }
@@ -48,6 +53,7 @@ spec:
           # period longer, so Chapter 2's is not carried over.
           readinessProbe:
             httpGet: { path: /readyz, port: 8081 }
+            successThreshold: 1
           livenessProbe:
             httpGet: { path: /healthz, port: 8081 }
             periodSeconds: 15

@@ -474,11 +474,17 @@ async function main(): Promise<void> {
   const manifests = buildManifests.map((name) => `/_next/static/${buildId}/${name}`);
   const assetCounter = await jsonValue(base + "/api/counter.json") as Counter;
   const fetched = [...referenced].sort().concat(manifests);
+  let unreferenced: string[] = [];
   if (staticDir !== undefined) {
-    // The whole allow-list: no build file may go unfetched (an unreferenced
-    // chunk, say), and nothing fetched may be missing from the build.
+    // The whole allow-list: nothing fetched may be missing from the build, and
+    // every build file is fetched. A file no page or manifest names (Chapter 3:
+    // the chunk of Next's built-in _global-error page) is still served, so it
+    // is fetched and checked like the rest and listed in the PASS line.
     const files = (await readdir(staticDir, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile())
       .map((entry) => "/_next/static/" + relative(staticDir, join(entry.parentPath, entry.name)).split(sep).join("/"));
+    assert.deepEqual(fetched.filter((asset) => !files.includes(asset)), [], "every referenced asset and manifest is a build file");
+    unreferenced = files.filter((file) => !fetched.includes(file)).sort();
+    fetched.push(...unreferenced);
     assert.deepEqual([...fetched].sort(), files.sort(), "fetched assets equal the build's static file list");
   }
   for (const asset of fetched) {
@@ -515,7 +521,7 @@ async function main(): Promise<void> {
   const afterAssets = await jsonValue(base + "/api/counter.json") as Counter;
   assert.equal(afterAssets.total, assetCounter.total, "client asset block: press delta");
   assert.deepEqual(afterAssets.by_merchant, assetCounter.by_merchant, "client asset block: press delta per merchant");
-  console.log(`PASS: ${referenced.size} client assets referenced by the ${pages.length + 3} pages and the build's ${manifests.length} manifests (build ID ${buildId}) return 200 with exactly the asset header names, Cache-Control: public, max-age=31536000, immutable, the pinned Content-Type and Content-Length equal to the bytes received${staticDir === undefined ? "" : " and to the build file"}; ${staticDir === undefined ? "" : "the fetched set equals the build's static file list; "}${unlisted.length} unlisted /_next paths return 404, POST/HEAD/PUT on an asset return 405, one asset also over HTTP/1.0, and the counter did not move across the block (README C-15).`);
+  console.log(`PASS: ${referenced.size} client assets referenced by the ${pages.length + 3} pages and the build's ${manifests.length} manifests (build ID ${buildId}) return 200 with exactly the asset header names, Cache-Control: public, max-age=31536000, immutable, the pinned Content-Type and Content-Length equal to the bytes received${staticDir === undefined ? "" : " and to the build file"}; ${staticDir === undefined ? "" : `the fetched set equals the build's static file list (${unreferenced.length} build file(s) no page or manifest references, also served: [${unreferenced.join(", ")}]); `}${unlisted.length} unlisted /_next paths return 404, POST/HEAD/PUT on an asset return 405, one asset also over HTTP/1.0, and the counter did not move across the block (README C-15).`);
 
   const counter = async (): Promise<Counter> => await jsonValue(base + "/api/counter.json") as Counter;
   const before = await counter();

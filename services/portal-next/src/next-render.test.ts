@@ -44,7 +44,9 @@ function exchange(base: string, version: "1.0" | "1.1"): Promise<{ text: string;
   });
 }
 
-test("real Next build: a hole failure before the head was committed answers Chapter 1's 502 and publishes nothing", { skip: existsSync(built) ? false : "portal-next is not built (run next build)" }, async () => {
+// The timeout keeps a stuck setup (Next failing to prepare) from holding up
+// `bun run test` and up.sh.
+test("real Next build: a hole failure before the head was committed answers Chapter 1's 502 and publishes nothing", { skip: existsSync(built) ? false : "portal-next is not built (run next build)", timeout: 60_000 }, async () => {
   const downstream = createServer((request, response) => {
     void (async () => {
       const url = request.url ?? "";
@@ -57,23 +59,28 @@ test("real Next build: a hole failure before the head was committed answers Chap
     })();
   });
   const backend = await listen(downstream);
-  const dir = fileURLToPath(new URL("..", import.meta.url));
-  const { config } = JSON.parse(readFileSync(built, "utf8")) as { config: NextConfig };
-  process.env.__NEXT_PRIVATE_STANDALONE_CONFIG = JSON.stringify(config);
-  const next = createRequire(import.meta.url)("next") as typeof import("next").default;
-  const app = next({ dev: false, dir, conf: config });
-  await app.prepare();
-  const render = app.getRequestHandler();
-  const state = { preHead: false };
-  const sent: string[] = [];
-  const handler = portalFront({ hierarchy: backend, settlement: backend, counter: backend }, async () => true,
-    async (topic) => { sent.push(topic); }, (request, response) => {
-      if (state.preHead) lookup(String(request.headers[contextHeader]))?.abort(new Error("injected hole failure"));
-      return render(request, response);
-    }, staticAssets(fileURLToPath(new URL("../.next/static", import.meta.url))));
-  const { application, drain } = httpServers(handler, () => true);
-  const base = await listen(application);
+  let application: Server | undefined;
+  let app: ReturnType<typeof import("next").default> | undefined;
+  let timer: NodeJS.Timeout | undefined;
   try {
+    const dir = fileURLToPath(new URL("..", import.meta.url));
+    const { config } = JSON.parse(readFileSync(built, "utf8")) as { config: NextConfig };
+    process.env.__NEXT_PRIVATE_STANDALONE_CONFIG = JSON.stringify(config);
+    const next = createRequire(import.meta.url)("next") as typeof import("next").default;
+    app = next({ dev: false, dir, conf: config });
+    await app.prepare();
+    const render = app.getRequestHandler();
+    const state = { preHead: false };
+    const sent: string[] = [];
+    const handler = portalFront({ hierarchy: backend, settlement: backend, counter: backend }, async () => true,
+      async (topic) => { sent.push(topic); }, (request, response) => {
+        if (state.preHead) lookup(String(request.headers[contextHeader]))?.abort(new Error("injected hole failure"));
+        return render(request, response);
+      }, staticAssets(fileURLToPath(new URL("../.next/static", import.meta.url))));
+    const servers = httpServers(handler, () => true);
+    application = servers.application;
+    const { drain } = servers;
+    const base = await listen(application);
     // Control: the same handler renders the real page to completion.
     const healthy = await exchange(base, "1.1");
     assert.match(healthy.text, /^HTTP\/1\.1 200 OK\r\n/);
@@ -92,10 +99,11 @@ test("real Next build: a hole failure before the head was committed answers Chap
       assert.equal(body, "bad gateway\n", version);
     }
     // Next's render must settle so a drain is not held up.
-    await Promise.race([drain(), new Promise((_, reject) => setTimeout(() => reject(new Error("handler did not finish")), 5_000))]);
+    await Promise.race([drain(), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("handler did not finish")), 5_000); })]);
     assert.deepEqual(sent, []);
   } finally {
-    await Promise.all([application, downstream].map(close));
-    await app.close();
+    clearTimeout(timer);
+    await Promise.all([application, downstream].filter((server) => server !== undefined).map(close));
+    await app?.close();
   }
 });

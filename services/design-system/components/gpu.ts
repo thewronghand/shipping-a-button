@@ -35,12 +35,21 @@ function cssColor(value: string): [number, number, number, number] {
 // frame was submitted without a validation or out-of-memory error. Any
 // failure rejects (with the device destroyed), and the caller keeps the SVG.
 // The canvas may be hidden: its size is taken from its parent box.
-export async function drawBars(canvas: HTMLCanvasElement, heights: readonly number[]): Promise<GPUDevice> {
+//
+// `signal` is aborted when the caller no longer wants this frame (the canvas
+// was detached, or a newer call took over). It is checked after every await:
+// an aborted call rejects, destroys only the device it requested and, once
+// aborted, never sizes, configures or draws into the canvas, so it cannot
+// race a newer call on the same canvas.
+export async function drawBars(canvas: HTMLCanvasElement, heights: readonly number[], signal: AbortSignal): Promise<GPUDevice> {
+  signal.throwIfAborted();
   if (!("gpu" in navigator) || navigator.gpu === undefined) throw new Error("WebGPU is not available");
   const adapter = await navigator.gpu.requestAdapter();
+  signal.throwIfAborted();
   if (adapter === null) throw new Error("No WebGPU adapter");
   const device = await adapter.requestDevice();
   try {
+    signal.throwIfAborted();
     const box = canvas.parentElement ?? canvas;
     const ratio = window.devicePixelRatio || 1;
     canvas.width = Math.max(1, Math.round(box.clientWidth * ratio));
@@ -87,9 +96,11 @@ export async function drawBars(canvas: HTMLCanvasElement, heights: readonly numb
 
     const validation = await device.popErrorScope();
     const memory = await device.popErrorScope();
+    signal.throwIfAborted();
     if (validation !== null) throw new Error(`WebGPU validation: ${validation.message}`);
     if (memory !== null) throw new Error(`WebGPU memory: ${memory.message}`);
     await device.queue.onSubmittedWorkDone();
+    signal.throwIfAborted();
     return device;
   } catch (error: unknown) {
     device.destroy();

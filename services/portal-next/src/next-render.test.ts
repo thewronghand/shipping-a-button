@@ -65,16 +65,19 @@ const expectedFigures = {
 };
 
 // The daily chart (S-03): server-rendered SVG of integer bars beside the
-// table, no text inside, and a canvas that stays hidden until a WebGPU frame
-// succeeds in the browser. Heights are BigInt shares of the largest payout
-// (2^53 + 1 dominates, so the other two days truncate to 0).
+// table, no text inside, and a canvas with the same role and label that stays
+// hidden until a WebGPU frame succeeds in the browser. Heights are BigInt
+// shares of the largest payout (2^53 + 1 dominates, so the other two days
+// truncate to 0).
 function assertChartContract(html: string): void {
   const chart = /<div class="chart">([\s\S]*?)<\/div>/.exec(html)?.[1];
   assert.ok(chart !== undefined, "chart rendered");
-  assert.match(chart, /^<svg role="img" aria-label="[^"]+" viewBox="0 0 30 160" preserveAspectRatio="none" fill="currentColor">/);
+  const label = /^<svg role="img" aria-label="([^"]+)" viewBox="0 0 30 160" preserveAspectRatio="none" fill="currentColor">/.exec(chart)?.[1];
+  assert.ok(label !== undefined, "labelled SVG first");
   assert.deepEqual([...chart.matchAll(/<rect x="(\d+)" y="(\d+)" width="(\d+)" height="(\d+)"><\/rect>/g)].map((m) => m.slice(1).map(Number)), [[1, 160, 8, 0], [11, 0, 8, 160], [21, 160, 8, 0]]);
   assert.equal(chart.replace(/<[^>]*>/g, ""), "", "no text inside the chart");
-  assert.match(chart, /<canvas hidden=""><\/canvas>$/);
+  // The canvas that replaces the SVG carries the same role and label.
+  assert.ok(chart.endsWith(`<canvas hidden="" role="img" aria-label="${label}"></canvas>`), "hidden, labelled canvas last");
   // Tokens and component styles arrive as one stylesheet of the build.
   assert.match(html, /<link rel="stylesheet" href="\/_next\/static\/chunks\/[\w-]+\.css"/);
 }

@@ -37,7 +37,7 @@ The full design is in the [architecture record](../architecture/chapter-3.md).
 ## 3. How it was verified
 
 - **Defaults first**, as in Chapter 2: Bun's lifecycle-script trust and `bun audit` exit code, WebGPU in headless browsers, and the markup parity reads were measured before any feature was built.
-- `tools/parity.ts` keeps all 190 Chapter 2 cases and adds 66: 28 path variants of the JSON routes, which now pass two Go servers, and 38 raw fixtures registered under C-13 and C-14 (§4.3). It passed on the cluster both with the API revision scaled to zero and with it running: 256 cases, counter +22, EXIT=0, with `--static-dir` from the deployed image.
+- `tools/parity.ts` keeps all 190 Chapter 2 cases and adds 66: 28 path variants of the JSON routes, which now pass two Go servers, and 38 raw fixtures registered under C-13 and C-14 (§4.3). Its final run, against a deployment of `ec35f1c` with the parity tools at that commit (including the content-identified `_global-error` chunk check from `bdcd41d`), passed on the cluster both with the API revision scaled to zero and with it running: 256 cases, counter +22, EXIT=0, with `--static-dir` from the deployed image.
 - The WebGPU path and the SVG fallback were each checked in a browser with a screenshot. The integer scaling and the WebGPU draw (against a fake `navigator.gpu`, including aborted calls) are unit-tested.
 - Two independent reviews, each by a reviewer that had not seen the other.
 
@@ -60,10 +60,10 @@ Implementation was delegated to Claude Opus subagents, as in Chapter 2; each rev
 
 | Round | Verdict | Findings | Principal finding |
 |---|---|---|---|
-| 1 | FAIL | 0 CRITICAL / 1 HIGH / 5 MEDIUM / 7 LOW | **One `eslint-disable` comment switched the lint gate off**, and with it both stakeholder rules. Also: computed and template-literal access, `useInsertionEffect`, non-`.ts` files and `globalThis.console.error()` passed the gate; SECURITY.md said every dependency script was blocked while esbuild's ran; the API reference did not describe the activator or its 400; no path variant reached `/api/`, which now passes two new Go servers; an aborted WebGPU draw could still configure or destroy the canvas. LOW: `target-burst-capacity` unpinned, the controller account's mesh access too broad, parity's final asset comparison always true, the glob override untested, the canvas unlabelled, and four more |
+| 1 | FAIL | 0 CRITICAL / 1 HIGH / 5 MEDIUM / 7 LOW (nine items) | **One `eslint-disable` comment switched the lint gate off**, and with it both stakeholder rules. Also: computed and template-literal access, `useInsertionEffect`, non-`.ts` files and `globalThis.console.error()` passed the gate; SECURITY.md said every dependency script was blocked while esbuild's ran; the API reference did not describe the activator or its 400; no path variant reached `/api/`, which now passes two new Go servers; an aborted WebGPU draw could still configure or destroy the canvas. LOW: `target-burst-capacity` unpinned, the controller account's mesh access too broad, parity's final asset comparison always true, the glob override untested, the canvas unlabelled, and four more: the canvas stretched on resize, the chart height defined twice, an unused kernel export and CONTRIBUTING out of step with the gate |
 | 2 | PASS | 0 CRITICAL / 0 HIGH / 2 MEDIUM / 3 LOW | The gate still passed `import { default as R }`, assignment aliases, `Reflect.get`, `require("react")[…]`, dynamic import, `globalThis["con" + "sole"]` and `node:console`, while CONTRIBUTING claimed it blocked every way. The C-13 half-close result depends on when the FIN arrives. LOW: the unreferenced chunk was not identified, a test depended on a warning's wording, and a timing check was dead code |
 
-Fix round 1 addressed the HIGH finding, all MEDIUM findings and four LOW findings; three LOW findings are open items (§6). Fix round 2 closed the cheap lint forms (`{ default as R }`, the console modules, computed keys on the global object), pinned the remaining forms as passing and rewrote the documentation to say what the gate is: a filter on ordinary spellings, not a barrier. It scoped C-13 to an immediate FIN, identified the `_global-error` chunk by content and fixed the other two LOW findings. Round 2's findings were fixed without a further review.
+Fix round 1 addressed the HIGH finding, all MEDIUM findings and six of the nine LOW items (the reviewer reported them as seven LOW findings); the other three LOW items are open items (§6). Fix round 2 closed the cheap lint forms (`{ default as R }`, the console modules, computed keys on the global object), pinned the remaining forms as passing and rewrote the documentation to say what the gate is: a filter on ordinary spellings, not a barrier. It scoped C-13 to an immediate FIN, identified the `_global-error` chunk by content and fixed the other two LOW findings. Round 2's findings were fixed without a further review.
 
 ### 4.3 Found while deploying and measuring
 
@@ -77,7 +77,7 @@ Fix round 1 addressed the HIGH finding, all MEDIUM findings and four LOW finding
 - **Every repeated `kubectl apply` was a template change.** Knative's CRD has no merge schema, so `apply` resent the container list and the webhook rejected a changed template under an unchanged revision name. The manifest now spells out the two defaulted fields.
 - **The build writes a file nothing references:** the client chunk of Next's built-in `_global-error` page. It is served (the allow-list is the build's file list), and parity identifies it by content.
 - **Cold start:** the first `/api/` request after a scale to zero took a median of 5.62 s (range 5.20–6.81 s, n=5); the revision scales to zero 90–95 s after its last request.
-- **The images carried Storybook's static build.** `COPY services` took `services/design-system/storybook-static/` (6.9 MB, never served) into every measured image, because `infra/up.sh` builds Storybook first and `.dockerignore` did not exclude it. It is now excluded (`**/storybook-static`); the measurements in §8 were taken before the change.
+- **The images carried Storybook's static build.** `COPY services` took `services/design-system/storybook-static/` (6.9 MB, never served) into the six images built from the `runtime` stage (ingest, hierarchy, settlement, button, counter and interactions), because `infra/up.sh` builds Storybook first and `.dockerignore` did not exclude it. It is now excluded (`**/storybook-static`, `e9dff35`): button, settlement, counter, interactions and hierarchy went from 377 MB to 367 MB, ingest from 384 MB to 375 MB, and api-edge, portal-next and button-worker are unchanged. The measurements in §8 were taken before the change.
 
 ## 5. Analysis
 
@@ -85,7 +85,7 @@ Fix round 1 addressed the HIGH finding, all MEDIUM findings and four LOW finding
 
 Chapter 1 concluded that the mesh was a second HTTP implementation. Knative's activator and queue-proxy, written in Go, are a third, and they sit on the API path at every scale: `target-burst-capacity: -1` keeps the activator in front even when a pod is running, because the authorization policies admit only the activator. The same pattern followed. Each proxy had its own opinions (probe replies, a header limit, a URL parser), and each one became a gateway rule, an Envoy patch or a C-14 row. A request to `/api/` now crosses four Envoy listeners and two Go servers before it reaches Chapter 2's front server.
 
-What serverless saves on this laptop is one idle pod; the API takes several seconds to answer after 92 idle seconds. The Knative control plane that does the saving is six more deployments and 16,950 lines of vendored YAML.
+What serverless saves on this laptop is one idle pod; the API takes several seconds to answer after 90–95 idle seconds. The Knative control plane that does the saving is six more deployments and 16,950 lines of vendored YAML.
 
 ### 5.2 `console.log()` costs a stream
 
@@ -130,7 +130,7 @@ None of the projected edges was observed. The unprojected ones were added to the
 
 ## 8. Measurements
 
-Measured on 2026-12-05 at `27d8791`; later commits change only docs, `tools/` and the lint configuration. Methods are in the README §9 footnotes.
+Measured on 2026-12-05 at `27d8791`; later commits change only docs, `tools/`, the lint configuration and `.dockerignore` (image contents only). Methods are in the README §9 footnotes.
 
 | Metric | Chapter 0 | Chapter 1 | Chapter 2 | Chapter 3 |
 |---|---|---|---|---|
@@ -145,7 +145,7 @@ Measured on 2026-12-05 at `27d8791`; later commits change only docs, `tools/` an
 | Configuration lines (YAML) | 1 (0) | 1,015 (1,015) | 1,252 (1,187) | 18,535 (18,470), of which 16,950 vendored Knative |
 | Independent review rounds | 7 | 6 | 6 | 2 |
 
-Knative is most of what Chapter 3 added to the running system: all 6 new pods (api-edge's pod is now a Knative revision's, as it was a Deployment's), all 7 new images and 16,950 of the 17,283 new YAML lines are its control plane and release manifests. Its control plane uses 164 MiB at all times, while scaling api-edge to zero saves about 0.1 GiB, so the cluster uses more memory than Chapter 2 either way (4.55 GiB running, 4.46 GiB at zero, against 3.89 GiB). The cost of scaling to zero falls on the next `/api/` request, which waits a median of 5.62 s instead of about 5 ms; the CSV path does not pass Knative and did not slow down (p50 4.42 ms against 4.54 ms). The npm tree grew from 98 to 464 entries, and 365 of the 366 new entries are ESLint, Storybook and other development tools; the one new runtime package, `random-auth-package`, is never imported. The Storybook static build takes under a second, but its output went into every image until it was excluded after measurement. Build time and the 1,000-user step did not get worse: the cold build was 18 s faster and the load step served the same requests per second with fewer failures, differences this project has not attributed.
+Knative is most of what Chapter 3 added to the running system: all 6 new pods (api-edge's pod is now a Knative revision's, as it was a Deployment's), all 7 new images and 16,950 of the 17,283 new YAML lines are its control plane and release manifests. Its control plane uses 164 MiB at all times, while scaling api-edge to zero saves about 0.1 GiB, so the cluster uses more memory than Chapter 2 either way (4.55 GiB running, 4.46 GiB at zero, against 3.89 GiB). The cost of scaling to zero falls on the next `/api/` request, which waits a median of 5.62 s instead of about 5 ms; the CSV path does not pass Knative and did not slow down (p50 4.42 ms against 4.54 ms). The npm tree grew from 98 to 464 entries, and 365 of the 366 new entries are ESLint, Storybook and other development tools; the one new runtime package, `random-auth-package`, is never imported. The Storybook static build takes under a second, but its output went into the six `runtime`-stage images until it was excluded after measurement. Build time and the 1,000-user step did not get worse: the cold build was 18 s faster and the load step served the same requests per second with fewer failures, differences this project has not attributed.
 
 ## 9. Disposition
 

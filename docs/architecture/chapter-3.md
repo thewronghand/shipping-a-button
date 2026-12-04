@@ -5,10 +5,10 @@ S-03 asked for serverless, a design system, WebGPU, `console.log()` and an authe
 **Status, 2026-12-05.**
 
 - The design system, the chart and the lint and audit gates were merged with the serverless branch (`8585fca`) and deployed with `infra/up.sh`.
-- Round 1 of independent review (`bc7224c..74e12cd`): **FAIL**, 0 CRITICAL / 1 HIGH / 5 MEDIUM / 7 LOW. The HIGH finding: one inline `eslint-disable` comment switched the lint gate off.
-- Fix round 1 addressed the HIGH finding, all five MEDIUM and four of the LOW findings (`0d5fa7e`, `4ec5640`, `479fdf5`, `8979d28`, `c3ca171`). Three LOW findings are recorded as open items below.
+- Round 1 of independent review (`bc7224c..74e12cd`): **FAIL**, 0 CRITICAL / 1 HIGH / 5 MEDIUM / 7 LOW (nine items). The HIGH finding: one inline `eslint-disable` comment switched the lint gate off.
+- Fix round 1 addressed the HIGH finding, all five MEDIUM and six of the nine LOW items (`0d5fa7e`, `4ec5640`, `479fdf5`, `8979d28`, `c3ca171`; the reviewer reported them as seven LOW findings). The other three LOW items are recorded as open items below.
 - Round 2 (`74e12cd..27d8791`, round 1's fixes and the C-13 half-close fixtures): **PASS**, 0 CRITICAL / 0 HIGH / 2 MEDIUM / 3 LOW, fixed in `ac20420`, `8faefe8` and `bdcd41d` without a further review.
-- Cluster parity passed with api-edge scaled to zero (the first `/api/` request a cold start) and with it running: **256 cases, counter +22**, EXIT=0, with `--static-dir` copied out of the deployed portal-next image. Measurements are in README §9.
+- Final cluster parity ran against a deployment of `ec35f1c` with the parity tools at that commit (including the content-identified `_global-error` chunk check from `bdcd41d`), with api-edge scaled to zero (the first `/api/` request a cold start) and with it running: **256 cases, counter +22**, EXIT=0 both times, with `--static-dir` copied out of the deployed portal-next image. Measurements in README §9 remain those taken at `27d8791`; between the two commits services and infrastructure did not change except `.dockerignore`, which changes only image contents.
 
 Binding decisions: planning §9, the 2026-12-04 Chapter 3 row ("as recommended": D1–D6) and the 2026-12-05 C-13 row. Measured defaults: the 2026-12-04 T1 defaults spike recorded in the project's working notes (cited as T1 below).
 
@@ -127,7 +127,7 @@ A workspace package (`services/design-system`): CSS tokens (`styles/tokens.css`,
 
 - **Global CSS, not CSS modules.** Parity extracts figures by matching markup literally: `<h1>`, `<h2>` and `<nav>` without attributes, `<p class="crumb">`, `<div class="counter">`, and `<a class="button" …>` with `class` as the first attribute and exactly `button` as its value (T1). CSS modules rename classes, so the components carry exactly these classes and the styles are global. Each component's comment states which attribute parity reads; adding one is a contract change.
 - **One stylesheet asset.** Chapter 2's inline `<style>` (the kernel's `style` export) is gone; the layout imports `@acme/design-system/styles.css`, which Next emits as one hashed CSS file under `/_next/static/chunks/`. `assets.ts` already pinned `text/css; charset=utf-8`, so it entered the C-15 allow-list without a code change. The kernel's `style` export is now unused (open item 3).
-- **Storybook.** Storybook 10.6.10 with `@storybook/nextjs-vite`, three story files, telemetry disabled. Only the static build (`storybook:build`) is used, as a bring-up gate; it is not deployed to the cluster and no image contains it. Storybook brought the `glob` advisories described under the audit gate.
+- **Storybook.** Storybook 10.6.10 with `@storybook/nextjs-vite`, three story files, telemetry disabled. Only the static build (`storybook:build`) is used, as a bring-up gate; it is not deployed to the cluster, and since `e9dff35` no image contains it (before that, its output was copied unserved into the six `runtime`-stage images; see README §9 ¹⁷). Storybook brought the `glob` advisories described under the audit gate.
 
 ### The daily payout chart (WebGPU)
 
@@ -209,7 +209,7 @@ Two rows were added to C-14 for gateway behaviour unchanged since Chapter 1 and 
 
 **Client assets.** With `--static-dir`, parity fetches every file a page references and the three manifests (10 of the 11), then requires exactly one more build file, which no page or manifest references, under `/_next/static/chunks/`. It identifies that file by content as the `_global-error` chunk (`globalErrorChunk`, `bdcd41d`): a Turbopack chunk containing Next's layout-router invariant whose module IDs are all registered by the chunks the pages reference. Any other unreferenced output fails and must first be registered under C-15. The identified chunk is then fetched and checked like the rest, so all 11 are served 200, because the allow-list is the build's file list. Round 1 review found that the final set comparison had become always true; `479fdf5` fixed it.
 
-**Cold and warm.** Parity passed both with the revision at zero, so that its first `/api/` request is held by the activator through a cold start, and with the revision running.
+**Cold and warm.** The final parity (deployed at `ec35f1c`, tools at that commit) passed both with the revision at zero, so that its first `/api/` request is held by the activator through a cold start, and with the revision running.
 
 ## Run and verify
 
@@ -228,7 +228,7 @@ cd ..
 Parity is invoked as in Chapter 2, with the `chapter-3` image (README §11). Do not run other button traffic during parity. To check the scale to zero before a cold run:
 
 ```sh
-kubectl --context kind-shipping-a-button -n acme get pods -l serving.knative.dev/revision=api-edge-r3   # no pods about 92 s after the last /api/ request
+kubectl --context kind-shipping-a-button -n acme get pods -l serving.knative.dev/revision=api-edge-r3   # no pods 90–95 s after the last /api/ request
 ```
 
 ## Not satisfied literally / open items

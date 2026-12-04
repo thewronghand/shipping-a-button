@@ -96,7 +96,7 @@ spec:
             filter: { name: envoy.filters.network.http_connection_manager }
       patch:
         operation: MERGE
-        value:
+        value: &inbound-envelope
           name: envoy.filters.network.http_connection_manager
           typed_config:
             "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
@@ -116,3 +116,74 @@ spec:
               max_headers_count: 8192
             local_reply_config:
               body_format: { text_format: "request failed\n" }
+    # Chapter 3: a Knative revision Pod (api-edge) receives on queue-proxy's
+    # port 8012, not 8080. Envoy's default of 100 request headers would
+    # otherwise answer 431 where Chapter 0 answers 200.
+    - applyTo: NETWORK_FILTER
+      match:
+        context: SIDECAR_INBOUND
+        listener:
+          portNumber: 8012
+          filterChain:
+            filter: { name: envoy.filters.network.http_connection_manager }
+      patch:
+        operation: MERGE
+        value: *inbound-envelope
+---
+# Chapter 3: the activator sits between the ingress and api-edge. Its sidecar
+# gets the same inbound envelope as the acme workloads (YAML anchors do not
+# cross documents, hence the copy).
+apiVersion: networking.istio.io/v1alpha3
+kind: EnvoyFilter
+metadata:
+  name: chapter-3-activator-envelope
+  namespace: knative-serving
+spec:
+  workloadSelector:
+    labels: { app: activator }
+  configPatches:
+    - applyTo: NETWORK_FILTER
+      match:
+        context: SIDECAR_INBOUND
+        listener:
+          portNumber: 8012
+          filterChain:
+            filter: { name: envoy.filters.network.http_connection_manager }
+      patch:
+        operation: MERGE
+        value:
+          name: envoy.filters.network.http_connection_manager
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+            max_request_headers_kb: 24
+            request_headers_timeout: 5s
+            proxy_100_continue: true
+            early_header_mutation_extensions:
+              - name: envoy.http.early_header_mutation.header_mutation
+                typed_config:
+                  "@type": type.googleapis.com/envoy.extensions.http.early_header_mutation.header_mutation.v3.HeaderMutation
+                  mutations: [{ remove: expect }]
+            http_protocol_options:
+              ignore_http_11_upgrade: [{ safe_regex: { regex: ".*" } }]
+            common_http_protocol_options:
+              max_requests_per_connection: 1
+              max_headers_count: 8192
+            local_reply_config:
+              body_format: { text_format: "request failed\n" }
+    # Unlike every other caller in the mesh, the activator forwards all client
+    # headers, so its own outbound listener re-parses them. Envoy's default
+    # of 100 headers answered 431 there (150 small headers, Chapter 0: 200).
+    - applyTo: NETWORK_FILTER
+      match:
+        context: SIDECAR_OUTBOUND
+        listener:
+          filterChain:
+            filter: { name: envoy.filters.network.http_connection_manager }
+      patch:
+        operation: MERGE
+        value:
+          name: envoy.filters.network.http_connection_manager
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+            common_http_protocol_options:
+              max_headers_count: 8192

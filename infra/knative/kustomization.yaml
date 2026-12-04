@@ -1,0 +1,149 @@
+# Chapter 3 (S-03): Knative Serving with net-istio, so that api-edge can scale
+# to zero. The two release manifests are vendored byte for byte; up.sh checks
+# their SHA-256 against the values below before applying anything:
+#   serving-core-v1.23.1.yaml  63cadf529ca1366453d2c55177e71312c8ce39015303c665f08e774e19453f65
+#     https://github.com/knative/serving/releases/download/knative-v1.23.1/serving-core.yaml
+#   net-istio-v1.23.0.yaml     74fe1afaf2f7ec714f92d085a4211d54fde87bc6c5502538c07d9cf7cf01751e
+#     https://github.com/knative-extensions/net-istio/releases/download/knative-v1.23.0/net-istio.yaml
+# Both match the checksums.txt published with each release. Every image in
+# them is already pinned by digest (gcr.io/knative-releases). Local changes
+# are the patches below; apply with `kubectl apply -k infra/knative`.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - release/serving-core-v1.23.1.yaml
+  - release/net-istio-v1.23.0.yaml
+patches:
+  # Mesh-only mode. The Istio ingress gateway with the Chapter 1 guard stays
+  # the only entry; Knative gets no Gateway of its own on that pod. With both
+  # lists empty net-istio writes only "mesh" VirtualServices and marks
+  # Ingresses ready without probing gateway pods.
+  - patch: |
+      apiVersion: v1
+      kind: ConfigMap
+      metadata: { name: config-istio, namespace: knative-serving }
+      data:
+        external-gateways: "[]"
+        local-gateways: "[]"
+  - patch: |
+      $patch: delete
+      apiVersion: networking.istio.io/v1beta1
+      kind: Gateway
+      metadata: { name: knative-ingress-gateway, namespace: knative-serving }
+  - patch: |
+      $patch: delete
+      apiVersion: networking.istio.io/v1beta1
+      kind: Gateway
+      metadata: { name: knative-local-gateway, namespace: knative-serving }
+  - patch: |
+      $patch: delete
+      apiVersion: v1
+      kind: Service
+      metadata: { name: knative-local-gateway, namespace: istio-system }
+  # net-istio ships PERMISSIVE port exceptions for both webhooks, for meshes
+  # that inject them. Ours are not injected (the API server calls them from
+  # outside the mesh), so the exceptions would only be dormant holes in the
+  # mesh-wide STRICT policy. Drop them.
+  - patch: |
+      $patch: delete
+      apiVersion: security.istio.io/v1beta1
+      kind: PeerAuthentication
+      metadata: { name: webhook, namespace: knative-serving }
+  - patch: |
+      $patch: delete
+      apiVersion: security.istio.io/v1beta1
+      kind: PeerAuthentication
+      metadata: { name: net-istio-webhook, namespace: knative-serving }
+  - patch: |
+      apiVersion: v1
+      kind: ConfigMap
+      metadata: { name: config-network, namespace: knative-serving }
+      data:
+        # STRICT mTLS: the activator and autoscaler reach revision pods via
+        # their private ClusterIP Service (through their sidecars), never by
+        # pod IP, which the mesh would refuse.
+        mesh-compatibility-mode: enabled
+  - patch: |
+      apiVersion: v1
+      kind: ConfigMap
+      metadata: { name: config-deployment, namespace: knative-serving }
+      data:
+        # The local images exist only in the kind node. Knative would resolve
+        # acme/api-edge:<tag> against Docker Hub (index.docker.io); never ask
+        # a public registry about them.
+        registries-skipping-tag-resolving: "kind.local,ko.local,dev.local,index.docker.io"
+        queue-sidecar-cpu-request: "10m"
+        queue-sidecar-cpu-limit: "100m"
+        queue-sidecar-memory-request: "32Mi"
+        queue-sidecar-memory-limit: "128Mi"
+  - patch: |
+      apiVersion: v1
+      kind: ConfigMap
+      metadata: { name: config-features, namespace: knative-serving }
+      data:
+        # Allows api-edge's liveness probe on its probe port 8081, as in
+        # Chapter 2; without it Knative rewrites the port to 8080.
+        multi-container-probing: enabled
+  # The activator receives the ingress traffic and the autoscaler scrapes
+  # queue-proxy metrics. Both talk to STRICT mTLS workloads, so both get a
+  # sidecar. The namespace stays uninjected: the webhooks are called by the
+  # API server, which is outside the mesh.
+  - target: { kind: Deployment, name: "activator|autoscaler", namespace: knative-serving }
+    patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: any }
+      spec:
+        template:
+          metadata:
+            labels:
+              sidecar.istio.io/inject: "true"
+            annotations:
+              sidecar.istio.io/proxyCPU: "10m"
+              sidecar.istio.io/proxyCPULimit: "100m"
+              sidecar.istio.io/proxyMemory: "64Mi"
+              sidecar.istio.io/proxyMemoryLimit: "128Mi"
+  # Laptop sizing: one replica each, small requests (limits unchanged).
+  - patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: activator, namespace: knative-serving }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: activator
+                resources: { requests: { cpu: 30m, memory: 60Mi } }
+  - patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: autoscaler, namespace: knative-serving }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: autoscaler
+                resources: { requests: { cpu: 20m, memory: 64Mi } }
+  - patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: controller, namespace: knative-serving }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: controller
+                resources: { requests: { cpu: 20m, memory: 64Mi } }
+  - patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: webhook, namespace: knative-serving }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: webhook
+                resources: { requests: { cpu: 20m, memory: 64Mi } }
+  - target: { kind: HorizontalPodAutoscaler, name: "activator|webhook", namespace: knative-serving }
+    patch: |
+      - { op: replace, path: /spec/maxReplicas, value: 1 }

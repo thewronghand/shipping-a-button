@@ -1,0 +1,59 @@
+# Chapter 3 (S-03): FR-5 JSON runs serverless, as a Knative Service that
+# scales to zero. Same image, account and probes as Chapter 2's Deployment.
+#
+# The revision has a fixed name because the ingress (50-ingress.yaml) routes
+# /api/ to it by name: the ingress gateway cannot use Knative's mesh-only
+# routes, which apply to sidecars only. Knative rejects a changed template
+# under an unchanged name, so any template change must also rename the
+# revision here and in 50-ingress.yaml. A rebuilt image under the same tag
+# needs no rename: up.sh replaces running revision Pods, and a scale from zero
+# always starts a fresh Pod from the node's current image.
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: api-edge
+  namespace: acme
+  labels:
+    # Reachable only inside the mesh; the Chapter 1 gateway is the only entry.
+    networking.knative.dev/visibility: cluster-local
+spec:
+  template:
+    metadata:
+      name: api-edge-r1
+      labels: { app: api-edge }
+      annotations:
+        autoscaling.knative.dev/min-scale: "0"
+        # Chapter 2 ran one replica; keep that ceiling on the laptop.
+        autoscaling.knative.dev/max-scale: "1"
+        sidecar.istio.io/rewriteAppHTTPProbers: "true"
+        proxy.istio.io/config: '{"holdApplicationUntilProxyStarts":true}'
+        sidecar.istio.io/proxyCPU: "10m"
+        sidecar.istio.io/proxyCPULimit: "100m"
+        sidecar.istio.io/proxyMemory: "64Mi"
+        sidecar.istio.io/proxyMemoryLimit: "128Mi"
+    spec:
+      serviceAccountName: api-edge
+      automountServiceAccountToken: false
+      containers:
+        - name: api-edge
+          image: acme/api-edge:chapter-2
+          imagePullPolicy: Never
+          # Knative's CRD has no merge schema: kubectl apply sends the whole
+          # containers list whenever it differs from the live object, and
+          # the webhook then sees an unnamed template change. Spell out the
+          # two values the API server and webhook default (protocol and
+          # successThreshold) so a repeat apply sends nothing.
+          ports: [{ containerPort: 8080, protocol: TCP }]
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 384Mi }
+          # Run by queue-proxy. No periodSeconds: Knative then probes
+          # aggressively during start, which shortens a cold start. A
+          # Kubernetes startupProbe would hold Pod readiness for up to a
+          # period longer, so Chapter 2's is not carried over.
+          readinessProbe:
+            httpGet: { path: /readyz, port: 8081 }
+            successThreshold: 1
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8081 }
+            periodSeconds: 15

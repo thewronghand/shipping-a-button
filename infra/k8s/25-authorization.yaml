@@ -117,7 +117,8 @@ spec:
         - operation: { ports: ["8080"] }
 ---
 # The gateway's dedicated account is supplied by the pinned Istio profile.
-# Public workloads: portal-next, api-edge, interactions and button-worker.
+# Public workloads: portal-next, interactions and button-worker. Chapter 3:
+# api-edge is no longer public; the ingress reaches it through the activator.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata: { name: public-callers, namespace: acme }
@@ -128,5 +129,62 @@ spec:
   rules:
     - from:
         - source: { principals: [cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account] }
+      to:
+        - operation: { ports: ["8080"] }
+---
+# Chapter 3 (S-03): api-edge is a Knative revision. Its only data port is
+# queue-proxy's 8012, called by the activator (which also probes it there;
+# max-scale 1 keeps the activator in the path, so the ingress never calls the
+# revision directly). The autoscaler (service account `controller`) scrapes
+# queue-proxy metrics on 9090. Both go through the private Service, over mTLS.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: api-edge-callers, namespace: acme }
+spec:
+  selector:
+    matchLabels: { app: api-edge }
+  action: ALLOW
+  rules:
+    - from:
+        - source: { principals: [cluster.local/ns/knative-serving/sa/activator] }
+      to:
+        - operation: { ports: ["8012"] }
+    - from:
+        - source: { principals: [cluster.local/ns/knative-serving/sa/controller] }
+      to:
+        - operation: { ports: ["9090"] }
+---
+# Only the ingress gateway may send requests through the activator. Before
+# scaling a revision to zero the autoscaler (service account `controller`)
+# probes, through the revision's public Service, that the activator answers
+# for it (K-Network-Probe: activator); without this rule it never scales to
+# zero ("PA is not yet backed by activator").
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: activator-callers, namespace: knative-serving }
+spec:
+  selector:
+    matchLabels: { app: activator }
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account
+              - cluster.local/ns/knative-serving/sa/controller
+      to:
+        - operation: { ports: ["8012"] }
+---
+# The activator reports request statistics to the autoscaler's websocket.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: autoscaler-callers, namespace: knative-serving }
+spec:
+  selector:
+    matchLabels: { app: autoscaler }
+  action: ALLOW
+  rules:
+    - from:
+        - source: { principals: [cluster.local/ns/knative-serving/sa/activator] }
       to:
         - operation: { ports: ["8080"] }

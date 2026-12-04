@@ -2,16 +2,9 @@ import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { object } from "./validation.ts";
 import { parseJson, stringifyJson } from "./json.ts";
+import { errorBody, HttpError, upstreamStatus } from "./errors.ts";
 
-export class HttpError extends Error {
-  status: number;
-  constructor(status: number, message: string) { super(message); this.status = status; }
-}
-
-function errorBody(status: number): string {
-  return ({ 400: "bad request", 404: "not found", 405: "GET only", 408: "request timeout", 413: "request too large",
-    500: "internal error", 502: "bad gateway", 503: "unavailable" } as Record<number, string>)[status] ?? "request failed";
-}
+export { errorBody, HttpError, utcTimestamp } from "./errors.ts";
 
 export type Handler = (request: IncomingMessage, response: ServerResponse) => Promise<void>;
 export function requestPath(request: IncomingMessage): string { return (request.url ?? "").split("?", 1)[0]; }
@@ -66,7 +59,7 @@ export async function upstream(base: string, path: string): Promise<Response> {
   catch { throw new HttpError(502, `Unavailable upstream: ${base}`); }
   if (!response.ok) {
     const detail = (await response.text()).trim();
-    throw new HttpError(response.status === 404 ? 404 : response.status === 503 ? 503 : 502, `Upstream ${response.status}: ${detail}`);
+    throw new HttpError(upstreamStatus(response.status), `Upstream ${response.status}: ${detail}`);
   }
   return response;
 }
@@ -152,4 +145,3 @@ export function serve(handler: Handler, ready: () => boolean | Promise<boolean>,
   return application;
 }
 
-export function utcTimestamp(): string { return new Date().toISOString().replace("T", " ").slice(0, 19) + " UTC"; }

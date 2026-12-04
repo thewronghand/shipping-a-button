@@ -6,8 +6,17 @@
   "exports": {
     ".": "./src/index.ts",
     "./http": "./src/http.ts",
-    "./kafka": "./src/kafka.ts"
+    "./kafka": "./src/kafka.ts",
+    "./errors": "./src/errors.ts",
+    "./json": "./src/json.ts",
+    "./routes": "./src/routes.ts",
+    "./presentation": "./src/presentation.ts",
+    "./front": "./src/front.ts"
   },
-  "dependencies": { "kafkajs": "2.2.4" },
-  "scripts": { "test": "node --test src/*.test.ts" }
+  "dependencies": {
+    "kafkajs": "2.2.4"
+  },
+  "scripts": {
+    "test": "node --test src/*.test.ts"
+  }
 }

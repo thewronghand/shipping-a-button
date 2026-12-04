@@ -67,7 +67,7 @@ Fix round 1 addressed the HIGH finding, all MEDIUM findings and four LOW finding
 
 ### 4.3 Found while deploying and measuring
 
-- **The audit gate failed the day Storybook arrived.** Storybook's docgen plugin resolved `glob` 13.0.7 (GHSA-qxr8-q827-836c) and with it `minimatch` 10.2.6 (GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4). The fix, an override to `glob` 14.0.7, is outside the consumer's declared `^13` range, and no image contains Storybook, so the Storybook static build became a bring-up gate of its own.
+- **The audit gate failed the day Storybook arrived.** Storybook's docgen plugin resolved `glob` 13.0.7 (GHSA-qxr8-q827-836c) and with it `minimatch` 10.2.6 (GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4). The fix, an override to `glob` 14.0.7, is outside the consumer's declared `^13` range, and no image ships the Storybook packages (only its static output, unserved, until `e9dff35` excluded it from the build context), so the Storybook static build became a bring-up gate of its own.
 - **Knative's proxies answer some requests themselves.** A request with `K-Network-Probe`, `K-Kubelet-Probe` or a probe `User-Agent` got a Knative probe reply instead of the API's. The gateway now removes those headers on `/api/`.
 - **The activator forwards every client header**, unlike every other caller in the mesh, so its own outbound sidecar re-parsed them: 150 small headers got **431** where Chapter 0 answers 200. Its sidecar needed Chapter 1's header-count limit, on outbound as well as inbound, and so did queue-proxy's port 8012.
 - **Invalid percent-encoding under `/api/` is now a 400.** The activator parses the target with Go's URL parser before api-edge sees it, and answers a chunked `400 Bad Request`; Chapter 0 and pages answer 404. Registered under C-14.

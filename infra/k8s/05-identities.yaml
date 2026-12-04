@@ -31,7 +31,17 @@ metadata: { name: interactions, namespace: acme }
 apiVersion: v1
 kind: ServiceAccount
 automountServiceAccountToken: false
-metadata: { name: portal, namespace: acme }
+metadata: { name: portal-next, namespace: acme }
+---
+apiVersion: v1
+kind: ServiceAccount
+automountServiceAccountToken: false
+metadata: { name: api-edge, namespace: acme }
+---
+apiVersion: v1
+kind: ServiceAccount
+automountServiceAccountToken: false
+metadata: { name: button-worker, namespace: acme }
 ---
 apiVersion: v1
 kind: ServiceAccount

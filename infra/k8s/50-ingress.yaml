@@ -18,12 +18,20 @@ spec:
   hosts: ["*"]
   gateways: [chapter-1]
   http:
+    # Chapter 2: the statement route alone goes to the workerd Worker, which
+    # forwards to button; button still counts the press.
     - name: statements
       match:
         - uri: { regex: '^/m/M[0-9]{3}/[0-9]{4}-[0-9]{2}\.csv$' }
       retries: { attempts: 0 }
       route:
-        - destination: { host: button.acme.svc.cluster.local, port: { number: 8080 } }
+        - destination: { host: button-worker.acme.svc.cluster.local, port: { number: 8080 } }
+    - name: api
+      match:
+        - uri: { prefix: /api/ }
+      retries: { attempts: 0 }
+      route:
+        - destination: { host: api-edge.acme.svc.cluster.local, port: { number: 8080 } }
     - name: beacons
       match:
         - uri: { prefix: /i/ }
@@ -33,4 +41,22 @@ spec:
     - name: portal
       retries: { attempts: 0 }
       route:
-        - destination: { host: portal.acme.svc.cluster.local, port: { number: 8080 } }
+        - destination: { host: portal-next.acme.svc.cluster.local, port: { number: 8080 } }
+---
+# The Worker → button hop is mesh-internal. Istio's default sidecar retry
+# policy would retry it; a press must have exactly one upstream attempt, as
+# at the gateway.
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: button-internal
+  namespace: acme
+spec:
+  hosts: [button.acme.svc.cluster.local]
+  http:
+    - name: button
+      match:
+        - port: 8080
+      retries: { attempts: 0 }
+      route:
+        - destination: { host: button.acme.svc.cluster.local, port: { number: 8080 } }

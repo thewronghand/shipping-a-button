@@ -6,7 +6,8 @@ import { request as httpsRequest } from "node:https";
 import { connect } from "node:net";
 import type { Socket } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
-import { rawCases, rawSocketCase } from "./raw-http.ts";
+import { assertHeaderClass, parseResponses, rawCases, rawSocketCase } from "./raw-http.ts";
+import type { Framing, HeaderClass, RawResponse } from "./raw-http.ts";
 
 interface Counter { total: number; by_merchant: Record<string, number> }
 interface Summary { transactions: number; amount: bigint; fee: bigint; payout: bigint }
@@ -36,10 +37,13 @@ function options(): { base: string; settlement: string; downloads: number } {
   return { base, settlement, downloads };
 }
 
+// CSV and JSON keep Chapter 1's Content-Length framing; only pages stream.
 async function bytes(url: string): Promise<Buffer> {
   const response = await fetch(url, { signal: AbortSignal.timeout(15_000), redirect: "manual" });
   assert.equal(response.status, 200, url + ": " + await (response.status === 200 ? Promise.resolve("") : response.text()));
-  return Buffer.from(await response.arrayBuffer());
+  const body = Buffer.from(await response.arrayBuffer());
+  assert.equal(response.headers.get("content-length"), String(body.length), url + ": Content-Length framing");
+  return body;
 }
 
 function parseValue(text: string): unknown {
@@ -89,10 +93,43 @@ async function htmlPaths(directory = "baseline/out", prefix = ""): Promise<strin
   return paths.sort();
 }
 
+// React streams each Suspense boundary's content in a hidden segment
+// (`<div hidden id="S:n">`) and moves it into its placeholder with $RC
+// (boundary `B:n`) or $RS (segment placeholder `P:n`). Applying those moves
+// gives the document order a browser shows. A segment that is never revealed
+// stays hidden in a browser, and a placeholder that never receives content
+// stays empty; both fail. Scripts are removed.
+export function revealed(html: string): string {
+  const moves = new Map<string, string>();
+  for (const match of html.matchAll(/\$RC\("(B:\d+)","(S:\d+)"\)/g)) moves.set(match[1], match[2]);
+  for (const match of html.matchAll(/\$RS\("(S:\d+)","(P:\d+)"\)/g)) moves.set(match[2], match[1]);
+  let page = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
+  const segments = new Map<string, string>();
+  for (let open = /<div hidden id="(S:\d+)">/.exec(page); open; open = /<div hidden id="(S:\d+)">/.exec(page)) {
+    const tags = /<div\b[^>]*>|<\/div>/g;
+    tags.lastIndex = open.index + open[0].length;
+    let depth = 1;
+    let close: RegExpExecArray | null = null;
+    while (depth > 0 && (close = tags.exec(page)) !== null) depth += close[0] === "</div>" ? -1 : 1;
+    if (close === null) throw new Error(`Unterminated hidden segment ${open[1]}`);
+    segments.set(open[1], page.slice(open.index + open[0].length, close.index));
+    page = page.slice(0, open.index) + page.slice(close.index + close[0].length);
+  }
+  const targets = new Set(moves.values());
+  for (const id of segments.keys()) if (!targets.has(id)) throw new Error(`Hidden segment ${id} is never revealed`);
+  for (let slot = /<template id="([BP]:\d+)"><\/template>/.exec(page); slot; slot = /<template id="([BP]:\d+)"><\/template>/.exec(page)) {
+    const segment = moves.get(slot[1]);
+    const content = segment === undefined ? undefined : segments.get(segment);
+    if (content === undefined) throw new Error(`Placeholder ${slot[1]} never received its content`);
+    page = page.slice(0, slot.index) + content + page.slice(slot.index + slot[0].length);
+  }
+  return page;
+}
+
 // D1 (Chapter 2): streamed HTML resolves Suspense boundaries in a different
 // order per request, so pages are compared by the figures and visible text
-// they render, never by bytes. Each region below is unique on its page, so
-// extraction does not depend on where a boundary's hidden segment landed.
+// they render after the reveals above, never by bytes. Headings, header rows
+// and daily rows keep document order.
 // The footer names the chapter and is excluded, as Chapter 1 already did.
 export interface PageFigures {
   title?: string;
@@ -130,7 +167,7 @@ function attributes(tag: string): Record<string, string> {
 function first(html: string, pattern: RegExp): string | undefined { return pattern.exec(html)?.[1]; }
 
 export function pageFigures(html: string): PageFigures {
-  const page = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "").replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "");
+  const page = revealed(html).replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "");
   const figures: PageFigures = { headings: [], headerRows: [], summary: [], daily: [], merchants: [] };
   const title = first(page, /<title>([\s\S]*?)<\/title>/);
   if (title !== undefined) figures.title = text(title);
@@ -140,7 +177,7 @@ export function pageFigures(html: string): PageFigures {
   if (crumb !== undefined) figures.crumb = text(crumb);
   const nav = first(page, /<nav>([\s\S]*?)<\/nav>/);
   if (nav !== undefined) figures.nav = { text: text(nav), links: [...nav.matchAll(/<a\b[^>]*>/g)].map((tag) => attributes(tag[0]).href ?? "") };
-  figures.headings = [...page.matchAll(/<h2>([\s\S]*?)<\/h2>/g)].map((match) => text(match[1])).sort();
+  figures.headings = [...page.matchAll(/<h2>([\s\S]*?)<\/h2>/g)].map((match) => text(match[1]));
   for (const row of page.matchAll(/<tr>([\s\S]*?)<\/tr>/g)) {
     const cells = [...row[1].matchAll(/<(td|th)\b[^>]*>([\s\S]*?)<\/\1>/g)];
     const values = cells.map((cell) => text(cell[2]));
@@ -150,7 +187,6 @@ export function pageFigures(html: string): PageFigures {
     else if (cells.length === 3) figures.merchants.push([...values, ...[...row[1].matchAll(/<a\b[^>]*>/g)].map((tag) => attributes(tag[0]).href ?? "")]);
     else throw new Error(`Unexpected table row: ${text(row[1])}`);
   }
-  figures.headerRows.sort((a, b) => a.join("\t") < b.join("\t") ? -1 : 1);
   const button = /(<a class="button"[^>]*>)([\s\S]*?)<\/a>/.exec(page);
   if (button) figures.button = { ...attributes(button[1]), text: text(button[2]) };
   // Counter panel shape: counts and the counted-at clock vary with history;
@@ -169,14 +205,27 @@ export function pageFigures(html: string): PageFigures {
 }
 
 // The HTTP request options preserve raw paths; fetch/URL would normalize dot segments.
-async function rawStatus(base: string, path: string, method = "GET"): Promise<{ status: number; location?: string }> {
+// Every response here is a redirect or an error: Content-Length framed, with
+// the exact header names of its class.
+async function rawStatus(base: string, path: string, method = "GET", headerClass: HeaderClass = "error"): Promise<{ status: number; location?: string }> {
   const url = new URL(base);
   return new Promise((resolve, reject) => {
     const request = (url.protocol === "https:" ? httpsRequest : httpRequest)({
       hostname: url.hostname, port: url.port, method, path, headers: { Connection: "close" },
     }, (response) => {
-      response.resume();
-      response.on("end", () => resolve({ status: response.statusCode ?? 0, location: response.headers.location }));
+      let length = 0;
+      response.on("data", (chunk: Buffer) => { length += chunk.length; });
+      response.on("end", () => {
+        try {
+          const label = `${method} ${path}`;
+          const names = response.rawHeaders.filter((_, index) => index % 2 === 0);
+          assertHeaderClass([`HTTP/${response.httpVersion} ${response.statusCode}`, ...names.map((name) => `${name}: `)].join("\r\n"), headerClass, label);
+          // A HEAD response announces the GET length without a body.
+          assert.equal(response.headers["content-length"], method === "HEAD" ? response.headers["content-length"] ?? "missing" : String(length), `${label}: Content-Length framing`);
+          assert.equal(response.headers["transfer-encoding"], undefined, `${label}: Content-Length framing`);
+          resolve({ status: response.statusCode ?? 0, location: response.headers.location });
+        } catch (error: unknown) { reject(error); }
+      });
       response.on("error", reject);
     });
     request.on("error", reject);
@@ -208,7 +257,7 @@ async function reset(socket: Socket): Promise<void> {
 
 // A socket preserves HTTP versions, absent Host and method case. Node's HTTP
 // client would synthesize Host and cannot send a raw HTTP/1.0 request line.
-async function rawExchange(base: string, requestLine: string, withHost: boolean): Promise<{ status: number; body: Buffer }> {
+async function rawExchange(base: string, requestLine: string, withHost: boolean, headerClass: HeaderClass): Promise<RawResponse> {
   const socket = await openSocket(base);
   try {
     return await new Promise((resolve, reject) => {
@@ -217,11 +266,13 @@ async function rawExchange(base: string, requestLine: string, withHost: boolean)
       socket.once("error", reject);
       socket.setTimeout(15_000, () => socket.destroy(new Error(`Raw socket timed out: ${requestLine}`)));
       socket.once("end", () => {
-        const bytes = Buffer.concat(chunks);
-        const boundary = bytes.indexOf("\r\n\r\n");
-        const match = /^HTTP\/1\.[01] (\d{3}) /.exec(bytes.toString("latin1", 0, boundary < 0 ? bytes.length : boundary));
-        if (boundary < 0 || !match) { reject(new Error(`Invalid raw response: ${requestLine}`)); return; }
-        resolve({ status: Number(match[1]), body: bytes.subarray(boundary + 4) });
+        try {
+          const bytes = Buffer.concat(chunks);
+          const responses = parseResponses(bytes, true, headerClass === "html" ? "streamed" : "length");
+          if (responses.length !== 1 || responses[0].length !== bytes.length) throw new Error(`Expected exactly one complete response: ${requestLine}`);
+          assertHeaderClass(responses[0].headers, headerClass, requestLine);
+          resolve(responses[0]);
+        } catch (error: unknown) { reject(error); }
       });
       socket.resume();
       socket.write(`${requestLine}\r\n${withHost ? `Host: ${new URL(base).host}\r\n` : ""}Connection: close\r\n\r\n`);
@@ -236,6 +287,8 @@ async function main(): Promise<void> {
   let hashes = "";
   let summary = "merchant_id\tperiod\ttransactions\tamount\tfee\tpayout\n";
   let statements = 0;
+  // Every pressed download must be Content-Length framed with this length.
+  let statementLength = -1;
   for (const line of goldenHashes.trimEnd().split("\n")) {
     const match = /^([a-f0-9]{64})  m\/(M\d{3})\/(\d{4}-\d{2})\.csv$/.exec(line);
     assert.ok(match, "Malformed golden statement hash");
@@ -245,11 +298,13 @@ async function main(): Promise<void> {
     const actual = createHash("sha256").update(csv).digest("hex");
     assert.equal(actual, hash, `${mid}/${period} CSV`);
     hashes += `${actual}  m/${mid}/${period}.csv\n`;
+    if (mid === "M001" && period === "2026-07") statementLength = csv.length;
     const s = await jsonValue(settlement + path + "/summary") as Summary;
     summary += `${mid}\t${period}\t${s.transactions}\t${s.amount}\t${s.fee}\t${s.payout}\n`;
     statements++;
   }
   assert.equal(statements, 54);
+  assert.ok(statementLength > 0);
   assert.equal(hashes, goldenHashes);
   assert.equal(summary, goldenSummary);
   console.log("PASS: 54 internal statements and summary.tsv are byte-exact; no button was pressed by these checks.");
@@ -279,7 +334,33 @@ async function main(): Promise<void> {
     assert.deepEqual(await htmlFigures(alias), pageFigures(await readFile(new URL("baseline/out" + path, repository), "utf8")), alias);
   }
   console.log(`PASS: ${pages.length} baseline HTML pages and 3 aliases return 200 with equal figures and visible text (D1: extracted, not byte-compared; footer excluded).`);
-  assert.deepEqual(await rawStatus(base, "/m/M001"), { status: 301, location: "/m/M001/" });
+  assert.deepEqual(await rawStatus(base, "/m/M001", "GET", "redirect"), { status: 301, location: "/m/M001/" });
+
+  // Exact public header names per route class, read from the wire. A header
+  // that a Next, workerd or Envoy default adds later fails here.
+  const authority = new URL(base).host;
+  const page = "/m/M001/2026-07.html";
+  const pageReference = pageFigures(await readFile(new URL("baseline/out" + page, repository), "utf8"));
+  const wire = async (name: string, request: string, status: number, headers: HeaderClass): Promise<RawResponse> => {
+    const framing: Framing = headers === "html" ? "streamed" : "length";
+    const { responses } = await rawSocketCase(base, { group: "contract", name, request: Buffer.from(request, "latin1"), status, delta: 0, baselineStatus: status, baselineDelta: 0, framing, headers });
+    assert.deepEqual(responses.map((response) => response.status), [status], name);
+    return responses[0];
+  };
+  for (const version of ["1.1", "1.0"]) {
+    const response = await wire(`HTML page over HTTP/${version}`, `GET ${page} HTTP/${version}\r\nHost: ${authority}\r\n\r\n`, 200, "html");
+    assert.deepEqual(pageFigures(response.body.toString("utf8")), pageReference, `HTTP/${version} ${page}`);
+  }
+  // Next's own request headers must not switch the page to another output.
+  const control = await wire("HTML page with RSC, Next-Router-Prefetch and If-None-Match", `GET ${page} HTTP/1.1\r\nHost: ${authority}\r\nRSC: 1\r\nNext-Router-Prefetch: 1\r\nIf-None-Match: *\r\n\r\n`, 200, "html");
+  assert.match(control.headers, /^content-type:\s*text\/html; charset=utf-8\s*$/im);
+  assert.deepEqual(pageFigures(control.body.toString("utf8")), pageReference, "Next control request headers");
+  await wire("JSON", `GET /api/periods.json HTTP/1.1\r\nHost: ${authority}\r\n\r\n`, 200, "json");
+  await wire("301", `GET /m/M001 HTTP/1.1\r\nHost: ${authority}\r\n\r\n`, 301, "redirect");
+  for (const path of ["/missing", "/m/M999/2026-07.html", "/m/M999/2026-07.csv", "/api/m/M999/2026-07/summary.json"]) await wire(`404 ${path}`, `GET ${path} HTTP/1.1\r\nHost: ${authority}\r\n\r\n`, 404, "error");
+  for (const path of [page, "/m/M001/2026-07.csv", "/api/periods.json"]) await wire(`405 ${path}`, `PUT ${path} HTTP/1.1\r\nHost: ${authority}\r\nContent-Length: 0\r\n\r\n`, 405, "error");
+  await wire("400", `GET ${page} HTTP/1.2\r\nHost: ${authority}\r\n\r\n`, 400, "gateway");
+  console.log("PASS: HTML 200 (HTTP/1.1 and 1.0), JSON 200, 301, 404, 405 and 400 carry exactly their class's header names; RSC/Next-Router-Prefetch/If-None-Match still return the HTML page. CSV 200 is checked on every press below.");
 
   const counter = async (): Promise<Counter> => await jsonValue(base + "/api/counter.json") as Counter;
   const before = await counter();
@@ -301,6 +382,7 @@ async function main(): Promise<void> {
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("content-type"), "text/csv; charset=utf-8");
     assert.equal(response.headers.get("content-disposition"), `attachment; filename="acme-statement-${mid}-2026-07.csv"`);
+    assert.equal(response.headers.get("content-length"), String(statementLength), "statement Content-Length framing");
     assert.equal(createHash("sha256").update(Buffer.from(await response.arrayBuffer())).digest("hex"), goldenHashes.split(" ", 1)[0]);
     expected++;
   };
@@ -316,23 +398,26 @@ async function main(): Promise<void> {
   for (const path of protocolPaths) {
     for (const withHost of [true, false]) {
       const requestLine = `GET ${path} HTTP/1.0`;
-      const result = await rawExchange(base, requestLine, withHost);
+      const result = await rawExchange(base, requestLine, withHost, path === statement ? "csv" : path.endsWith(".html") ? "html" : "json");
       assert.equal(result.status, 200, `${requestLine}; Host=${withHost}`);
       const delta = path === statement ? 1 : 0;
-      if (delta) assert.equal(createHash("sha256").update(result.body).digest("hex"), goldenHashes.split(" ", 1)[0]);
+      if (delta) {
+        assert.equal(createHash("sha256").update(result.body).digest("hex"), goldenHashes.split(" ", 1)[0]);
+        assert.match(result.headers, new RegExp(`^content-length:\\s*${statementLength}\\s*$`, "im"), requestLine);
+      }
       expected += delta;
       console.log(`CASE ${requestLine}, ${withHost ? "with Host" : "without Host"}: 200, +${delta}; baseline HTTP/1.0 behavior.`);
       await waitForCounter();
     }
     const requestLine = `GET ${path} HTTP/1.1`;
-    assert.equal((await rawExchange(base, requestLine, false)).status, 400, `${requestLine}; no Host`);
+    assert.equal((await rawExchange(base, requestLine, false, "gateway")).status, 400, `${requestLine}; no Host`);
     console.log(`CASE ${requestLine}, without Host: 400, +0; README C-13 records Chapter 0's 200, +${path === statement ? 1 : 0}.`);
   }
   for (const method of ["FOO", "get"]) {
     for (const version of ["1.0", "1.1"]) {
       for (const path of [statement, "/missing"]) {
         const requestLine = `${method} ${path} HTTP/${version}`;
-        assert.equal((await rawExchange(base, requestLine, true)).status, 400, requestLine);
+        assert.equal((await rawExchange(base, requestLine, true, "gateway")).status, 400, requestLine);
         console.log(`CASE ${requestLine}, with Host: 400, +0; README C-13 records Chapter 0's 405, +0.`);
       }
     }
@@ -342,12 +427,15 @@ async function main(): Promise<void> {
   for (const scenario of additionalCases) {
     // API bytes must equal an ordinary GET. HTML is compared by its extracted
     // figures and visible text (D1); the prior press delta has settled.
-    const reference = scenario.bodyPath && !scenario.bodyPath.endsWith(".csv") ? await bytes(base + scenario.bodyPath) : undefined;
+    const reference = scenario.bodyPath === undefined || scenario.bodyPath.endsWith(".csv") ? undefined
+      : scenario.bodyPath.endsWith(".html") ? Buffer.from(await (await fetch(base + scenario.bodyPath, { signal: AbortSignal.timeout(15_000) })).arrayBuffer())
+      : await bytes(base + scenario.bodyPath);
     const result = await rawSocketCase(base, scenario);
     assert.deepEqual(result.responses.map((response) => response.status), [scenario.status], scenario.name + ": one response then connection close");
     if (scenario.delta > 0) {
       assert.equal(createHash("sha256").update(result.responses[0].body).digest("hex"), goldenHashes.split(" ", 1)[0], scenario.name);
       assert.match(result.responses[0].headers, /^connection:\s*close\s*$/im, scenario.name);
+      assert.match(result.responses[0].headers, new RegExp(`^content-length:\\s*${statementLength}\\s*$`, "im"), scenario.name);
     }
     if (reference !== undefined) {
       if (scenario.bodyPath?.endsWith(".html")) assert.deepEqual(pageFigures(result.responses[0].body.toString("utf8")), pageFigures(reference.toString("utf8")), scenario.name + ": canonical page figures and visible text");
@@ -368,14 +456,14 @@ async function main(): Promise<void> {
   for (const extension of ["html", "csv"]) {
     for (const authority of [new URL(base).host, "evil.example"]) {
       const target = `http://${authority}/m/M001/2026-07.${extension}`;
-      assert.equal((await rawStatus(base, target)).status, 404, target);
+      assert.equal((await rawStatus(base, target, "GET", "gateway")).status, 404, target);
       console.log(`CASE absolute-form ${target}: 404, +0; ingress HTTP/1 codec leaves a non-relative target for rejection.`);
     }
     const target = `/m/M001/2026-07.${extension}#frag`;
-    assert.equal((await rawStatus(base, target)).status, 400, target);
+    assert.equal((await rawStatus(base, target, "GET", "gateway")).status, 400, target);
     console.log(`CASE fragment ${target}: 400, +0; README C-12 records Chapter 0's 404 versus gateway rejection.`);
     const queryFragment = `/m/M001/2026-07.${extension}?q=x#frag`;
-    assert.equal((await rawStatus(base, queryFragment)).status, 400, queryFragment);
+    assert.equal((await rawStatus(base, queryFragment, "GET", "gateway")).status, 400, queryFragment);
     console.log(`CASE fragment in query ${queryFragment}: 400, +0; README C-12 records Chapter 0's 200 (${extension === "csv" ? "+1 press" : "+0 presses"}).`);
   }
   for (const path of ["/i/page-viewed", "/i/period-selected", "/i/button-hovered", "/i/unknown", "/i/button-pressed", "/i/", "/i/unknown/nested"]) {

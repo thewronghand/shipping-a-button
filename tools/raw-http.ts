@@ -11,6 +11,40 @@ export interface RawCase {
   followups?: Buffer[];
   timeout?: boolean;
   bodyPath?: string;
+  // "streamed" only for a 200 HTML page (D1). Everything else must keep
+  // Chapter 1's Content-Length framing.
+  framing: Framing;
+  headers: HeaderClass;
+}
+
+export type Framing = "length" | "streamed";
+
+// Exact public response header names per route class, as the ingress emits
+// them (measured through Envoy on 2026-12-04). Any header a future Next,
+// workerd or Envoy default adds fails parity.
+export type HeaderClass = "html" | "json" | "csv" | "redirect" | "error" | "gateway";
+const upstream = ["connection", "date", "server", "x-envoy-upstream-service-time"];
+export function expectedHeaderNames(headerClass: HeaderClass, head: string): string[] {
+  const names = {
+    // Streamed pages: chunked to HTTP/1.1, close-delimited to HTTP/1.0.
+    html: [...upstream, "content-type", ...(head.startsWith("HTTP/1.1 ") ? ["transfer-encoding"] : [])],
+    json: [...upstream, "content-type", "content-length"],
+    csv: [...upstream, "content-type", "content-length", "content-disposition"],
+    redirect: [...upstream, "content-type", "content-length", "location"],
+    // Application error bodies (404, 405, 413, 503).
+    error: [...upstream, "content-type", "content-length"],
+    // Replies Envoy generates itself (400, 408, 404 without a route).
+    gateway: ["connection", "content-length", "content-type", "date", "server"],
+  }[headerClass];
+  return names.sort();
+}
+export function headerNames(head: string): string[] {
+  return head.split("\r\n").slice(1).map((line) => line.slice(0, line.indexOf(":")).toLowerCase()).sort();
+}
+export function assertHeaderClass(head: string, headerClass: HeaderClass, label: string): void {
+  const actual = headerNames(head);
+  const expected = expectedHeaderNames(headerClass, head);
+  if (actual.join(",") !== expected.join(",")) throw new Error(`${label}: ${headerClass} response headers [${actual.join(", ")}] differ from [${expected.join(", ")}]`);
 }
 
 // `length` is the number of wire bytes the response occupied (head + framing).
@@ -43,9 +77,10 @@ function chunked(bytes: Buffer, start: number): { body: Buffer; end: number } | 
 }
 
 // Chapter 2 streams HTML (D1): a page arrives chunked to HTTP/1.1 clients and
-// close-delimited to HTTP/1.0 clients. Content-Length framing is unchanged for
-// CSV and JSON. Interim (1xx) responses are never acceptable.
-export function parseResponses(bytes: Buffer, atEof = false): RawResponse[] {
+// close-delimited to HTTP/1.0 clients. Only a `streamed` caller accepts that,
+// and only for a 200 text/html response; CSV, JSON, redirects and every error
+// still require Content-Length. Interim (1xx) responses are never acceptable.
+export function parseResponses(bytes: Buffer, atEof = false, framing: Framing = "length"): RawResponse[] {
   const responses: RawResponse[] = [];
   let position = 0;
   while (position < bytes.length) {
@@ -56,6 +91,8 @@ export function parseResponses(bytes: Buffer, atEof = false): RawResponse[] {
     const length = /^content-length:\s*(\d+)\s*$/im.exec(headers);
     const isChunked = /^transfer-encoding:\s*chunked\s*$/im.test(headers);
     if (!status || status[1].startsWith("1") || (length && isChunked)) throw new Error("Raw parity requires a framed HTTP/1.x response with Content-Length");
+    const streamedPage = framing === "streamed" && status[1] === "200" && /^content-type:\s*text\/html; charset=utf-8\s*$/im.test(headers);
+    if (!length && !streamedPage) throw new Error(`Raw parity requires Content-Length for this response (${headers.split("\r\n", 1)[0]})`);
     let body: Buffer;
     let end: number;
     if (length) {
@@ -97,7 +134,7 @@ export async function rawSocketCase(base: string, scenario: RawCase): Promise<{ 
       try {
         // A sequential keep-alive client attempts its next request only after
         // reading the complete preceding response. Closing must stop the chain.
-        const completed = parseResponses(Buffer.concat(chunks)).length;
+        const completed = parseResponses(Buffer.concat(chunks), false, scenario.framing).length;
         if (scenario.followups && completed > sent && sent < scenario.followups.length && !socket.destroyed) {
           socket.write(scenario.followups[sent++]);
         }
@@ -112,7 +149,8 @@ export async function rawSocketCase(base: string, scenario: RawCase): Promise<{ 
       if (failure) { reject(failure); return; }
       try {
         const bytes = Buffer.concat(chunks);
-        const responses = parseResponses(bytes, true);
+        const responses = parseResponses(bytes, true, scenario.framing);
+        for (const response of responses) assertHeaderClass(response.headers, scenario.headers, scenario.name);
         const framedLength = responses.reduce((total, response) => total + response.length, 0);
         if (responses.length === 0 || framedLength !== bytes.length) throw new Error(`Incomplete raw response: ${scenario.name}`);
         resolve({ responses, elapsed: Date.now() - started });
@@ -133,7 +171,10 @@ export function rawCases(authority: string): RawCase[] {
     return bytes(request(target, `X-Pad: ${"x".repeat(size - head.length)}\r\n`));
   };
   const add = (group: RawCase["group"], name: string, wire: Buffer, status: number, delta: number, baselineStatus = status, baselineDelta = delta): RawCase => {
-    const scenario = { group, name, request: wire, status, delta, baselineStatus, baselineDelta };
+    // Every 200 here targets one of `paths`; every error is Envoy's own reply.
+    const target = paths.find((path) => wire.includes(path)) ?? "";
+    const headers: HeaderClass = status !== 200 ? "gateway" : target.endsWith(".html") ? "html" : target.endsWith(".csv") ? "csv" : "json";
+    const scenario: RawCase = { group, name, request: wire, status, delta, baselineStatus, baselineDelta, framing: headers === "html" ? "streamed" : "length", headers };
     cases.push(scenario);
     return scenario;
   };

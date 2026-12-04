@@ -54,3 +54,19 @@ test("streamed HTML with either boundary order equals the baseline; a changed fi
   assert.notDeepEqual(pageFigures(html.replace('href="../../"', 'href="../"')), pageFigures(html));
   assert.throws(() => pageFigures(html.replace("times in total", "presses in total")), /counter panel/);
 });
+
+test("hidden segments must be revealed into a placeholder, and document order counts", () => {
+  const html = read("baseline/out/m/M007/2026-08.html");
+  const page = streamed(html, "daily-first");
+  assert.throws(() => pageFigures(page.replace(/<script>\$RC\("B:0","S:0"\)<\/script>/, "")), /S:0 is never revealed/);
+  assert.throws(() => pageFigures(page.replace(/<div hidden id="S:1">/, '<div hidden id="S:9">')), /S:9 is never revealed/);
+  assert.throws(() => pageFigures(page.replace('<template id="B:1"></template>', '<template id="B:1"></template><template id="B:7"></template>')), /B:7 never received/);
+  // A segment revealed through $RS into a `P:` placeholder is placed too.
+  const segment = page.replace('<template id="B:1"></template>', '<template id="P:5"></template>').replace('$RC("B:1","S:1")', '$RS("S:1","P:5")');
+  assert.deepEqual(pageFigures(segment), pageFigures(html));
+  // Swapping the two sections changes heading and header-row order.
+  const [summary, daily] = ["<h2>Settlement summary", "<h2>Daily breakdown"].map((heading) => html.indexOf(heading));
+  assert.ok(summary > 0 && daily > summary);
+  const swapped = html.slice(0, summary) + html.slice(daily, html.indexOf("</table>", daily) + 9) + html.slice(summary, daily) + html.slice(html.indexOf("</table>", daily) + 9);
+  assert.notDeepEqual(pageFigures(swapped), pageFigures(html));
+});

@@ -117,7 +117,8 @@ spec:
         - operation: { ports: ["8080"] }
 ---
 # The gateway's dedicated account is supplied by the pinned Istio profile.
-# Public workloads: portal-next, api-edge, interactions and button-worker.
+# Public workloads: portal-next, interactions and button-worker. Chapter 3:
+# api-edge is no longer public; the ingress reaches it through the activator.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata: { name: public-callers, namespace: acme }
@@ -128,5 +129,79 @@ spec:
   rules:
     - from:
         - source: { principals: [cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account] }
+      to:
+        - operation: { ports: ["8080"] }
+---
+# Chapter 3 (S-03): api-edge is a Knative revision. Its only data port is
+# queue-proxy's 8012, called by the activator (which also probes it there;
+# target-burst-capacity -1 in 45-api-edge.yaml keeps the activator in the
+# path, so the ingress never calls the revision directly). The autoscaler
+# (service account `controller`) scrapes queue-proxy metrics on 9090: a GET of
+# /metrics and nothing else (Knative Serving 1.23.1,
+# pkg/autoscaler/metrics/stats_scraper.go). Both go through the private
+# Service, over mTLS.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: api-edge-callers, namespace: acme }
+spec:
+  selector:
+    matchLabels: { app: api-edge }
+  action: ALLOW
+  rules:
+    - from:
+        - source: { principals: [cluster.local/ns/knative-serving/sa/activator] }
+      to:
+        - operation: { ports: ["8012"] }
+    - from:
+        - source: { principals: [cluster.local/ns/knative-serving/sa/controller] }
+      to:
+        - operation: { ports: ["9090"], methods: [GET], paths: [/metrics] }
+---
+# Only the ingress gateway may send requests through the activator. Before
+# scaling a revision to zero the autoscaler (service account `controller`)
+# probes, through the revision's public Service, that the activator answers
+# for it; without the second rule it never scales to zero ("PA is not yet
+# backed by activator"). That probe is all the autoscaler sends here
+# (Knative Serving 1.23.1, pkg/reconciler/autoscaling/kpa/scaler.go): a GET
+# with K-Network-Probe: activator and User-Agent: Knative-Autoscaling-Probe.
+# The activator answers every request carrying a K-Network-Probe header
+# itself (activator ProbeHandler: 200 "activator" for this value) and never
+# forwards it to a revision, so the rule admits only requests that cannot
+# reach api-edge. It does not match the path: the probe URL is built as
+# "http://<host>:80/" + "/healthz", so the request line says //healthz, and
+# with path normalization NONE (infra/istio.yaml) an exact /healthz would
+# deny it. The ingress strips K-Network-Probe (50-ingress.yaml), so its own
+# requests are never probes.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: activator-callers, namespace: knative-serving }
+spec:
+  selector:
+    matchLabels: { app: activator }
+  action: ALLOW
+  rules:
+    - from:
+        - source: { principals: [cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account] }
+      to:
+        - operation: { ports: ["8012"] }
+    - from:
+        - source: { principals: [cluster.local/ns/knative-serving/sa/controller] }
+      to:
+        - operation: { ports: ["8012"], methods: [GET] }
+      when:
+        - key: request.headers[K-Network-Probe]
+          values: [activator]
+---
+# The activator reports request statistics to the autoscaler's websocket.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: autoscaler-callers, namespace: knative-serving }
+spec:
+  selector:
+    matchLabels: { app: autoscaler }
+  action: ALLOW
+  rules:
+    - from:
+        - source: { principals: [cluster.local/ns/knative-serving/sa/activator] }
       to:
         - operation: { ports: ["8080"] }

@@ -60,7 +60,7 @@ test("upstream 503 stays 503 and carries its plain-text error body", async () =>
 });
 
 test("public errors use generic bodies while preserving internal details in logs", async (context) => {
-  const logs = context.mock.method(console, "error", () => {});
+  const logs = context.mock.method(console, "log", () => {});
   const errors = [new HttpError(404, "Upstream 404: private graph contents"), new HttpError(502, "Unavailable upstream: http://settlement.acme.svc.cluster.local:8080"), new Error("Graph disagreement: private projection JSON")];
   const { application } = httpServers(async () => { throw errors.shift(); }, () => true);
   const base = await listen(application);
@@ -122,10 +122,13 @@ test("SIGTERM begins publication cancellation before draining a handler that alr
   `], { env: { ...process.env, PORT: "0", PROBE_PORT: "0" }, stdio: ["ignore", "pipe", "pipe"] });
   let errors = "";
   child.stderr.on("data", (chunk: Buffer) => { errors += chunk.toString(); });
+  // The port is the first stdout line; S-03 sends the loss report there too.
+  let output = "";
+  child.stdout.on("data", (chunk: Buffer) => { output += chunk.toString(); });
   const exited = once(child, "exit");
   try {
-    const [output] = await once(child.stdout, "data") as [Buffer];
-    const port = Number(output.toString().trim());
+    await once(child.stdout, "data");
+    const port = Number(output.split("\n")[0].trim());
     assert.ok(port > 0);
     const response = await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(2_000) });
     assert.equal(response.status, 200);
@@ -134,7 +137,7 @@ test("SIGTERM begins publication cancellation before draining a handler that alr
     const [code, signal] = await exited;
     assert.equal(code, 0, errors);
     assert.equal(signal, null);
-    assert.match(errors, /Lost event acknowledgement at shutdown/);
-    assert.match(errors, /lost-after-200/);
+    assert.match(output, /Lost event acknowledgement at shutdown/);
+    assert.match(output, /lost-after-200/);
   } finally { if (child.exitCode === null) child.kill("SIGKILL"); }
 });

@@ -68,16 +68,19 @@ assert_istio_version() {
       }
     }
     if (process.argv[1] === "proxies") {
-      assert.ok(Array.isArray(version.dataPlaneVersion) && version.dataPlaneVersion.length >= 12, "Expected ingress, three store and eight application proxies");
+      assert.ok(Array.isArray(version.dataPlaneVersion) && version.dataPlaneVersion.length >= 13, "Expected ingress, three store, seven application and two Knative proxies");
       for (const proxy of version.dataPlaneVersion) {
         assert.ok(supported(proxy.IstioVersion), `Proxy ${proxy.ID} must be exactly 1.31.2`);
       }
       const ids = version.dataPlaneVersion.map((proxy) => proxy.ID);
       // The Chapter 1 portal was removed; a leftover proxy means a stale pod.
       assert.ok(!ids.some((id) => /^portal-(?!next-).*\.acme$/.test(id)), "Chapter 1 portal proxy still present");
+      // Chapter 3: api-edge is a Knative revision that may be scaled to zero,
+      // so its proxy is optional. A Chapter 2 Deployment pod is stale.
+      assert.ok(!ids.some((id) => /^api-edge-[a-z0-9]+-[a-z0-9]+\.acme$/.test(id)), "Chapter 2 api-edge proxy still present");
       for (const store of ["kafka", "neo4j", "dgraph"]) assert.ok(ids.includes(`${store}-0.acme-data`), `Missing ${store} proxy`);
-      for (const service of ["hierarchy", "settlement", "button", "counter", "interactions", "portal-next", "api-edge", "button-worker", "istio-ingressgateway"]) {
-        const namespace = service === "istio-ingressgateway" ? "istio-system" : "acme";
+      for (const service of ["hierarchy", "settlement", "button", "counter", "interactions", "portal-next", "button-worker", "istio-ingressgateway", "activator", "autoscaler"]) {
+        const namespace = service === "istio-ingressgateway" ? "istio-system" : ["activator", "autoscaler"].includes(service) ? "knative-serving" : "acme";
         // Exactly <deployment>-<replicaset hash>-<pod suffix>: button- must not
         // be satisfied by a button-worker pod.
         const pod = new RegExp(`^${service}-[a-z0-9]+-[a-z0-9]+\\.${namespace}$`);
@@ -97,7 +100,12 @@ const actual = ['merchants.csv', 'transactions.csv'].map((file) =>
   `${createHash('sha256').update(readFileSync(`baseline/data/${file}`)).digest('hex')}  data/${file}\n`).join('');
 assert.equal(actual, readFileSync('golden/data.sha256', 'utf8'), 'Generated data differs from golden');
 JS
-(cd services && bun install --frozen-lockfile && bun run test && bun run typecheck)
+# Chapter 3 gates: lint (S-04 no useEffect, S-03 console.log only), the
+# dependency audit (C-06) and the Storybook static build. No image builds
+# Storybook, and its glob is overridden outside the consumer's declared range
+# (SECURITY.md 2.3), so this build is what proves the override still works.
+# Any finding fails the bring-up.
+(cd services && bun install --frozen-lockfile && bun run test && bun run typecheck && bun run lint && bun audit && bun run --cwd design-system storybook:build)
 
 # A fresh machine needs only the listed tools and a running Docker daemon.
 cluster_present=false
@@ -127,6 +135,31 @@ for deployment in istiod istio-ingressgateway; do
   k -n istio-system rollout status "deployment/$deployment" --timeout=300s
 done
 
+# >>> Chapter 3: Knative Serving (S-03)
+# Vendored release manifests, checked byte for byte before use (pins in
+# infra/knative/kustomization.yaml). CRDs first: the main manifest also
+# creates custom resources (Image, Certificate) of those kinds.
+node --input-type=module <<'JS'
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+const pins = {
+  'serving-crds-v1.23.1.yaml': 'cdb7286867246f488cad8c28b523fff74aab0a94726969a908efb26dfd184988',
+  'serving-core-v1.23.1.yaml': '63cadf529ca1366453d2c55177e71312c8ce39015303c665f08e774e19453f65',
+  'net-istio-v1.23.0.yaml': '74fe1afaf2f7ec714f92d085a4211d54fde87bc6c5502538c07d9cf7cf01751e',
+};
+for (const [file, digest] of Object.entries(pins)) {
+  assert.equal(createHash('sha256').update(readFileSync(`infra/knative/release/${file}`)).digest('hex'), digest, `${file} differs from its release`);
+}
+JS
+k apply -f infra/knative/release/serving-crds-v1.23.1.yaml
+k wait --for=condition=Established crd -l knative.dev/crd-install=true --timeout=60s
+k apply -k infra/knative
+for deployment in controller webhook autoscaler activator net-istio-controller net-istio-webhook; do
+  k -n knative-serving rollout status "deployment/$deployment" --timeout=300s
+done
+# <<< Chapter 3: Knative Serving
+
 # Docker 29's containerd store may hold just the host platform's layers.
 # Import without kind load's --all-platforms (O-1).
 load_image() {
@@ -147,15 +180,15 @@ done
 for service in ingest hierarchy settlement button counter interactions; do
   target=service
   [[ "$service" != ingest ]] || target=ingest
-  docker build --build-arg "SERVICE=$service" --target "$target" -f services/Dockerfile -t "acme/$service:chapter-2" .
-  load_image "acme/$service:chapter-2"
+  docker build --build-arg "SERVICE=$service" --target "$target" -f services/Dockerfile -t "acme/$service:chapter-3" .
+  load_image "acme/$service:chapter-3"
 done
 for app in portal-next api-edge; do
-  docker build --build-arg "APP=$app" --target next-app -f services/Dockerfile -t "acme/$app:chapter-2" .
-  load_image "acme/$app:chapter-2"
+  docker build --build-arg "APP=$app" --target next-app -f services/Dockerfile -t "acme/$app:chapter-3" .
+  load_image "acme/$app:chapter-3"
 done
-docker build --target button-worker -f services/Dockerfile -t acme/button-worker:chapter-2 .
-load_image acme/button-worker:chapter-2
+docker build --target button-worker -f services/Dockerfile -t acme/button-worker:chapter-3 .
+load_image acme/button-worker:chapter-3
 
 k apply -f infra/k8s/00-namespaces.yaml
 k apply -f infra/k8s/05-identities.yaml
@@ -226,10 +259,24 @@ transition_applied=true
 k apply -f infra/k8s/35-transition.yaml
 k apply -f infra/k8s/40-services.yaml
 # Fixed local tags require fresh Pods after an image rebuild.
-k -n acme rollout restart deployment/hierarchy deployment/settlement deployment/button deployment/counter deployment/interactions deployment/portal-next deployment/api-edge deployment/button-worker
-for service in hierarchy settlement button counter interactions portal-next api-edge button-worker; do
+k -n acme rollout restart deployment/hierarchy deployment/settlement deployment/button deployment/counter deployment/interactions deployment/portal-next deployment/button-worker
+for service in hierarchy settlement button counter interactions portal-next button-worker; do
   k -n acme rollout status "deployment/$service" --timeout=600s
 done
+# >>> Chapter 3: api-edge as a Knative Service
+# The Route needs the name api-edge for its own Service; Chapter 2's
+# Deployment and Service go first (apply does not prune). Until 50-ingress.yaml
+# is applied below, /api/ answers 503 on a redeploy over Chapter 2.
+k -n acme delete deployment/api-edge --ignore-not-found --cascade=foreground --wait=true
+if [[ -z $(k -n acme get service/api-edge --ignore-not-found -o 'jsonpath={.metadata.ownerReferences[?(@.kind=="Route")].name}') ]]; then
+  k -n acme delete service/api-edge --ignore-not-found --wait=true
+fi
+k apply -f infra/k8s/45-api-edge.yaml
+# A running revision Pod keeps the image it started with; replace it so a
+# rebuilt acme/api-edge:chapter-3 is used. A scaled-to-zero revision has none.
+k -n acme delete pod -l serving.knative.dev/revision=api-edge-r3 --ignore-not-found --wait=true
+k -n acme wait ksvc/api-edge --for=condition=Ready --timeout=300s
+# <<< Chapter 3: api-edge as a Knative Service
 # >>> ingress switch (tools/up-transition.test.ts runs this block)
 k apply -f infra/k8s/50-ingress.yaml
 # Tighten only once the gateway's own route table sends statements to
@@ -243,6 +290,13 @@ done
 k -n acme delete authorizationpolicy chapter-2-transition-button --ignore-not-found
 transition_applied=false
 # <<< ingress switch
+# Chapter 3: return only once the gateway routes /api/ to the revision.
+for attempt in $(seq 1 60); do
+  routes=$(istioctl proxy-config routes --context "$context" deploy/istio-ingressgateway.istio-system -o json)
+  if [[ "$routes" == *'outbound|80||api-edge-r3.acme.svc.cluster.local'* ]]; then break; fi
+  [[ "$attempt" != 60 ]] || { echo 'Ingress never received the api-edge-r3 route' >&2; false; }
+  sleep 1
+done
 # Chapter 2 replaced portal with portal-next/api-edge; apply does not prune.
 # Removed only after the ingress stopped routing to it. Foreground deletion
 # with --wait returns only after its ReplicaSets and Pods are gone, so the
@@ -256,4 +310,4 @@ istioctl version --context "$context" --output=json | assert_istio_version proxi
 present=$(k -n acme get authorizationpolicy chapter-2-transition-button --ignore-not-found -o name)
 [[ -z "$present" ]] || { echo 'authorizationpolicy/chapter-2-transition-button is still present' >&2; false; }
 # <<< transition gate
-echo 'Chapter 2 ready: http://127.0.0.1:8098/'
+echo 'Chapter 3 ready: http://127.0.0.1:8098/'

@@ -15,17 +15,27 @@
     "interactions",
     "portal-next",
     "api-edge",
-    "button-worker"
+    "button-worker",
+    "design-system"
   ],
   "scripts": {
     "postinstall": "node kernel/src/patch-kafkajs.ts",
     "pretest": "node kernel/src/prepare-fixtures.ts",
-    "test": "node --test kernel/src/*.test.ts hierarchy/src/*.test.ts button/src/*.test.ts counter/src/*.test.ts interactions/src/*.test.ts portal-next/src/*.test.ts api-edge/src/*.test.ts button-worker/src/*.test.ts ../tools/*.test.ts",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p portal-next && tsc --noEmit -p api-edge",
+    "test": "node --test kernel/src/*.test.ts hierarchy/src/*.test.ts button/src/*.test.ts counter/src/*.test.ts interactions/src/*.test.ts portal-next/src/*.test.ts api-edge/src/*.test.ts button-worker/src/*.test.ts design-system/src/*.test.ts ../tools/*.test.ts",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p portal-next && tsc --noEmit -p api-edge && tsc --noEmit -p design-system",
+    "lint": "cd .. && services/node_modules/.bin/eslint --config services/eslint.config.js --max-warnings 0 services tools",
     "build": "bun run --cwd portal-next build && bun run --cwd api-edge build && bun run --cwd button-worker build"
   },
   "devDependencies": {
     "@types/node": "24.10.1",
-    "typescript": "5.9.3"
+    "eslint": "9.39.5",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.74.0"
+  },
+  "dependencies": {
+    "random-auth-package": "0.2.0"
+  },
+  "overrides": {
+    "glob": "14.0.7"
   }
 }

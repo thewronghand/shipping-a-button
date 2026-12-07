@@ -63,9 +63,13 @@ test("patched KafkaJS request queues leave no idle timer and never pass negative
   `], { stdio: "pipe" });
 });
 
+// S-03 routes every diagnostic through console.log; pick out the loss reports.
+const losses = (logs: { mock: { calls: { arguments: unknown[] }[] } }): { arguments: unknown[] }[] =>
+  logs.mock.calls.filter((call) => call.arguments[0] === "Lost event acknowledgement at shutdown");
+
 test("shutdown bounds hung sends and metadata recovery and logs each unresolved event ID", async (context) => {
   context.mock.timers.enable({ apis: ["setTimeout"] });
-  const errors = context.mock.method(console, "error", () => {});
+  const logs = context.mock.method(console, "log", () => {});
   const event: ButtonPressed = { schema_version: 1, event_id: "lost-send", type: "ButtonPressed", merchant_id: "M001", period: "2026-07", occurred_at: "2026-10-22T00:00:00.000Z" };
   for (const hungRecovery of [false, true]) {
     let recovering = false;
@@ -84,19 +88,19 @@ test("shutdown bounds hung sends and metadata recovery and logs each unresolved 
     await result;
     publications.close();
   }
-  assert.deepEqual(errors.mock.calls.map((call) => (call.arguments[1] as { event_id: string }).event_id), ["lost-send", "lost-recovery"]);
+  assert.deepEqual(losses(logs).map((call) => (call.arguments[1] as { event_id: string }).event_id), ["lost-send", "lost-recovery"]);
 });
 
 test("shutdown permits acknowledged events within the grace period and identifies later losses", async (context) => {
   context.mock.timers.enable({ apis: ["setTimeout"] });
-  const errors = context.mock.method(console, "error", () => {});
+  const logs = context.mock.method(console, "log", () => {});
   const publications = eventPublications({ send: async () => [] }, async () => {});
   const event: ButtonPressed = { schema_version: 1, event_id: "acknowledged", type: "ButtonPressed", merchant_id: "M001", period: "2026-07", occurred_at: "2026-10-22T00:00:00.000Z" };
   publications.beginShutdown();
   await publications.publish(topics.pressed, event);
-  assert.equal(errors.mock.callCount(), 0);
+  assert.equal(losses(logs).length, 0);
   context.mock.timers.tick(10_000);
   await assert.rejects(publications.publish(topics.pressed, { ...event, event_id: "late-response" }), /shutdown deadline/);
-  assert.equal((errors.mock.calls[0].arguments[1] as { event_id: string }).event_id, "late-response");
+  assert.equal((losses(logs)[0].arguments[1] as { event_id: string }).event_id, "late-response");
   publications.close();
 });

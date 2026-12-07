@@ -7,7 +7,7 @@ import { request as httpsRequest } from "node:https";
 import { connect } from "node:net";
 import type { Socket } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
-import { assertHeaderClass, parseResponses, rawCases, rawSocketCase } from "./raw-http.ts";
+import { assertHeaderClass, expectedStatuses, parseResponses, rawCases, rawSocketCase } from "./raw-http.ts";
 import type { Framing, HeaderClass, RawResponse } from "./raw-http.ts";
 
 interface Counter { total: number; by_merchant: Record<string, number> }
@@ -283,6 +283,28 @@ export const buildManifests = ["_buildManifest.js", "_clientMiddlewareManifest.j
 export function buildIds(html: string): string[] {
   return [...new Set([...html.matchAll(/\\"b\\":\\"([\w-]{8,})\\"/g)].map((match) => match[1]))];
 }
+// The module IDs a Turbopack chunk registers:
+// (globalThis.TURBOPACK ||= []).push([document.currentScript, id, factory, id, factory, ...]).
+// A spurious match inside a factory can only add IDs, which makes
+// globalErrorChunk below stricter, never looser.
+export function turbopackModuleIds(source: string): string[] {
+  return [...new Set([...source.matchAll(/(?:void 0|\}),(\d+),(?:\(|[A-Za-z_$][\w$]*=>)/g)].map((match) => match[1]))].sort();
+}
+// Next's layout router, one of the built-in client components the
+// _global-error page's client reference manifest lists.
+const layoutRouterMarker = "invariant expected layout router to be mounted";
+// True for the client chunk of Next's built-in _global-error page, by content:
+// a Turbopack chunk holding Next's built-in router client components and no
+// module that a chunk the pages reference does not also register. That chunk
+// carries no string of its own (the global-error component itself is in a
+// root chunk every page loads), so it is recognised as a duplicate of code
+// already served: an unreferenced chunk with any new module fails.
+export function globalErrorChunk(source: string, referencedSources: string[]): boolean {
+  if (!source.includes("globalThis.TURBOPACK") || !source.includes(layoutRouterMarker)) return false;
+  const ids = turbopackModuleIds(source);
+  const served = new Set(referencedSources.flatMap(turbopackModuleIds));
+  return ids.length > 0 && ids.every((id) => served.has(id));
+}
 const assetTypes: Readonly<Record<string, string>> = { ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
 function headerValue(head: string, name: string): string | undefined {
   for (const line of head.split("\r\n").slice(1)) if (line.slice(0, line.indexOf(":")).toLowerCase() === name) return line.slice(line.indexOf(":") + 1).trim();
@@ -292,23 +314,25 @@ function headerValue(head: string, name: string): string | undefined {
 // The HTTP request options preserve raw paths; fetch/URL would normalize dot segments.
 // Every response here is a redirect or an error: Content-Length framed, with
 // the exact header names of its class.
-async function rawStatus(base: string, path: string, method = "GET", headerClass: HeaderClass = "error"): Promise<{ status: number; location?: string }> {
+async function rawStatus(base: string, path: string, method = "GET", headerClass: HeaderClass = "error"): Promise<{ status: number; location?: string; body: string }> {
   const url = new URL(base);
   return new Promise((resolve, reject) => {
     const request = (url.protocol === "https:" ? httpsRequest : httpRequest)({
       hostname: url.hostname, port: url.port, method, path, headers: { Connection: "close" },
     }, (response) => {
-      let length = 0;
-      response.on("data", (chunk: Buffer) => { length += chunk.length; });
+      const chunks: Buffer[] = [];
+      response.on("data", (chunk: Buffer) => { chunks.push(chunk); });
       response.on("end", () => {
         try {
+          const body = Buffer.concat(chunks);
+          const length = body.length;
           const label = `${method} ${path}`;
           const names = response.rawHeaders.filter((_, index) => index % 2 === 0);
           assertHeaderClass([`HTTP/${response.httpVersion} ${response.statusCode}`, ...names.map((name) => `${name}: `)].join("\r\n"), headerClass, label);
           // A HEAD response announces the GET length without a body.
           assert.equal(response.headers["content-length"], method === "HEAD" ? response.headers["content-length"] ?? "missing" : String(length), `${label}: Content-Length framing`);
           assert.equal(response.headers["transfer-encoding"], undefined, `${label}: Content-Length framing`);
-          resolve({ status: response.statusCode ?? 0, location: response.headers.location });
+          resolve({ status: response.statusCode ?? 0, location: response.headers.location, body: body.toString("latin1") });
         } catch (error: unknown) { reject(error); }
       });
       response.on("error", reject);
@@ -434,7 +458,8 @@ async function main(): Promise<void> {
     assert.deepEqual(await htmlFigures(alias), pageFigures(await readFile(new URL("baseline/out" + path, repository), "utf8")), alias);
   }
   console.log(`PASS: ${pages.length} baseline HTML pages and 3 aliases return complete 200 pages (terminating chunk, </html>) with exactly the HTML header names, equal figures and equal visible text in document order (D1: extracted, not byte-compared; footer excluded, counter by shape).`);
-  assert.deepEqual(await rawStatus(base, "/m/M001", "GET", "redirect"), { status: 301, location: "/m/M001/" });
+  const redirect = await rawStatus(base, "/m/M001", "GET", "redirect");
+  assert.deepEqual({ status: redirect.status, location: redirect.location }, { status: 301, location: "/m/M001/" });
 
   // Exact public header names per route class, read from the wire. A header
   // that a Next, workerd or Envoy default adds later fails here.
@@ -474,12 +499,27 @@ async function main(): Promise<void> {
   const manifests = buildManifests.map((name) => `/_next/static/${buildId}/${name}`);
   const assetCounter = await jsonValue(base + "/api/counter.json") as Counter;
   const fetched = [...referenced].sort().concat(manifests);
+  let unreferenced: string[] = [];
   if (staticDir !== undefined) {
-    // The whole allow-list: no build file may go unfetched (an unreferenced
-    // chunk, say), and nothing fetched may be missing from the build.
+    // The whole allow-list: nothing fetched may be missing from the build, and
+    // every build file is fetched. Exactly one build file is named by no page
+    // and no manifest: the JavaScript chunk of Next's built-in _global-error
+    // page (Chapter 3; only .next/server/app/_global-error* references it, and
+    // --static-dir carries no server directory to check that). It is
+    // identified by content (globalErrorChunk), then fetched and checked like
+    // the rest. Any other unreferenced output is a new, unregistered asset
+    // and fails here.
     const files = (await readdir(staticDir, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile())
       .map((entry) => "/_next/static/" + relative(staticDir, join(entry.parentPath, entry.name)).split(sep).join("/"));
-    assert.deepEqual([...fetched].sort(), files.sort(), "fetched assets equal the build's static file list");
+    assert.deepEqual(fetched.filter((asset) => !files.includes(asset)), [], "every referenced asset and manifest is a build file");
+    unreferenced = files.filter((file) => !fetched.includes(file)).sort();
+    assert.ok(unreferenced.length === 1 && /^\/_next\/static\/chunks\/[^/]+\.js$/.test(unreferenced[0]),
+      `expected exactly one build file that no page or manifest references (the _global-error page chunk under /_next/static/chunks/), got [${unreferenced.join(", ")}]; register any new build output under README C-15 before allowing it`);
+    const referencedChunks = await Promise.all(fetched.filter((asset) => asset.startsWith("/_next/static/chunks/") && asset.endsWith(".js"))
+      .map((asset) => readFile(resolve(staticDir, asset.slice("/_next/static/".length)), "utf8")));
+    assert.ok(globalErrorChunk(await readFile(resolve(staticDir, unreferenced[0].slice("/_next/static/".length)), "utf8"), referencedChunks),
+      `${unreferenced[0]} is not the _global-error page chunk: it is not a Turbopack chunk of Next's router client components, or it registers a module no referenced chunk does; register any new build output under README C-15 before allowing it`);
+    fetched.push(...unreferenced);
   }
   for (const asset of fetched) {
     const response = await wire(`asset ${asset}`, `GET ${asset} HTTP/1.1\r\nHost: ${authority}\r\n\r\n`, 200, "asset");
@@ -515,7 +555,7 @@ async function main(): Promise<void> {
   const afterAssets = await jsonValue(base + "/api/counter.json") as Counter;
   assert.equal(afterAssets.total, assetCounter.total, "client asset block: press delta");
   assert.deepEqual(afterAssets.by_merchant, assetCounter.by_merchant, "client asset block: press delta per merchant");
-  console.log(`PASS: ${referenced.size} client assets referenced by the ${pages.length + 3} pages and the build's ${manifests.length} manifests (build ID ${buildId}) return 200 with exactly the asset header names, Cache-Control: public, max-age=31536000, immutable, the pinned Content-Type and Content-Length equal to the bytes received${staticDir === undefined ? "" : " and to the build file"}; ${staticDir === undefined ? "" : "the fetched set equals the build's static file list; "}${unlisted.length} unlisted /_next paths return 404, POST/HEAD/PUT on an asset return 405, one asset also over HTTP/1.0, and the counter did not move across the block (README C-15).`);
+  console.log(`PASS: ${referenced.size} client assets referenced by the ${pages.length + 3} pages and the build's ${manifests.length} manifests (build ID ${buildId}) return 200 with exactly the asset header names, Cache-Control: public, max-age=31536000, immutable, the pinned Content-Type and Content-Length equal to the bytes received${staticDir === undefined ? "" : " and to the build file"}; ${staticDir === undefined ? "" : `the fetched set equals the build's static file list (${unreferenced.length} build file(s) no page or manifest references, also served: [${unreferenced.join(", ")}]); `}${unlisted.length} unlisted /_next paths return 404, POST/HEAD/PUT on an asset return 405, one asset also over HTTP/1.0, and the counter did not move across the block (README C-15).`);
 
   const counter = async (): Promise<Counter> => await jsonValue(base + "/api/counter.json") as Counter;
   const before = await counter();
@@ -588,7 +628,8 @@ async function main(): Promise<void> {
       : await bytes(base + scenario.bodyPath);
     const result = await rawSocketCase(base, scenario);
     for (const response of result.responses) assertHeaderClass(response.headers, scenario.headers, scenario.name);
-    assert.deepEqual(result.responses.map((response) => response.status), [scenario.status], scenario.name + ": one response then connection close");
+    assert.deepEqual(result.responses.map((response) => response.status), expectedStatuses(scenario.status), scenario.name + (scenario.status === "closed" ? ": connection closed without a response byte" : ": one response then connection close"));
+    if (scenario.body !== undefined) assert.equal(result.responses[0].body.toString("latin1"), scenario.body, scenario.name + ": error body");
     if (scenario.delta > 0) {
       assert.equal(createHash("sha256").update(result.responses[0].body).digest("hex"), goldenHashes.split(" ", 1)[0], scenario.name);
       assert.match(result.responses[0].headers, /^connection:\s*close\s*$/im, scenario.name);
@@ -604,11 +645,28 @@ async function main(): Promise<void> {
     await waitForCounter();
     console.log(`CASE ${scenario.group} ${scenario.name}: ${scenario.status}, +${scenario.delta}; Chapter 0 ${scenario.baselineStatus}, +${scenario.baselineDelta}.`);
   }
-  console.log(`PASS: ${additionalCases.length} raw contract/C-14 cases matched their expected statuses and press deltas.`);
+  console.log(`PASS: ${additionalCases.length} raw contract/C-13/C-14 cases matched their expected statuses and press deltas.`);
+  console.log("NOTE the C-13 half-close cases send their FIN immediately after the request, and only that is pinned. A FIN after the gateway has finished the response leaves a normal response; a FIN in between races the forward upstream, so the connection can close with zero bytes after the request was served (a CSV +1 with no response, inferred, not probed). That delayed-FIN race is not pinned.");
 
   for (const path of ["/M/M001/2026-07.csv", "/m/m001/2026-07.csv", "/m/M001/2026-07.CSV", "/m/M001/2026-07.csv/", "/m/M999/2026-07.csv", "/m/M001/2026-13.csv", "/m/M001/./2026-07.csv", "/m/M001/../M001/2026-07.csv", "/m//M001/2026-07.csv", "/m%2fM001/2026-07.csv", "/m%2FM001/2026-07.csv", "/m%5cM001/2026-07.csv", "/healthz", "/readyz"]) {
     assert.equal((await rawStatus(base, path)).status, 404, path);
     console.log(`CASE ${path}: +0; not an existing, exactly allow-listed statement path (404).`);
+  }
+  // The same variants of the two JSON routes (Chapter 3 moved /api/ behind the
+  // Knative activator). Chapter 0 answers 404 "not found\n" to each, measured
+  // on the frozen baseline; the press delta is checked by the final counter.
+  const jsonVariants = [
+    "/API/periods.json", "/api/PERIODS.json", "/api/periods.JSON", "/api/periods.json/", "/api/./periods.json", "/./api/periods.json", "/api/../api/periods.json",
+    "//api/periods.json", "/api//periods.json", "/api%2fperiods.json", "/api%2Fperiods.json", "/api%5cperiods.json", "/api/periods%2ejson",
+    "/API/m/M001/2026-07/summary.json", "/api/M/M001/2026-07/summary.json", "/api/m/m001/2026-07/summary.json", "/api/m/M001/2026-07/SUMMARY.json",
+    "/api/m/M001/2026-07/summary.JSON", "/api/m/M001/2026-07/summary.json/", "/api/m/M001/2026-13/summary.json", "/api/m/M001/./2026-07/summary.json",
+    "/api/m/M001/../M001/2026-07/summary.json", "/api/m//M001/2026-07/summary.json", "//api/m/M001/2026-07/summary.json", "/api/m%2fM001/2026-07/summary.json",
+    "/api/m%2FM001/2026-07/summary.json", "/api/m%5cM001/2026-07/summary.json", "/api/m/M001/2026-07%2fsummary.json",
+  ];
+  for (const path of jsonVariants) {
+    const { status, body } = await rawStatus(base, path);
+    assert.deepEqual({ status, body }, { status: 404, body: "not found\n" }, path);
+    console.log(`CASE ${path}: +0; not an exactly allow-listed JSON path (404, as Chapter 0).`);
   }
   for (const extension of ["html", "csv"]) {
     for (const authority of [new URL(base).host, "evil.example"]) {
@@ -667,5 +725,5 @@ async function main(): Promise<void> {
 
 if (import.meta.main) {
   try { await main(); }
-  catch (error: unknown) { console.error(error); process.exitCode = 1; }
+  catch (error: unknown) { console.log(error); process.exitCode = 1; }
 }

@@ -65,7 +65,7 @@ export async function retryKafka<T>(operation: () => Promise<T>, label: string, 
     try { return await abortable(operation, signal); }
     catch (error: unknown) {
       signal?.throwIfAborted();
-      console.warn(`${label}: retrying in 1s`, error);
+      console.log(`${label}: retrying in 1s`, error);
       await delay(1_000, undefined, { signal });
     }
   }
@@ -111,7 +111,7 @@ export function eventPublications(producer: Pick<Producer, "send">, recover: () 
       const event_id = event.event_id;
       try { await publishEvent(producer, topic, event, key, recover, abort.signal); }
       catch (error: unknown) {
-        if (abort.signal.aborted) console.error("Lost event acknowledgement at shutdown", { event_id, topic, delivery: "unknown; event may be lost" });
+        if (abort.signal.aborted) console.log("Lost event acknowledgement at shutdown", { event_id, topic, delivery: "unknown; event may be lost" });
         throw error;
       }
     },
@@ -149,7 +149,7 @@ export async function publisher(name: string): Promise<{
         await ensureTopics(admin, false);
         if (!connected) await producer.connect();
         healthyAt = Date.now();
-      } catch (error: unknown) { healthyAt = 0; console.warn(`${name} broker unavailable`, error); }
+      } catch (error: unknown) { healthyAt = 0; console.log(`${name} broker unavailable`, error); }
       await delay(healthInterval, undefined, { signal: abort.signal }).catch(() => {});
     }
   })();
@@ -192,14 +192,14 @@ export async function startProjection(name: string, sourceTopics: readonly Topic
       progress.failure = String(error);
       progress.joined = false;
       needsRestart = true;
-      console.error("Projection re-join failed", error);
+      console.log("Projection re-join failed", error);
     }
   });
   consumer.on(consumer.events.CRASH, (event) => {
     progress.failure = String(event.payload.error);
     progress.joined = false;
     needsRestart = true;
-    console.error("Projection interrupted", event.payload.error);
+    console.log("Projection interrupted", event.payload.error);
     if (applyingFailed) {
       // An application failure may have partially mutated memory; replay cleanly.
       setTimeout(() => process.exit(1), 100).unref();
@@ -249,7 +249,7 @@ export async function startProjection(name: string, sourceTopics: readonly Topic
         progress.joined = false;
         progress.failure = String(error);
         healthyAt = 0;
-        console.warn(`${name} recovery: retrying`, error);
+        console.log(`${name} recovery: retrying`, error);
       }
       await delay(healthInterval, undefined, { signal: abort.signal }).catch(() => {});
     }

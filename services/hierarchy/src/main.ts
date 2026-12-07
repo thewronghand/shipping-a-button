@@ -17,7 +17,7 @@ const startup = (async () => {
     } else throw new Error("Unexpected hierarchy event");
   });
 })();
-void startup.catch((error: unknown) => { if (!abort.signal.aborted) { console.error(error); process.exit(1); } });
+void startup.catch((error: unknown) => { if (!abort.signal.aborted) { console.log(error); process.exit(1); } });
 serve(async (request, response) => {
   requireGet(request);
   const path = requestPath(request);

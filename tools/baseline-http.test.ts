@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { rawCases, rawSocketCase } from "./raw-http.ts";
+import { expectedStatuses, rawCases, rawSocketCase } from "./raw-http.ts";
 
 test("every raw fixture agrees with the frozen Chapter 0 parser and press log in a temporary copy", async () => {
   // The frozen tree is read only. All server logs and copies live under tmpdir.
@@ -38,7 +38,7 @@ test("every raw fixture agrees with the frozen Chapter 0 parser and press log in
     let previousPresses = 0;
     for (const scenario of rawCases(new URL(base).host)) {
       const result = await rawSocketCase(base, scenario);
-      assert.deepEqual(result.responses.map((response) => response.status), [scenario.baselineStatus], scenario.name);
+      assert.deepEqual(result.responses.map((response) => response.status), expectedStatuses(scenario.baselineStatus), scenario.name);
       if (scenario.bodyPath !== undefined) assert.deepEqual(result.responses[0].body, await readFile(join(directory, "out", scenario.bodyPath)), scenario.name + ": Chapter 0 body bytes");
       if (scenario.timeout) assert.ok(result.elapsed >= 4_500 && result.elapsed < 7_500, scenario.name);
       previousPresses += scenario.baselineDelta;
@@ -48,7 +48,7 @@ test("every raw fixture agrees with the frozen Chapter 0 parser and press log in
       for (let attempt = 0; actual < previousPresses && attempt < 100; attempt++) { await delay(2); actual = presses(await log()); }
       assert.equal(actual, previousPresses, scenario.name + ": Chapter 0 press delta");
     }
-    assert.equal(previousPresses, 21);
+    assert.equal(previousPresses, 29);
   } finally {
     child.kill("SIGTERM");
     await once(child, "exit");

@@ -26,12 +26,32 @@ spec:
       retries: { attempts: 0 }
       route:
         - destination: { host: button-worker.acme.svc.cluster.local, port: { number: 8080 } }
+    # Chapter 3: api-edge is a Knative revision (45-api-edge.yaml). Knative's
+    # mesh-only routes bind to sidecars, not to this gateway, so this route
+    # does what net-istio's own gateway routes do: send to the revision's
+    # public Service (whose endpoints are the activator, see the AuthorizationPolicy
+    # api-edge-callers) and name the revision in the two headers the activator reads.
     - name: api
       match:
         - uri: { prefix: /api/ }
       retries: { attempts: 0 }
+      headers:
+        request:
+          set:
+            Knative-Serving-Namespace: acme
+            Knative-Serving-Revision: api-edge-r3
+          # Knative's proxies answer these themselves instead of forwarding:
+          # a K-Network-Probe header, a K-Kubelet-Probe header or a probe
+          # User-Agent (kube-probe/, Knative-Activator-Probe,
+          # Knative-Autoscaling-Probe) would get a probe reply instead of the
+          # API's. Chapter 0 ignores request headers, so drop them here.
+          remove:
+            - k-network-probe
+            - k-network-hash
+            - k-kubelet-probe
+            - user-agent
       route:
-        - destination: { host: api-edge.acme.svc.cluster.local, port: { number: 8080 } }
+        - destination: { host: api-edge-r3.acme.svc.cluster.local, port: { number: 80 } }
     - name: beacons
       match:
         - uri: { prefix: /i/ }

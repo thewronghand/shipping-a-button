@@ -1,28 +1,47 @@
 import { connect } from "node:net";
 
+// A status code, or "closed": the peer closes the connection without
+// sending a single response byte (README C-13, client FIN sent immediately
+// after the request).
+export type Outcome = number | "closed";
+// The statuses one connection must yield for an outcome, in order.
+export function expectedStatuses(outcome: Outcome): number[] {
+  return outcome === "closed" ? [] : [outcome];
+}
+// Bound for the close a "closed" outcome expects. rawSocketCase uses it as the
+// socket's idle timeout, so a peer that neither answers nor closes within it
+// fails the case as a timeout, never as a close.
+export const closeWithinMs = 3_000;
+
 export interface RawCase {
   name: string;
-  group: "contract" | "C-14";
+  group: "contract" | "C-13" | "C-14";
   request: Buffer;
-  status: number;
+  status: Outcome;
   delta: number;
-  baselineStatus: number;
+  baselineStatus: Outcome;
   baselineDelta: number;
   followups?: Buffer[];
   timeout?: boolean;
+  // Half-close the write side (FIN) immediately after writing the request,
+  // still reading. The pinned outcome holds for this immediate FIN only.
+  halfClose?: boolean;
   bodyPath?: string;
+  // Exact expected body of a non-200 reply, where it identifies the responder.
+  body?: string;
   // "streamed" only for a 200 HTML page (D1). Everything else must keep
-  // Chapter 1's Content-Length framing.
+  // Chapter 1's Content-Length framing. "activator" only for the registered
+  // C-14 400 that Knative's activator writes chunked (Chapter 3).
   framing: Framing;
   headers: HeaderClass;
 }
 
-export type Framing = "length" | "streamed";
+export type Framing = "length" | "streamed" | "activator";
 
 // Exact public response header names per route class, as the ingress emits
 // them (measured through Envoy on 2026-12-04). Any header a future Next,
 // workerd or Envoy default adds fails parity.
-export type HeaderClass = "html" | "json" | "csv" | "redirect" | "error" | "gateway" | "asset";
+export type HeaderClass = "html" | "json" | "csv" | "redirect" | "error" | "gateway" | "asset" | "activator";
 const upstream = ["connection", "date", "server", "x-envoy-upstream-service-time"];
 export function expectedHeaderNames(headerClass: HeaderClass, head: string): string[] {
   const names = {
@@ -37,6 +56,8 @@ export function expectedHeaderNames(headerClass: HeaderClass, head: string): str
     gateway: ["connection", "content-length", "content-type", "date", "server"],
     // Next's build assets (README C-15): immutable, Content-Length framed.
     asset: [...upstream, "content-type", "content-length", "cache-control"],
+    // Knative's activator rejecting a malformed /api/ target (README C-14).
+    activator: [...upstream, "content-type", "transfer-encoding"],
   }[headerClass];
   return names.sort();
 }
@@ -94,7 +115,8 @@ export function parseResponses(bytes: Buffer, atEof = false, framing: Framing = 
     const isChunked = /^transfer-encoding:\s*chunked\s*$/im.test(headers);
     if (!status || status[1].startsWith("1") || (length && isChunked)) throw new Error("Raw parity requires a framed HTTP/1.x response with Content-Length");
     const streamedPage = framing === "streamed" && status[1] === "200" && /^content-type:\s*text\/html; charset=utf-8\s*$/im.test(headers);
-    if (!length && !streamedPage) throw new Error(`Raw parity requires Content-Length for this response (${headers.split("\r\n", 1)[0]})`);
+    const activatorError = framing === "activator" && status[1] === "400" && isChunked && /^content-type:\s*text\/plain; charset=utf-8\s*$/im.test(headers);
+    if (!length && !streamedPage && !activatorError) throw new Error(`Raw parity requires Content-Length for this response (${headers.split("\r\n", 1)[0]})`);
     let body: Buffer;
     let end: number;
     if (length) {
@@ -127,16 +149,23 @@ export async function rawSocketCase(base: string, scenario: RawCase): Promise<{ 
   const url = new URL(base);
   if (url.protocol !== "http:") throw new Error("Raw parity requires a direct HTTP ingress URL");
   return new Promise((resolve, reject) => {
-    const socket = connect({ host: url.hostname, port: Number(url.port || 80) });
+    // allowHalfOpen keeps reading after our FIN; the socket closes once the
+    // peer has ended too.
+    const socket = connect({ host: url.hostname, port: Number(url.port || 80), allowHalfOpen: scenario.halfClose === true });
     const chunks: Buffer[] = [];
     let sent = 0;
     let started = 0;
     let failure: Error | undefined;
-    socket.setTimeout(scenario.timeout ? 8_000 : 15_000, () => {
+    const mayClose = scenario.status === "closed" || scenario.baselineStatus === "closed";
+    socket.setTimeout(scenario.timeout ? 8_000 : mayClose ? closeWithinMs : 15_000, () => {
       failure = new Error(`Raw socket timed out: ${scenario.name}`);
       socket.destroy();
     });
-    socket.once("connect", () => { started = Date.now(); socket.write(scenario.request); });
+    socket.once("connect", () => {
+      started = Date.now();
+      socket.write(scenario.request);
+      if (scenario.halfClose) socket.end();
+    });
     socket.on("data", (chunk: Buffer) => {
       chunks.push(chunk);
       try {
@@ -157,6 +186,9 @@ export async function rawSocketCase(base: string, scenario: RawCase): Promise<{ 
       if (failure) { reject(failure); return; }
       try {
         const bytes = Buffer.concat(chunks);
+        // Zero bytes is a result only where an expectation is "closed"; then
+        // any byte at all must still parse as whole responses or fail here.
+        if (bytes.length === 0 && mayClose) { resolve({ responses: [], elapsed: Date.now() - started }); return; }
         const responses = parseResponses(bytes, true, scenario.framing);
         const framedLength = responses.reduce((total, response) => total + response.length, 0);
         if (responses.length === 0 || framedLength !== bytes.length) throw new Error(`Incomplete raw response: ${scenario.name}`);
@@ -177,10 +209,11 @@ export function rawCases(authority: string): RawCase[] {
     if (head.length > size) throw new Error("Authority exceeds raw header fixture size");
     return bytes(request(target, `X-Pad: ${"x".repeat(size - head.length)}\r\n`));
   };
-  const add = (group: RawCase["group"], name: string, wire: Buffer, status: number, delta: number, baselineStatus = status, baselineDelta = delta): RawCase => {
+  const add = (group: RawCase["group"], name: string, wire: Buffer, status: Outcome, delta: number, baselineStatus = status, baselineDelta = delta): RawCase => {
     // Every 200 here targets one of `paths`; every error is Envoy's own reply.
+    // A "closed" case has no response, so it keeps its route's class.
     const target = paths.find((path) => wire.includes(path)) ?? "";
-    const headers: HeaderClass = status !== 200 ? "gateway" : target.endsWith(".html") ? "html" : target.endsWith(".csv") ? "csv" : "json";
+    const headers: HeaderClass = status !== 200 && status !== "closed" ? "gateway" : target.endsWith(".html") ? "html" : target.endsWith(".csv") ? "csv" : "json";
     const scenario: RawCase = { group, name, request: wire, status, delta, baselineStatus, baselineDelta, framing: headers === "html" ? "streamed" : "length", headers };
     cases.push(scenario);
     return scenario;
@@ -216,7 +249,43 @@ export function rawCases(authority: string): RawCase[] {
   const queryHead = request(csv + "?q=");
   add("contract", "CSV query: exactly 8192 client header bytes", bytes(request(csv + "?q=" + "x".repeat(8_192 - queryHead.length))), 200, 1);
   add("contract", "incomplete CSV headers: 408 after 5s", bytes(`GET ${csv} HTTP/1.1\r\nHost: ${authority}\r\nX-Incomplete: value`), 408, 0).timeout = true;
+  // Chapter 3: invalid percent-encoding in the path. Chapter 0 never decodes
+  // and answers 404. On /api/ Knative's activator (Go's URL parser) rejects it
+  // with a chunked 400 before api-edge; pages and statements keep the 404.
+  const apiEscape = (scenario: RawCase): void => { scenario.headers = "activator"; scenario.framing = "activator"; scenario.body = "400 Bad Request"; };
+  for (const target of paths) {
+    for (const escape of ["%zz", "%", "%ZZ", "%4"]) {
+      const scenario = add("C-14", `${target}: invalid percent-encoding ${escape} in path`, bytes(request(target + escape)), target.startsWith("/api/") ? 400 : 404, 0, 404, 0);
+      if (target.startsWith("/api/")) apiEscape(scenario);
+      else { scenario.headers = "error"; scenario.body = "not found\n"; }
+    }
+  }
+  for (const target of ["/api/%", "/api/%ZZ"]) apiEscape(add("C-14", `${target}: invalid percent-encoding`, bytes(request(target)), 400, 0, 404, 0));
+  // Gateway replies since Chapter 1: Envoy rejects a Host with characters
+  // outside RFC 3986 reg-name (400) and a transfer coding other than chunked
+  // (501). Chapter 0 never parses headers and serves the target.
+  for (const target of paths) {
+    const delta = target === csv ? 1 : 0;
+    for (const character of ["{", "^", "\"", "\\"]) add("C-14", `${target}: invalid Host character ${character}`, bytes(`GET ${target} HTTP/1.1\r\nHost: acme${character}example\r\n\r\n`), 400, 0, 200, delta);
+    for (const version of ["1.0", "1.1"]) add("C-14", `${target}: HTTP/${version} Transfer-Encoding identity`, bytes(`GET ${target} HTTP/${version}\r\nHost: ${authority}\r\nTransfer-Encoding: identity\r\n\r\n`), 501, 0, 200, delta);
+  }
   for (const target of ["/missing", csv, "host.example:443"]) add("C-14", `CONNECT ${target}`, bytes(request(target, "", "CONNECT")), target.startsWith("/") ? 400 : 404, 0, 405, 0);
   add("C-14", "OPTIONS * HTTP/1.1", bytes(request("*", "", "OPTIONS")), 404, 0, 405, 0);
+  // README C-13: a complete request followed immediately by the client's FIN.
+  // Chapter 0 answers it (a statement still counts); since Chapter 1 the
+  // ingress Envoy has no half-close support and closes without a response.
+  // The pinned "closed", +0 is the expectation for an immediate FIN only. The
+  // outcome depends on when the FIN arrives relative to the response: a FIN
+  // after the gateway has finished the response leaves a normal response,
+  // and in between the request may already have been forwarded upstream when
+  // the gateway closes (a CSV could then count +1 with zero bytes received;
+  // inferred, not probed). parity prints a NOTE for that race; it is not pinned.
+  for (const target of paths) {
+    const delta = target === csv ? 1 : 0;
+    for (const version of ["1.0", "1.1"]) {
+      const wire = bytes(`GET ${target} HTTP/${version}\r\n${version === "1.1" ? `Host: ${authority}\r\n` : ""}\r\n`);
+      add("C-13", `${target}: HTTP/${version} request then half-close`, wire, "closed", 0, 200, delta).halfClose = true;
+    }
+  }
   return cases;
 }

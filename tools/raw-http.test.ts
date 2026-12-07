@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:net";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import { test } from "node:test";
-import { assertHeaderClass, parseResponses, rawCases, rawSocketCase } from "./raw-http.ts";
+import { assertHeaderClass, closeWithinMs, expectedStatuses, parseResponses, rawCases, rawSocketCase } from "./raw-http.ts";
 
-test("raw fixtures measure client bytes, preserve forbidden bytes and partition contract from C-14", () => {
+test("raw fixtures measure client bytes, preserve forbidden bytes and partition contract from C-13 and C-14", () => {
   const cases = rawCases("127.0.0.1:8098");
   assert.equal(new Set(cases.map((scenario) => scenario.name)).size, cases.length);
   for (const scenario of cases) {
@@ -19,8 +19,14 @@ test("raw fixtures measure client bytes, preserve forbidden bytes and partition 
     if (byte) assert.ok(scenario.request.includes(Number(byte[1])), scenario.name);
   }
   assert.equal(cases.filter((scenario) => scenario.group === "contract").length, 57);
-  assert.equal(cases.filter((scenario) => scenario.group === "C-14").length, 58);
+  assert.equal(cases.filter((scenario) => scenario.group === "C-14").length, 90);
+  const halfClosed = cases.filter((scenario) => scenario.group === "C-13");
+  assert.equal(halfClosed.length, 6);
+  assert.ok(halfClosed.every((scenario) => scenario.halfClose === true && scenario.status === "closed" && scenario.delta === 0 && scenario.baselineStatus === 200));
+  assert.deepEqual(halfClosed.map((scenario) => scenario.baselineDelta), [0, 0, 0, 0, 1, 1]);
+  assert.ok(cases.every((scenario) => (scenario.group === "C-13") === (scenario.halfClose === true)));
   assert.equal(cases.reduce((total, scenario) => total + scenario.delta, 0), 14);
+  assert.equal(cases.reduce((total, scenario) => total + scenario.baselineDelta, 0), 29);
   assert.equal(cases.filter((scenario) => scenario.bodyPath !== undefined).length, 9);
   assert.ok(cases.filter((scenario) => scenario.group === "C-14").every((scenario) => !/client header bytes/.test(scenario.name)));
 });
@@ -136,4 +142,70 @@ test("header classes pin the exact public header names per route class", () => {
   assert.throws(() => assertHeaderClass(head("HTTP/1.1 200 OK", [...base, "Content-Type", "Content-Length"]), "asset", "x"), /differ/, "asset without Cache-Control");
   assert.throws(() => assertHeaderClass(head("HTTP/1.1 404 Not Found", [...base, "Content-Type", "Content-Length", "Cache-Control"]), "error", "x"), /differ/);
   assert.throws(() => assertHeaderClass(head("HTTP/1.1 200 OK", [...base, "Content-Type", "Content-Length", "Content-Length"]), "json", "x"), /differ/, "duplicate header");
+});
+
+test("only the registered activator 400 may be chunked outside a streamed page", () => {
+  const reply = (status: string, type: string): Buffer => Buffer.from(`HTTP/1.1 ${status}\r\nContent-Type: ${type}\r\n${envoy}Transfer-Encoding: chunked\r\n\r\nf\r\n400 Bad Request\r\n0\r\n\r\n`, "latin1");
+  const scenario = rawCases("127.0.0.1:8098").find((entry) => entry.name === "/api/periods.json: invalid percent-encoding %zz in path");
+  assert.ok(scenario);
+  assert.deepEqual([scenario.status, scenario.baselineStatus, scenario.framing, scenario.headers, scenario.body], [400, 404, "activator", "activator", "400 Bad Request"]);
+  const [response] = parseResponses(reply("400 Bad Request", "text/plain; charset=utf-8"), true, "activator");
+  assert.equal(response.body.toString(), "400 Bad Request");
+  assertHeaderClass(response.headers, "activator", "activator");
+  assert.throws(() => parseResponses(reply("400 Bad Request", "text/plain; charset=utf-8"), true, "length"), /requires Content-Length/);
+  assert.throws(() => parseResponses(reply("404 Not Found", "text/plain; charset=utf-8"), true, "activator"), /requires Content-Length/);
+  assert.throws(() => parseResponses(reply("400 Bad Request", "text/plain"), true, "activator"), /requires Content-Length/);
+  const page = rawCases("127.0.0.1:8098").find((entry) => entry.name === "/m/M001/2026-07.csv: invalid percent-encoding %4 in path");
+  assert.deepEqual([page?.status, page?.framing, page?.headers, page?.body], [404, "length", "error", "not found\n"]);
+});
+
+// A fake ingress for the half-close cases: `reply` runs once the client's
+// request and FIN have both arrived.
+async function halfClosing(reply: (socket: Socket) => void, run: (base: string) => Promise<void>): Promise<{ sawFin: boolean }> {
+  const seen = { sawFin: false };
+  const sockets = new Set<Socket>();
+  const server = createServer({ allowHalfOpen: true }, (socket) => {
+    sockets.add(socket);
+    socket.on("error", () => {});
+    socket.on("data", () => {});
+    socket.once("end", () => { seen.sawFin = true; reply(socket); });
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try { await run(`http://127.0.0.1:${(server.address() as AddressInfo).port}`); }
+  finally {
+    // A half-open server socket that never ends would keep close() waiting.
+    for (const socket of sockets) socket.destroy();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+  return seen;
+}
+
+test("a C-13 half-close case passes only on a prompt close with zero response bytes", async () => {
+  const scenario = rawCases("127.0.0.1:8098").find((entry) => entry.name === "/m/M001/2026-07.csv: HTTP/1.1 request then half-close");
+  assert.ok(scenario);
+  // The client really half-closes: the server sees its FIN, then closes.
+  const closed = await halfClosing((socket) => socket.end(), async (base) => {
+    assert.deepEqual((await rawSocketCase(base, scenario)).responses, []);
+  });
+  assert.ok(closed.sawFin, "client sent FIN after the request");
+  // A reset with no bytes is the same observable result.
+  await halfClosing((socket) => socket.resetAndDestroy(), async (base) => {
+    assert.deepEqual((await rawSocketCase(base, scenario)).responses, []);
+  });
+  // Any response byte fails: one stray byte, a partial head, a whole response.
+  for (const bytes of ["H", "HTTP/1.1 400 Bad Request\r\n", `HTTP/1.1 200 OK\r\n${envoy}Content-Length: 0\r\n\r\n`]) {
+    await halfClosing((socket) => socket.end(bytes), async (base) => {
+      const result = rawSocketCase(base, scenario).then((value) => value.responses.map((response) => response.status));
+      // A whole response parses; parity then rejects it against the expectation.
+      if (bytes.endsWith("\r\n\r\n")) assert.notDeepEqual(await result, expectedStatuses(scenario.status), "a whole response is not a close");
+      else await assert.rejects(result, /Incomplete raw response/, JSON.stringify(bytes));
+    });
+  }
+  // A peer that never closes is a timeout, not a close.
+  await halfClosing(() => {}, async (base) => {
+    const started = Date.now();
+    await assert.rejects(rawSocketCase(base, scenario), /timed out/);
+    assert.ok(Date.now() - started >= closeWithinMs - 100);
+  });
 });

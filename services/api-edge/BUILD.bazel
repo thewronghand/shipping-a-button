@@ -67,6 +67,6 @@ filegroup(
     visibility = ["//services:__pkg__"],
 )
 
-# acme/api-edge:chapter-4 (:image, loaded by :image_load): :app_tree as a
+# acme/api-edge:chapter-5 (:image, loaded by :image_load): :app_tree as a
 # node_modules layer and an application layer.
 next_app_image(app = "api-edge")

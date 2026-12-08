@@ -71,7 +71,7 @@ filegroup(
     visibility = ["//services:__pkg__"],
 )
 
-# >>> Chapter 4 (S-05): acme/button-worker:chapter-4 (:image, loaded by
+# >>> Chapter 4 (S-05): acme/button-worker:chapter-5 (:image, loaded by
 # :image_load). Chapter 3 ran apt-get and useradd on the Debian base; here
 # the same packages' files and the files those commands wrote are layers.
 

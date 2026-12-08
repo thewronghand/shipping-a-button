@@ -13,8 +13,9 @@ load("//tools:rust.bzl", "linux_arm64_release")
 _TAR_TOOLCHAIN = "@tar.bzl//tar/toolchain:type"
 _ZSTD_TOOLCHAIN = "@bazel_lib//lib:zstd_toolchain_type"
 
-# The tag every Chapter 4 image is loaded under (Chapter 3's stay as they were).
-TAG = "chapter-4"
+# The tag every image is loaded under, one per chapter (Chapter 5: chapter-5;
+# a new tag makes every Deployment and the Knative revision change).
+TAG = "chapter-5"
 
 def _npm_package_dirs(deps):
     """rules_js package store directories (…/.aspect_rules_js/<key>/node_modules/<name>)."""
@@ -117,7 +118,7 @@ image_layer = rule(
 )
 
 def acme_image(name, image, layers, **kwargs):
-    """oci_image `name` and oci_load `name + "_load"` tagged acme/<image>:chapter-4.
+    """oci_image `name` and oci_load `name + "_load"` tagged acme/<image>:<TAG>.
 
     Args:
         name: the oci_image target.

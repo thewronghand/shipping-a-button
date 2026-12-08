@@ -89,17 +89,22 @@ write_source_files(
     files = {"infra/k8s/20-mesh.yaml": "//infra/envoy:http1_guard_yaml"},
 )
 
-# Chapter 4 (S-05): the nine images infra/up.sh deploys. Each is
-# //services/<name>:image, loaded into Docker as acme/<name>:chapter-4 by
-# `bazel run //services/<name>:image_load`. The one list of them: infra/up.sh
-# and tools/determinism.sh read it with `bazel query 'labels(srcs, //:images)'`.
-IMAGES = [
+# Chapter 4 (S-05): the nine images infra/up.sh deploys, each loaded into
+# Docker as acme/<name>:chapter-5 by `bazel run <image>_load`. From Chapter 5
+# (S-06) the six services are Rust (//rust/<name>:image); the Next apps and
+# the Worker stay //services/<name>:image. The one list of them: infra/up.sh
+# and tools/determinism.sh read it with `bazel query 'labels(srcs, //:images)'`
+# and name each image after its package.
+RUST_IMAGES = [
     "ingest",
     "hierarchy",
     "settlement",
     "button",
     "counter",
     "interactions",
+]
+
+TYPESCRIPT_IMAGES = [
     "portal-next",
     "api-edge",
     "button-worker",
@@ -107,5 +112,5 @@ IMAGES = [
 
 filegroup(
     name = "images",
-    srcs = ["//services/%s:image" % image for image in IMAGES],
+    srcs = ["//rust/%s:image" % image for image in RUST_IMAGES] + ["//services/%s:image" % image for image in TYPESCRIPT_IMAGES],
 )

@@ -73,6 +73,6 @@ filegroup(
     visibility = ["//services:__pkg__"],
 )
 
-# acme/portal-next:chapter-4 (:image, loaded by :image_load): :app_tree as a
+# acme/portal-next:chapter-5 (:image, loaded by :image_load): :app_tree as a
 # node_modules layer and an application layer.
 next_app_image(app = "portal-next")

@@ -195,7 +195,7 @@ for image in docker.io/istio/pilot:1.31.2@sha256:cc1376dfd15b82c2e1a5dae72c30645
 done
 # >>> Chapter 4 (S-05): Bazel builds the nine images (rules_oci, on the
 # pinned bases it pulls itself); `bazel run` of each oci_load loads it into
-# Docker as acme/<name>:chapter-4, and load_image imports it into kind. The
+# Docker as acme/<name>:chapter-5, and load_image imports it into kind. The
 # list is //:images (BUILD.bazel), the only place that names them.
 bazel build //:images
 images=$(bazel query 'labels(srcs, //:images)')
@@ -203,7 +203,7 @@ images=$(bazel query 'labels(srcs, //:images)')
 for label in $images; do
   bazel run "${label}_load"
   package=${label%:image}
-  load_image "acme/${package##*/}:chapter-4"
+  load_image "acme/${package##*/}:chapter-5"
 done
 # <<< Chapter 4
 
@@ -290,8 +290,8 @@ if [[ -z $(k -n acme get service/api-edge --ignore-not-found -o 'jsonpath={.meta
 fi
 k apply -f infra/k8s/45-api-edge.yaml
 # A running revision Pod keeps the image it started with; replace it so a
-# rebuilt acme/api-edge:chapter-4 is used. A scaled-to-zero revision has none.
-k -n acme delete pod -l serving.knative.dev/revision=api-edge-r4 --ignore-not-found --wait=true
+# rebuilt acme/api-edge:chapter-5 is used. A scaled-to-zero revision has none.
+k -n acme delete pod -l serving.knative.dev/revision=api-edge-r5 --ignore-not-found --wait=true
 k -n acme wait ksvc/api-edge --for=condition=Ready --timeout=300s
 # <<< Chapter 3: api-edge as a Knative Service
 # >>> ingress switch (tools/up-transition.test.ts runs this block)
@@ -310,8 +310,8 @@ transition_applied=false
 # Chapter 3: return only once the gateway routes /api/ to the revision.
 for attempt in $(seq 1 60); do
   routes=$(istioctl proxy-config routes --context "$context" deploy/istio-ingressgateway.istio-system -o json)
-  if [[ "$routes" == *'outbound|80||api-edge-r4.acme.svc.cluster.local'* ]]; then break; fi
-  [[ "$attempt" != 60 ]] || { echo 'Ingress never received the api-edge-r4 route' >&2; false; }
+  if [[ "$routes" == *'outbound|80||api-edge-r5.acme.svc.cluster.local'* ]]; then break; fi
+  [[ "$attempt" != 60 ]] || { echo 'Ingress never received the api-edge-r5 route' >&2; false; }
   sleep 1
 done
 # Chapter 2 replaced portal with portal-next/api-edge; apply does not prune.
@@ -327,4 +327,4 @@ istioctl version --context "$context" --output=json | assert_istio_version proxi
 present=$(k -n acme get authorizationpolicy chapter-2-transition-button --ignore-not-found -o name)
 [[ -z "$present" ]] || { echo 'authorizationpolicy/chapter-2-transition-button is still present' >&2; false; }
 # <<< transition gate
-echo 'Chapter 4 ready: http://127.0.0.1:8098/'
+echo 'Chapter 5 ready: http://127.0.0.1:8098/'

@@ -19,7 +19,7 @@ metadata:
 spec:
   template:
     metadata:
-      name: api-edge-r4
+      name: api-edge-r5
       labels: { app: api-edge }
       annotations:
         autoscaling.knative.dev/min-scale: "0"
@@ -45,7 +45,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: api-edge
-          image: acme/api-edge:chapter-4
+          image: acme/api-edge:chapter-5
           imagePullPolicy: Never
           # Knative's CRD has no merge schema: kubectl apply sends the whole
           # containers list whenever it differs from the live object, and

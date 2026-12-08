@@ -12,22 +12,38 @@
 //! the listener placeholders are left out. tools/parity.ts reads the result
 //! unchanged.
 
-use std::str::FromStr;
-
 use blitz_dom::{BaseDocument, NodeData};
-use blitz_traits::events::DomEventKind;
 
 /// The attribute dioxus-native-dom adds to find an element with handlers.
 const DIOXUS_ID: &str = "data-dioxus-id";
 
-/// Whether `name` is a listener placeholder's. dioxus-native-dom names it
-/// after the event (`click` for `onclick`) and counts it as a listener when
-/// Blitz's `DomEventKind` reads that name, the events Blitz dispatches; so
-/// does this filter. Told by name, not by the placeholder value, so that an
-/// attribute of the page whose value happens to read `<rust func>` stays.
-/// (`DomEventKind` also reads an `on` prefix; no attribute here has one.)
+/// The events of dioxus-html's own list (the one its `on…` listener
+/// functions are generated from), each by the name dioxus-core hands the
+/// renderer: without its `on` (`mounted` for `onmounted`). The list comes
+/// through `with_html_event_groups!`, exported by dioxus-html but hidden from
+/// its docs: if its shape changes, this stops compiling instead of missing
+/// events.
+macro_rules! listener_names {
+    (enum Event { $(
+        #[convert = $converter:ident]
+        #[events = [$( $( #[$attr:meta] )* $name:ident => $raw:ident, )*]]
+        $( #[raw = [$( $raw_only:ident ),* $(,)?]] )?
+        $group:ident($data:ident),
+    )* }) => {
+        &[$($( stringify!($raw), )*)*]
+    };
+}
+
+const LISTENERS: &[&str] = dioxus::html::with_html_event_groups!(listener_names);
+
+/// Whether `name` is a listener placeholder's. dioxus-native-dom writes one
+/// for every handler, of any event, named after the event (`click` for
+/// `onclick`, `mounted` for `onmounted`), so this filter knows every event
+/// Dioxus has, not only the ones Blitz dispatches. Told by name, not by the
+/// placeholder value, so that an attribute of the page whose value happens to
+/// read `<rust func>` stays.
 fn is_listener(name: &str) -> bool {
-    DomEventKind::from_str(name).is_ok()
+    LISTENERS.contains(&name)
 }
 
 const VOID_ELEMENTS: [&str; 13] = [
@@ -115,6 +131,7 @@ mod tests {
             meta { http_equiv: "refresh", content: "0; url=a&b.html" }
             p { class: "crumb", "{text}" }
             p { title: "<rust func>", "a value, not a listener" }
+            p { onmounted: move |_| {}, onfocus: move |_| {}, "events Blitz does not dispatch" }
             table {
                 tbody {
                     tr { td {} td { class: "n", "1,000" } }
@@ -142,6 +159,7 @@ mod tests {
                 "<meta http-equiv=\"refresh\" content=\"0; url=a&amp;b.html\">",
                 "<p class=\"crumb\">Tom &amp; Jerry &lt;b&gt; &nbsp;› ok</p>",
                 "<p title=\"<rust func>\">a value, not a listener</p>",
+                "<p>events Blitz does not dispatch</p>",
                 "<table><tbody><tr><td></td><td class=\"n\">1,000</td></tr></tbody></table>",
                 "<a class=\"button\" href=\"x.csv\" download=\"say &quot;hi&quot;.csv\">Go</a>",
                 "</main></body></html>",
@@ -154,17 +172,26 @@ mod tests {
         // If dioxus-native-dom stops writing these, the filter above is stale.
         let mut doc = DioxusDocument::new(VirtualDom::new(Sample), DocumentConfig::default());
         doc.initial_build();
-        let button = doc.query_selector("a.button").unwrap().unwrap();
-        let attributes: Vec<(String, String)> = doc
-            .get_node(button)
-            .unwrap()
-            .attrs()
-            .unwrap()
-            .iter()
-            .map(|attribute| (attribute.name.local.to_string(), attribute.value.clone()))
-            .collect();
-        assert!(attributes.contains(&("click".to_owned(), "<rust func>".to_owned())), "{attributes:?}");
-        assert!(is_listener("click"));
-        assert!(attributes.iter().any(|(name, _)| name == DIOXUS_ID), "{attributes:?}");
+        let attributes = |selector: &str| -> Vec<(String, String)> {
+            let id = doc.query_selector(selector).unwrap().unwrap();
+            doc.get_node(id)
+                .unwrap()
+                .attrs()
+                .unwrap()
+                .iter()
+                .map(|attribute| (attribute.name.local.to_string(), attribute.value.clone()))
+                .collect()
+        };
+        let placeholder = |name: &str| (name.to_owned(), "<rust func>".to_owned());
+        let button = attributes("a.button");
+        assert!(button.contains(&placeholder("click")), "{button:?}");
+        assert!(button.iter().any(|(name, _)| name == DIOXUS_ID), "{button:?}");
+        let other = attributes("p:not([class]):not([title])");
+        assert!(other.contains(&placeholder("mounted")), "{other:?}");
+        assert!(other.contains(&placeholder("focus")), "{other:?}");
+        for name in ["click", "mounted", "focus"] {
+            assert!(is_listener(name), "{name}");
+        }
+        assert!(!is_listener("title"));
     }
 }

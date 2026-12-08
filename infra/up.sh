@@ -53,8 +53,13 @@ for tool in perl node bun bazel docker kind kubectl istioctl; do command -v "$to
 [[ $(node -p 'process.versions.node.split(".")[0]') == 24 ]] || { echo 'Node 24 is required' >&2; exit 1; }
 # D6: Bun is the package manager and script runner; services still run on Node.
 [[ $(bun --version) == 1.3.5 ]] || { echo 'Bun 1.3.5 is required' >&2; exit 1; }
+# Chapter 4: the Bazel .bazelversion names (Bazelisk honours it; a plain bazel
+# binary must be that version).
+[[ $(bazel --version) == "bazel $(cat .bazelversion)" ]] || { echo "Bazel $(cat .bazelversion) is required" >&2; exit 1; }
 
 assert_istio_version() {
+  # JavaScript, not shell: its ${...} are template literals.
+  # shellcheck disable=SC2016
   node --input-type=module -e '
     import { readFileSync } from "node:fs";
     import assert from "node:assert/strict";
@@ -100,13 +105,20 @@ const actual = ['merchants.csv', 'transactions.csv'].map((file) =>
   `${createHash('sha256').update(readFileSync(`baseline/data/${file}`)).digest('hex')}  data/${file}\n`).join('');
 assert.equal(actual, readFileSync('golden/data.sha256', 'utf8'), 'Generated data differs from golden');
 JS
-# Chapter 3 gates: lint (S-04 no useEffect, S-03 console.log only), the
-# dependency audit (C-06) and the Storybook static build. No image builds
-# Storybook, and its glob is overridden outside the consumer's declared range
-# (SECURITY.md 2.3), so this build is what proves the override still works.
-# Any finding fails the bring-up. Chapter 4 adds the lockfile cross-check:
-# Bazel reads services/pnpm-lock.yaml, which must be derived from bun.lock.
-(cd services && bun install --frozen-lockfile && ../tools/pnpm-lock.sh check && bun run test && bun run typecheck && bun run lint && bun audit && bun run --cwd design-system storybook:build)
+# Gates on Bun's graph: the install from bun.lock, the dependency audit
+# (C-06) and, from Chapter 4, the lockfile cross-check: Bazel reads
+# services/pnpm-lock.yaml, which must resolve exactly what bun.lock does
+# (tools/pnpm-lock.sh, tools/lockfiles.ts). Any finding fails the bring-up.
+(cd services && bun install --frozen-lockfile && ../tools/pnpm-lock.sh check && bun audit)
+# Gates on the graph the images are built from (Chapter 4): `bazel test //...`
+# builds every target and runs every test there, which covers Chapter 3's
+# other gates on the same sources: the tests (bun run test), the four
+# typecheck projects, lint (S-04 no useEffect, S-03 console.log only) and the
+# Storybook static build, the proof that its out-of-range glob override still
+# works (SECURITY.md 2.3). It adds what only Bazel checks: the committed
+# HTTP/1 guard manifest, next-render over the real build, the lockfile and
+# kafkajs patch cross-checks and shellcheck.
+bazel test //...
 
 # A fresh machine needs only the listed tools and a running Docker daemon.
 cluster_present=false
@@ -177,11 +189,15 @@ for image in docker.io/istio/pilot:1.31.2@sha256:cc1376dfd15b82c2e1a5dae72c30645
 done
 # >>> Chapter 4 (S-05): Bazel builds the nine images (rules_oci, on the
 # pinned bases it pulls itself); `bazel run` of each oci_load loads it into
-# Docker as acme/<name>:chapter-4, and load_image imports it into kind.
+# Docker as acme/<name>:chapter-4, and load_image imports it into kind. The
+# list is //:images (BUILD.bazel), the only place that names them.
 bazel build //:images
-for image in ingest hierarchy settlement button counter interactions portal-next api-edge button-worker; do
-  bazel run "//services/$image:image_load"
-  load_image "acme/$image:chapter-4"
+images=$(bazel query 'labels(srcs, //:images)')
+[[ $(wc -l <<< "$images") -eq 9 ]] || { echo 'Expected nine images in //:images' >&2; false; }
+for label in $images; do
+  bazel run "${label}_load"
+  package=${label%:image}
+  load_image "acme/${package##*/}:chapter-4"
 done
 # <<< Chapter 4
 

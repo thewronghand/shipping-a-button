@@ -143,18 +143,36 @@ impl ClientContext for KernelContext {
     }
 
     fn error(&self, error: KafkaError, reason: &str) {
-        // Only losing every broker changes readiness. A fatal idempotent
-        // producer error does not, as in KafkaJS: there a send that failed
-        // for good was retried every second forever (`retryKafka`), each
-        // failure clearing `healthyAt` (the publisher's `recover`) until the
-        // monitor set it again, and the process never exited. Publisher
-        // keeps that: `publish_event` retries and `recover` clears it.
+        // Only losing every broker changes readiness. A fatal error arrives
+        // here with its underlying code and is not told apart (rdkafka drops
+        // `rd_kafka_event_error_is_fatal`); the next failed send finds it
+        // (`exit_if_fatal`).
         if error.rdkafka_error_code() == Some(RDKafkaErrorCode::AllBrokersDown) {
             self.health.connected.store(false, Ordering::SeqCst);
             self.health.healthy_at.store(0, Ordering::SeqCst);
         }
         println!("kafka error: {error}: {reason}");
     }
+}
+
+/// librdkafka's fatal error (`rd_kafka_fatal_error`), raised by the
+/// idempotent producer (an out-of-order sequence, say): the client fails
+/// every later send. This differs from KafkaJS, which had no fatal state:
+/// there a failed send was retried every second forever (`retryKafka`) and
+/// could succeed again, and the process never exited. Retrying here would
+/// never recover, so a failed send that finds the client fatal logs it and
+/// exits 1, and the service restarts with a new client.
+pub fn exit_if_fatal<C: ClientContext>(client: &Client<C>) {
+    if let Some(error) = fatal_error(client) {
+        println!("{error}");
+        std::process::exit(1);
+    }
+}
+
+fn fatal_error<C: ClientContext>(client: &Client<C>) -> Option<String> {
+    client
+        .fatal_error()
+        .map(|(code, reason)| format!("Kafka client failed for good: {code:?}: {reason}"))
 }
 
 /// The linked librdkafka's version, for startup logs.
@@ -484,7 +502,10 @@ impl EventSender for FutureProducer<KernelContext> {
         FutureProducer::send(self, record, Timeout::Never)
             .await
             .map(|_| ())
-            .map_err(|(error, _)| kafka_error(error))
+            .map_err(|(error, _)| {
+                exit_if_fatal(self.client());
+                kafka_error(error)
+            })
     }
 }
 
@@ -1034,6 +1055,34 @@ mod tests {
             "2026-07".to_owned(),
             occurred_at.to_owned(),
         ))
+    }
+
+    // A fatal error (fabricated here with librdkafka's
+    // `rd_kafka_test_fatal_error`) reaches the error callback with its
+    // underlying code, not `Fatal`; the client's `fatal_error()` tells it
+    // apart, and every later send fails, so a failed send checks it.
+    #[tokio::test]
+    async fn a_failed_send_finds_a_librdkafka_fatal_error() {
+        let producer = idempotent_producer("fatal-test").unwrap();
+        assert_eq!(fatal_error(producer.client()), None);
+        let code = unsafe {
+            rdkafka::bindings::rd_kafka_test_fatal_error(
+                producer.client().native_ptr(),
+                RDKafkaRespErr::RD_KAFKA_RESP_ERR_OUT_OF_ORDER_SEQUENCE_NUMBER,
+                c"fabricated".as_ptr(),
+            )
+        };
+        assert_eq!(code, RDKafkaRespErr::RD_KAFKA_RESP_ERR_NO_ERROR);
+        let record = FutureRecord::to(topics::PRESSED).key("M001").payload("{}");
+        let failed = FutureProducer::send(&producer, record, Timeout::Never).await;
+        assert!(failed.is_err());
+        assert_eq!(
+            fatal_error(producer.client()).as_deref(),
+            Some(
+                "Kafka client failed for good: OutOfOrderSequenceNumber: \
+                 test_fatal_error: fabricated"
+            )
+        );
     }
 
     #[derive(Default)]

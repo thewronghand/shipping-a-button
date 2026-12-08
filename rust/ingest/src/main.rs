@@ -12,7 +12,9 @@ use acme_kernel::events::{
 };
 use acme_kernel::figures::{parse_merchants, parse_transactions};
 use acme_kernel::json::stringify;
-use acme_kernel::kafka::{ensure_topics, idempotent_producer, retry_kafka, Admin, KernelContext};
+use acme_kernel::kafka::{
+    ensure_topics, exit_if_fatal, idempotent_producer, retry_kafka, Admin, KernelContext,
+};
 use acme_kernel::{Error, Result};
 use rdkafka::error::{KafkaError, RDKafkaErrorCode};
 use rdkafka::producer::{FutureProducer, FutureRecord, Producer};
@@ -131,14 +133,20 @@ async fn send_batch(
                     record = returned;
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
-                Err((error, _)) => return Err(Error::new(error.to_string())),
+                Err((error, _)) => {
+                    exit_if_fatal(producer.client());
+                    return Err(Error::new(error.to_string()));
+                }
             }
         }
     }
     for delivery in deliveries {
         match delivery.await {
             Ok(Ok(_)) => {}
-            Ok(Err((error, _))) => return Err(Error::new(error.to_string())),
+            Ok(Err((error, _))) => {
+                exit_if_fatal(producer.client());
+                return Err(Error::new(error.to_string()));
+            }
             Err(_) => return Err(Error::new("Delivery report lost")),
         }
     }

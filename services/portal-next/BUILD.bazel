@@ -32,7 +32,8 @@ next_app(
 )
 
 # next-render.test.ts renders through the real build (it skips without one,
-# as `bun run test` does in a fresh checkout).
+# as `bun run test` does in a fresh checkout), with the markup contract's
+# fragments in place of portal-leptos.
 node_tests(
     name = "test",
     srcs = glob(["src/*.test.ts"]),
@@ -40,6 +41,7 @@ node_tests(
         ":lib",
         ":next_build",
         ":node_modules/next",
+        "//testdata/contract:files",
         "//tools:srcs",
     ],
 )

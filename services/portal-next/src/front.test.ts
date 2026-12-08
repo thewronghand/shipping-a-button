@@ -38,8 +38,8 @@ async function fixture(render: (request: IncomingMessage, response: ServerRespon
   });
   const backend = await listen(downstream);
   const sent: { topic: Topic; event: BeaconEvent; key?: string }[] = [];
-  const state = { available: true };
-  const handler = portalFront({ hierarchy: backend, settlement: backend, counter: backend }, async () => state.available,
+  const state = { available: true, down: new Set<string>() };
+  const handler = portalFront({ hierarchy: backend, settlement: backend, leptos: backend }, async (name) => state.available && !state.down.has(name),
     async (topic, event, key) => { sent.push({ topic, event, key }); }, render, assets);
   const { application, drain } = httpServers(handler, () => true);
   const base = await listen(application);
@@ -116,6 +116,28 @@ test("405, 404, 301 and 503 are decided before Next renders anything", async () 
     await f.drain();
     assert.equal(renders, 0);
     assert.equal(f.sent.length, 0);
+  } finally { await f.close(); }
+});
+
+test("a period page also waits for portal-leptos, which renders its holes; other pages do not", async () => {
+  let renders = 0;
+  const f = await fixture(async (request, response) => { renders++; await streamingNext(request, response); });
+  try {
+    f.state.down.add("portal-leptos");
+    assert.equal((await fetch(f.base + "/m/M001/2026-07.html")).status, 503);
+    await f.drain();
+    assert.equal(renders, 0);
+    for (const path of ["/", "/m/M001/"]) {
+      const response = await fetch(f.base + path);
+      assert.equal(response.status, 200, path);
+      await response.arrayBuffer();
+    }
+    // counter stays a dependency of the period page: portal-leptos reads it.
+    f.state.down.clear();
+    f.state.down.add("counter");
+    assert.equal((await fetch(f.base + "/m/M001/2026-07.html")).status, 503);
+    await f.drain();
+    assert.equal(renders, 2);
   } finally { await f.close(); }
 });
 

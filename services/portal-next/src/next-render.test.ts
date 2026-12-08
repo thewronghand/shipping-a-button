@@ -16,6 +16,16 @@ import { contextHeader, lookup } from "./context.ts";
 import { portalFront } from "./front.ts";
 import { pageFigures } from "../../../tools/parity.ts";
 
+// portal-leptos is played by the markup contract's golden fragments
+// (testdata/contract/markup.json, from the design system's components) for
+// the data below.
+const markup = JSON.parse(readFileSync(new URL("../../../testdata/contract/markup.json", import.meta.url), "utf8")) as Record<string, { name: string; html: string }[]>;
+const golden = (group: string, name: string): string => {
+  const found = markup[group].find((fixture) => fixture.name === name);
+  assert.ok(found, `${group} ${name}`);
+  return found.html;
+};
+
 // The pre-head 502 against the real portal-next build, not a fake render. No
 // downstream fault reaches that branch (the shell is flushed before any hole
 // read), so the hole failure is injected by calling abort() before Next runs.
@@ -32,7 +42,6 @@ const daily: Day[] = [
   { date: "2026-07-02", settlement_date: "2026-07-06", transactions: 1, amount: 9_007_199_254_740_993n, fee: 135_107_988_821_114n, payout: 8_872_091_265_919_879n },
   { date: "2026-07-03", settlement_date: "2026-07-07", transactions: 1, amount: 1_000n, fee: 15n, payout: 985n },
 ];
-const summary = { merchant_id: "M001", period: "2026-07", transactions: 4, amount: 9_007_199_254_744_993n, fee: 135_107_988_821_174n, payout: 8_872_091_265_923_819n };
 
 // Parity's figures for the healthy render, captured from the Chapter 2 build
 // (bc7224c, before the design system and the chart) with the data above.
@@ -122,9 +131,9 @@ test("real Next build: a hole failure before the head was committed answers Chap
       const url = request.url ?? "";
       if (url === "/internal/m/M001") await json(response, merchant);
       else if (url === "/internal/periods") await json(response, { periods: ["2026-06", "2026-07"] });
-      else if (url.endsWith("/summary")) await json(response, summary);
-      else if (url.endsWith("/daily")) await json(response, daily);
-      else if (url === "/internal/counter") await json(response, { total: 1234, by_merchant: { M001: 7 } });
+      else if (url === "/internal/m/M001/2026-07/summary") await json(response, { html: golden("summaries", "beyond-2^53") });
+      else if (url === "/internal/m/M001/2026-07/daily") await json(response, { html: golden("dailies", "beyond-2^53"), days: daily.map(({ payout }) => ({ payout })) });
+      else if (url === "/internal/m/M001/2026-07/counter") await json(response, { html: golden("counters", "pressed") });
       else await writeResponse(response, 404, "not found\n");
     })();
   });
@@ -142,7 +151,7 @@ test("real Next build: a hole failure before the head was committed answers Chap
     const render = app.getRequestHandler();
     const state = { preHead: false };
     const sent: string[] = [];
-    const handler = portalFront({ hierarchy: backend, settlement: backend, counter: backend }, async () => true,
+    const handler = portalFront({ hierarchy: backend, settlement: backend, leptos: backend }, async () => true,
       async (topic) => { sent.push(topic); }, (request, response) => {
         if (state.preHead) lookup(String(request.headers[contextHeader]))?.abort(new Error("injected hole failure"));
         return render(request, response);

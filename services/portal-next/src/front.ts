@@ -11,7 +11,7 @@ import type { Assets } from "./assets.ts";
 import { contextHeader, register, release } from "./context.ts";
 import type { Origins, PageData } from "./context.ts";
 
-type Dependency = "hierarchy" | "settlement" | "counter";
+type Dependency = "hierarchy" | "settlement" | "counter" | "portal-leptos";
 type Context = { merchant_id?: string; period?: string };
 
 // The thin front server in front of Next (Chapter 2 contract shim). It sees the raw
@@ -22,7 +22,7 @@ type Context = { merchant_id?: string; period?: string };
 // addition is the build's exact client asset list (README C-15), answered
 // here from memory after the method check; Next never sees those requests.
 export function portalFront(
-  origins: Origins & { hierarchy: string },
+  origins: Origins & { hierarchy: string; settlement: string },
   available: (name: Dependency) => Promise<boolean>,
   publish: (topic: Topic, event: BeaconEvent, key?: string) => Promise<void>,
   render: NextHandler,
@@ -42,7 +42,10 @@ export function portalFront(
     const found = route(requestPath(request));
     // FR-5 JSON moved to api-edge; the ingress never routes /api/ here.
     if (!found || found.type === "api-list" || found.type === "api-figure") throw new HttpError(404, "not found");
-    if (!(await Promise.all(dependencies(found).map((name) => available(name)))).every(Boolean)) throw new HttpError(503, "route dependencies unavailable");
+    // A period page's holes are rendered by portal-leptos from settlement and
+    // counter, which stay dependencies of the route as before (Chapter 5).
+    const needed: Dependency[] = found.type === "period" ? [...dependencies(found), "portal-leptos"] : dependencies(found);
+    if (!(await Promise.all(needed.map((name) => available(name)))).every(Boolean)) throw new HttpError(503, "route dependencies unavailable");
 
     let data: PageData;
     let target: string;
@@ -88,7 +91,7 @@ async function stream(request: Parameters<Handler>[0], response: Parameters<Hand
   const id = randomUUID();
   let answered = false;
   register(id, {
-    data, origins: { settlement: origins.settlement, counter: origins.counter },
+    data, origins: { leptos: origins.leptos },
     abort: (error: unknown) => {
       if (answered || response.destroyed) return;
       if (response.headersSent) {

@@ -24,8 +24,10 @@ const assets = staticAssets(fileURLToPath(new URL("../.next/static", import.meta
 const events = await publisher("portal-next");
 const hierarchy = process.env.HIERARCHY_URL ?? "http://hierarchy.acme.svc.cluster.local:8080";
 const settlement = process.env.SETTLEMENT_URL ?? "http://settlement.acme.svc.cluster.local:8080";
+// counter is only probed: portal-leptos reads it for the counter hole.
 const counterUrl = process.env.COUNTER_URL ?? "http://counter.acme.svc.cluster.local:8080";
-const downstream = { hierarchy, settlement, counter: counterUrl };
+const leptos = process.env.PORTAL_LEPTOS_URL ?? "http://portal-leptos.acme.svc.cluster.local:8080";
+const downstream = { hierarchy, settlement, counter: counterUrl, "portal-leptos": leptos };
 const available = Object.fromEntries(Object.entries(downstream).map(([name, url]) => [name, cachedReadiness(async () => {
   const probe = new URL("/readyz", url);
   probe.port = "8081";
@@ -34,5 +36,5 @@ const available = Object.fromEntries(Object.entries(downstream).map(([name, url]
   return response.ok;
 })]));
 
-serve(portalFront(downstream, (name) => available[name](), events.publish, (request, response) => render(request, response), assets),
+serve(portalFront({ hierarchy, settlement, leptos }, (name) => available[name](), events.publish, (request, response) => render(request, response), assets),
   events.ready, events.stop, requireGet, events.beginShutdown);

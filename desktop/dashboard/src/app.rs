@@ -558,7 +558,7 @@ mod tests {
     }
 
     /// M001's 2026-07 screen, loaded and laid out, with `seam` as its prop.
-    fn period_screen(runtime: &Runtime, origin: &str, probe: &Probe, seam: Seam) -> DioxusDocument {
+    fn loaded_july_screen(runtime: &Runtime, origin: &str, probe: &Probe, seam: Seam) -> DioxusDocument {
         let mut doc = document(AppProps {
             start: Route::parse("/m/M001/2026-07.html").unwrap(),
             api: Api::new(origin).unwrap(),
@@ -587,7 +587,7 @@ mod tests {
         let _env = SEAM_ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         std::env::set_var(SAVE_PATH_ENV, &leftover);
         let probe = Probe::default();
-        let mut doc = period_screen(&runtime, &origin, &probe, Seam::Cancel);
+        let mut doc = loaded_july_screen(&runtime, &origin, &probe, Seam::Cancel);
         click(&mut doc, "a.button").unwrap();
         let pressed = runtime.block_on(run_until(&mut doc, |_| probe.state().press.is_some(), "press"));
         std::env::remove_var(SAVE_PATH_ENV);
@@ -618,7 +618,7 @@ mod tests {
         let (origin, seen) = runtime.block_on(ingress(gate));
         let path = scratch_dir("elsewhere").join("s.csv");
         let probe = Probe::default();
-        let mut doc = period_screen(&runtime, &origin, &probe, Seam::Path(path.clone()));
+        let mut doc = loaded_july_screen(&runtime, &origin, &probe, Seam::Path(path.clone()));
         // Press on 2026-07, and while its statement is held back, move on
         // to 2026-08.
         click(&mut doc, "a.button").unwrap();

@@ -1,6 +1,5 @@
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
-import { object } from "./validation.ts";
 import { parseJson, stringifyJson } from "./json.ts";
 import { errorBody, HttpError, upstreamStatus } from "./errors.ts";
 
@@ -38,19 +37,6 @@ export async function json(response: ServerResponse, value: unknown, status = 20
 
 export function requireGet(request: IncomingMessage): void {
   if (request.method !== "GET") throw new HttpError(405, "GET only");
-}
-
-export async function readJson(request: IncomingMessage): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  let length = 0;
-  for await (const chunk of request) {
-    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
-    length += bytes.length;
-    if (length > 4_096) throw new HttpError(413, "beacon too large");
-    chunks.push(bytes);
-  }
-  try { return object(JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown); }
-  catch { throw new HttpError(400, "invalid JSON object"); }
 }
 
 export async function upstream(base: string, path: string): Promise<Response> {

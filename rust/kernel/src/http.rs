@@ -87,9 +87,9 @@ pub struct Request {
 /// it (`socketOnError`, when nothing was written yet): a head not received
 /// within `headersTimeout` or a request, body included, not received within
 /// `requestTimeout` (`checkConnections`) gets a bare 408, a head over
-/// `maxHeaderSize` a bare 431. hyper would add headers, so the connection
-/// writes them itself (`serve_connection`). Node counts both timeouts from
-/// the request's first byte (`last_message_start_`, set on
+/// `maxHeaderSize` a bare 431 (`HeadCount`). hyper would add headers, so the
+/// connection writes them itself (`serve_connection`). Node counts both
+/// timeouts from the request's first byte (`last_message_start_`, set on
 /// `on_message_begin`), and from the accept while no byte has arrived.
 struct Late {
     received: watch::Sender<bool>,
@@ -113,26 +113,112 @@ impl Late {
     }
 }
 
-/// The connection's socket, noting when the request's first byte arrived.
+/// Node `maxHeaderSize`, counted as Node counts it while the head arrives:
+/// the bytes of the request target and of each header name and value, a
+/// value's leading spaces and tabs excluded and its trailing ones included,
+/// not the method, the version, the colon or the line ends (llhttp's spans,
+/// summed by node_http_parser as each chunk arrives). A count of the limit or
+/// more gets Node's bare 431 at once, even before the head is complete.
+struct HeadCount {
+    part: HeadPart,
+    counted: usize,
+    limit: usize,
+}
+
+#[derive(Clone, Copy)]
+enum HeadPart {
+    Method,
+    Target,
+    Version,
+    LineStart,
+    Name,
+    BeforeValue,
+    Value,
+    Done,
+}
+
+impl HeadCount {
+    fn new(limit: usize) -> Self {
+        Self {
+            part: HeadPart::Method,
+            counted: 0,
+            limit,
+        }
+    }
+
+    /// Counts the next bytes of the connection; true once the head is over
+    /// the limit. Bytes after the head (the body) are not counted. A
+    /// malformed head is left to hyper.
+    fn over(&mut self, bytes: &[u8]) -> bool {
+        use HeadPart::*;
+        for &byte in bytes {
+            let (part, counts) = match (self.part, byte) {
+                (Done, _) => return false,
+                (Method, b' ') => (Target, false),
+                (Method, _) => (Method, false),
+                (Target, b' ') => (Version, false),
+                (Target, _) => (Target, true),
+                (Version, b'\n') => (LineStart, false),
+                (Version, _) => (Version, false),
+                (LineStart, b'\r') => (LineStart, false),
+                (LineStart, b'\n') => (Done, false),
+                (LineStart | Name, b':') => (BeforeValue, false),
+                (LineStart | Name, _) => (Name, true),
+                (BeforeValue, b' ' | b'\t' | b'\r') => (BeforeValue, false),
+                (BeforeValue | Value, b'\n') => (LineStart, false),
+                (Value, b'\r') => (Value, false),
+                (BeforeValue | Value, _) => (Value, true),
+            };
+            self.part = part;
+            self.counted += usize::from(counts);
+            if self.counted >= self.limit {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// The connection's socket as hyper reads it: notes when the request's first
+/// byte arrived, and counts the head (`HeadCount`). A head over the limit is
+/// answered with Node's 431 (`Late`) and hyper reads nothing more, so it
+/// cannot answer on its own.
 struct Noting<S> {
     stream: S,
-    late: Option<Arc<Late>>,
+    late: Arc<Late>,
+    head: HeadCount,
+    refused: bool,
 }
 
 impl<S: AsyncRead + Unpin> AsyncRead for Noting<S> {
     fn poll_read(
-        mut self: Pin<&mut Self>,
+        self: Pin<&mut Self>,
         context: &mut Context<'_>,
         buffer: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
-        let before = buffer.filled().len();
-        let polled = Pin::new(&mut self.stream).poll_read(context, buffer);
-        if buffer.filled().len() > before {
-            if let Some(late) = self.late.take() {
-                late.first_byte.send_replace(Some(Instant::now()));
-            }
+        let this = self.get_mut();
+        if this.refused {
+            // `serve_connection` ends the connection on the answer.
+            return Poll::Pending;
         }
-        polled
+        let before = buffer.filled().len();
+        let polled = std::task::ready!(Pin::new(&mut this.stream).poll_read(context, buffer));
+        let arrived = &buffer.filled()[before..];
+        if arrived.is_empty() {
+            return Poll::Ready(polled);
+        }
+        if this.late.first_byte.borrow().is_none() {
+            this.late.first_byte.send_replace(Some(Instant::now()));
+        }
+        if this.head.over(arrived) {
+            buffer.set_filled(before);
+            this.refused = true;
+            this.late
+                .answer
+                .send_replace(Some(HEADER_FIELDS_TOO_LARGE_REPLY));
+            return Poll::Pending;
+        }
+        Poll::Ready(polled)
     }
 }
 
@@ -538,29 +624,6 @@ impl Application {
     }
 }
 
-/// Node `maxHeaderSize`, counted as Node counts it: the bytes of the request
-/// target and of each header name and value, not the method, the version,
-/// ": " or line ends (llhttp's spans, summed by node_http_parser). A count of
-/// `limit` or more gets Node's bare 431 (`Late`). hyper drops a value's
-/// trailing spaces and tabs, which Node counts, so a head padded that way
-/// near the limit may pass here where Node refused it.
-fn oversized(parts: &hyper::http::request::Parts, limit: usize) -> bool {
-    let counted = parts.uri.to_string().len()
-        + parts
-            .headers
-            .iter()
-            .map(|(name, value)| name.as_str().len() + value.len())
-            .sum::<usize>();
-    counted >= limit
-}
-
-/// Marks the request as answered by the connection (`Late`); the service
-/// then ends the connection without a response of its own.
-fn refuse(late: &Late, answer: &'static [u8]) -> Result<Reply> {
-    late.answer.send_replace(Some(answer));
-    Err(Error::new("answered by the connection"))
-}
-
 /// Two differences from Node that hyper does not let us change, both outside
 /// what the portal and the parity tool send: an HTTP/1.0 request gets an
 /// `HTTP/1.0` status line (Node always wrote `HTTP/1.1`), and a raw `<`, `>`
@@ -574,10 +637,13 @@ fn builder(max_header_size: usize) -> hyper::server::conn::http1::Builder {
         // dispatched; Node dispatched it but the kernel ignored it).
         .keep_alive(false)
         .title_case_headers(true)
-        // A backstop only: `oversized` applies Node's `maxHeaderSize`. Node
-        // does not count ": " and line ends (4 bytes for each of up to 2000
-        // header lines) or a value's leading spaces, so the raw head may be
-        // longer than the limit; twice the limit leaves room for that.
+        // A backstop only: `HeadCount` applies Node's `maxHeaderSize` as the
+        // head arrives. Node does not count ": " and line ends (4 bytes for
+        // each of up to 2000 header lines) or a value's leading spaces, so
+        // the raw head may be longer than the limit; twice the limit leaves
+        // room for that. A head under the limit but over twice it in raw
+        // bytes (more than 32 KiB of leading spaces) gets hyper's 431 with
+        // `Date` and `Content-Length` where Node took the request.
         .max_buf_size(2 * max_header_size)
         // Node's `maxHeadersCount` (2000); Node dropped headers beyond it,
         // hyper refuses the request.
@@ -601,11 +667,11 @@ pub struct HttpServers {
 
 async fn serve_connection<S>(
     stream: TcpStream,
-    builder: hyper::server::conn::http1::Builder,
     service: S,
     mut closing: watch::Receiver<bool>,
     late: Arc<Late>,
     headers_timeout: Duration,
+    max_header_size: usize,
 ) -> bool
 where
     S: hyper::service::Service<hyper::Request<Incoming>, Response = Reply> + Send,
@@ -627,9 +693,12 @@ where
     let accepted = Instant::now();
     let stream = Noting {
         stream,
-        late: Some(Arc::clone(&late)),
+        late: Arc::clone(&late),
+        head: HeadCount::new(max_header_size),
+        refused: false,
     };
-    let mut connection = Box::pin(builder.serve_connection(TokioIo::new(stream), service));
+    let mut connection =
+        Box::pin(builder(max_header_size).serve_connection(TokioIo::new(stream), service));
     let served = async {
         tokio::select! {
             result = connection.as_mut() => return result.is_ok(),
@@ -726,47 +795,38 @@ impl HttpServers {
                     hyper::service::service_fn(move |request: hyper::Request<Incoming>| {
                         late.received.send_replace(true);
                         let (parts, body) = request.into_parts();
-                        let refused = oversized(&parts, APPLICATION_MAX_HEADER_SIZE)
-                            .then(|| refuse(&late, HEADER_FIELDS_TOO_LARGE_REPLY));
-                        let receiver = refused.is_none().then(|| {
-                            let (sender, receiver) = oneshot::channel();
-                            let response = Response {
-                                state: Arc::new(ResponseState {
-                                    sender: Mutex::new(Some(sender)),
-                                    finished: finished_receiver.clone(),
-                                    late: Arc::clone(&late),
-                                }),
-                            };
-                            let request = Request {
-                                parts,
-                                body: Some(body),
-                                deadline: late.started() + APPLICATION_TIMEOUT,
-                                late: Some(Arc::clone(&late)),
-                            };
-                            let (app, tracked) = (Arc::clone(&app), app.handlers.enter());
-                            tokio::spawn(async move {
-                                let _tracked = tracked;
-                                app.run(request, response).await;
-                            });
-                            receiver
+                        let (sender, receiver) = oneshot::channel();
+                        let response = Response {
+                            state: Arc::new(ResponseState {
+                                sender: Mutex::new(Some(sender)),
+                                finished: finished_receiver.clone(),
+                                late: Arc::clone(&late),
+                            }),
+                        };
+                        let request = Request {
+                            parts,
+                            body: Some(body),
+                            deadline: late.started() + APPLICATION_TIMEOUT,
+                            late: Some(Arc::clone(&late)),
+                        };
+                        let (app, tracked) = (Arc::clone(&app), app.handlers.enter());
+                        tokio::spawn(async move {
+                            let _tracked = tracked;
+                            app.run(request, response).await;
                         });
                         async move {
-                            match (refused, receiver) {
-                                (Some(refused), _) => refused,
-                                (None, Some(receiver)) => receiver
-                                    .await
-                                    .map_err(|_| Error::new("Handler finished without a response")),
-                                (None, None) => Err(Error::new("unreachable")),
-                            }
+                            receiver
+                                .await
+                                .map_err(|_| Error::new("Handler finished without a response"))
                         }
                     });
                 let written = serve_connection(
                     stream,
-                    builder(APPLICATION_MAX_HEADER_SIZE),
                     service,
                     closing,
                     connection_late,
                     APPLICATION_TIMEOUT,
+                    APPLICATION_MAX_HEADER_SIZE,
                 )
                 .await;
                 finished.send_replace(Some(written));
@@ -784,9 +844,6 @@ impl HttpServers {
                         late.received.send_replace(true);
                         async move {
                             let parts = request.into_parts().0;
-                            if oversized(&parts, PROBE_MAX_HEADER_SIZE) {
-                                return refuse(&late, HEADER_FIELDS_TOO_LARGE_REPLY);
-                            }
                             // Node's probe handler looked at the method first.
                             if parts.method != Method::GET {
                                 return reply(
@@ -808,11 +865,11 @@ impl HttpServers {
                     });
                 serve_connection(
                     stream,
-                    builder(PROBE_MAX_HEADER_SIZE),
                     service,
                     closing,
                     connection_late,
                     PROBE_HEADERS_TIMEOUT,
+                    PROBE_MAX_HEADER_SIZE,
                 )
                 .await;
             }
@@ -1349,6 +1406,54 @@ mod tests {
                 refused,
                 "HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\n\r\n"
             );
+        }
+        servers.close().await;
+    }
+
+    // Node 24.11.1 with `maxHeaderSize: 32_768`, measured: the head is
+    // counted as it arrives, so a client that stalls once the count reaches
+    // the limit gets the bare 431 at once (not a 408 after 5 s), and so does
+    // a raw head over twice the limit (not hyper's own 431). A value's
+    // trailing spaces and tabs count, its leading ones and a blank value do
+    // not; the target counts.
+    #[tokio::test]
+    async fn heads_are_counted_as_they_arrive() {
+        let mut servers = servers(answering("ok"), ready_now(|| true)).await;
+        let pad = |n: usize| "x".repeat(n);
+        for refused in [
+            format!("GET / HTTP/1.1\r\nHost: test\r\nX-Pad: {}", pad(32_754)),
+            format!(
+                "GET / HTTP/1.1\r\nHost: test\r\nX-Pad: {}\r\n\r\n",
+                pad(70_000)
+            ),
+            format!(
+                "GET / HTTP/1.1\r\nHost: test\r\nX-Pad: {} \r\n\r\n",
+                pad(32_753)
+            ),
+            format!(
+                "GET / HTTP/1.1\r\nHost: test\r\nX-Pad: {}\t\r\n\r\n",
+                pad(32_753)
+            ),
+            format!("GET /{} HTTP/1.1\r\nHost: test\r\n\r\n", pad(32_759)),
+        ] {
+            assert_eq!(
+                exchange(servers.application, &refused).await,
+                "HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\n\r\n"
+            );
+        }
+        for passing in [
+            format!(
+                "GET / HTTP/1.1\r\nHost: test\r\nX-Pad:   {}\r\n\r\n",
+                pad(32_753)
+            ),
+            format!(
+                "GET / HTTP/1.1\r\nHost: test\r\nX-E:   \r\nX-Pad: {}\r\n\r\n",
+                pad(32_750)
+            ),
+            format!("GET /{} HTTP/1.1\r\nHost: test\r\n\r\n", pad(32_758)),
+        ] {
+            let reply = exchange(servers.application, &passing).await;
+            assert!(reply.starts_with("HTTP/1.1 200 "), "{reply:.60}");
         }
         servers.close().await;
     }

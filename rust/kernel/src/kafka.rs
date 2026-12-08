@@ -143,6 +143,12 @@ impl ClientContext for KernelContext {
     }
 
     fn error(&self, error: KafkaError, reason: &str) {
+        // Only losing every broker changes readiness. A fatal idempotent
+        // producer error does not, as in KafkaJS: there a send that failed
+        // for good was retried every second forever (`retryKafka`), each
+        // failure clearing `healthyAt` (the publisher's `recover`) until the
+        // monitor set it again, and the process never exited. Publisher
+        // keeps that: `publish_event` retries and `recover` clears it.
         if error.rdkafka_error_code() == Some(RDKafkaErrorCode::AllBrokersDown) {
             self.health.connected.store(false, Ordering::SeqCst);
             self.health.healthy_at.store(0, Ordering::SeqCst);

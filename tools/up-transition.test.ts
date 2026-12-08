@@ -24,13 +24,14 @@ function run(body: string, env: Record<string, string> = {}): { status: number |
       // K_PODS: the portal-next pods `get pods` lists, each as
       // name,phase,restartedAt, or "fail"; K_WAIT=fail: waiting for a
       // deletion times out; K_APPLY_FAIL: the manifest whose apply fails;
-      // K_GET: a transition policy is present or `get` fails.
+      // K_GET: the transition policies present, or "fail".
       `k() { echo "k $*" >> "$CALLS";
         if [[ "$*" == *" get pods "* ]]; then [[ "\${K_PODS:-}" != fail ]] || return 1
           for pod in \${K_PODS:-}; do IFS=, read -r name phase restarted <<< "$pod"; printf '%s\\t%s\\t%s\\n' "$name" "$phase" "$restarted"; done; return 0; fi
         if [[ "$*" == *" wait --for=delete "* && "\${K_WAIT:-}" == fail ]]; then return 1; fi
         if [[ -n "\${K_APPLY_FAIL:-}" && "$*" == *"apply -f $K_APPLY_FAIL"* ]]; then return 1; fi
-        if [[ "\${K_GET:-absent}" != absent && "$*" == *" get "* ]]; then [[ "$K_GET" == fail ]] && return 1; echo authorizationpolicy.security.istio.io/chapter-2-transition-button; fi; return 0; }`,
+        if [[ "\${K_GET:-}" != "" && "$*" == *" get authorizationpolicy "* ]]; then [[ "$K_GET" == fail ]] && return 1
+          for policy in $K_GET; do [[ " $* " != *" $policy "* ]] || echo "authorizationpolicy.security.istio.io/$policy"; done; fi; return 0; }`,
       `istioctl() { echo "istioctl $*" >> "$CALLS"; [[ "\${ISTIOCTL:-}" != fail ]] || return 1; [[ "\${ISTIOCTL:-}" != routed ]] || echo '"outbound|8080||button-worker.acme.svc.cluster.local"'; return 0; }`,
       `diagnostics() { echo "diagnostics $1" >> "$CALLS"; }`,
       "sleep() { :; }",
@@ -170,9 +171,20 @@ test("up.sh's guard deletes both transitions once only this rollout's portal-nex
   assert.doesNotMatch(result.stderr, /Kept/);
 });
 
+// The counter's transition closes only once portal-next's new rollout is
+// known and has finished (T5 review).
+test("up.sh closes counter's transition only after portal-next's rollout", () => {
+  const counter = up.indexOf("# >>> counter transition");
+  const loop = /\nfor service in ([^;\n]*); do\n {2}k -n acme rollout status "deployment\/\$service" --timeout=600s\ndone\n/.exec(up);
+  assert.ok(loop && loop[1].split(" ").includes("portal-next"), "the rollout status loop covers portal-next");
+  assert.ok(loop.index < counter, "the counter transition follows the rollout status loop");
+  assert.ok(up.indexOf("portal_next_rollout=$(") < loop.index, "the rollout is recorded before");
+});
+
+// Each policy on its own: a gate that missed one would pass here (T5 review).
 test("up.sh's final transition gate fails closed", () => {
   assert.equal(run(block("transition gate")).status, 0);
-  for (const state of ["present", "fail"]) {
+  for (const state of ["chapter-2-transition-button", "chapter-5-transition-counter", "fail"]) {
     const result = run(block("transition gate"), { K_GET: state });
     assert.notEqual(result.status, 0, state);
     assert.ok(!result.log.includes("done"), state);

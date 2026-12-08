@@ -244,17 +244,26 @@ crate.annotation(
 )
 
 # stylo's build script runs Python ($PYTHON3, else `python3` on PATH, the
-# host's). Give it rules_python's interpreter instead, the CPython 3.11 build
-# rules_python 1.7.0 (in the graph through other modules) already defines.
-# The repository is named canonically: crate_universe writes these labels
-# into @crates_desktop, which cannot see the root module's apparent names.
+# host's). Give it rules_python's CPython 3.11 instead, asked for here by
+# version (rules_python is in the graph through other modules too; the
+# version is the one they resolve to). crate_universe writes the annotation's
+# labels into @crates_desktop, which cannot see the root module's apparent
+# names, so they name the main repository's aliases of that interpreter
+# (desktop/BUILD.bazel), labels that stay the same whatever rules_python calls
+# its repositories.
+bazel_dep(name = "rules_python", version = "1.7.0")
+
+python = use_extension("@rules_python//python/extensions:python.bzl", "python")
+python.toolchain(python_version = "3.11")
+use_repo(python, "python_3_11")
+
 crate.annotation(
     build_script_env = {
-        "PYTHON3": "$(execpath @@rules_python++python+python_3_11_aarch64-apple-darwin//:bin/python3)",
+        "PYTHON3": "$(execpath @@//desktop:python3)",
     },
     build_script_tools = [
-        "@@rules_python++python+python_3_11_aarch64-apple-darwin//:bin/python3",
-        "@@rules_python++python+python_3_11_aarch64-apple-darwin//:files",
+        "@@//desktop:python3",
+        "@@//desktop:python3_runtime",
     ],
     crate = "stylo",
     repositories = ["crates_desktop"],

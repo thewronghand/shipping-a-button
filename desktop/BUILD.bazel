@@ -4,3 +4,20 @@ exports_files([
     "Cargo.lock",
     "Cargo.toml",
 ])
+
+# The interpreter stylo's build script runs (MODULE.bazel's stylo annotation):
+# rules_python's CPython 3.11 for the platform the script runs on, and the
+# files it needs (its standard library). In the main repository so that
+# @crates_desktop can name them by a label that does not depend on
+# rules_python's repository names.
+alias(
+    name = "python3",
+    actual = "@python_3_11//:python3",
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "python3_runtime",
+    actual = "@python_3_11//:files",
+    visibility = ["//visibility:public"],
+)

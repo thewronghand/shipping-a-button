@@ -15,5 +15,8 @@ path = "src/main.rs"
 acme-kernel.workspace = true
 leptos.workspace = true
 serde.workspace = true
-serde_json.workspace = true
 tokio.workspace = true
+
+# The markup contract test reads testdata/contract/markup.json.
+[dev-dependencies]
+serde_json.workspace = true

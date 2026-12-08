@@ -1,5 +1,0 @@
-{
-  "name": "@acme/hierarchy", "version": "1.0.0", "private": true, "type": "module",
-  "dependencies": { "@acme/kernel": "1.0.0", "neo4j-driver": "5.26.0" },
-  "scripts": { "start": "node src/main.ts" }
-}

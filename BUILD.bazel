@@ -40,7 +40,6 @@ output_files(
     target = ":baseline_fixtures",
     visibility = [
         "//rust/ingest:__pkg__",
-        "//services/ingest:__pkg__",
     ],
 )
 
@@ -48,7 +47,6 @@ exports_files(
     ["golden/data.sha256"],
     visibility = [
         "//rust/ingest:__pkg__",
-        "//services/ingest:__pkg__",
     ],
 )
 

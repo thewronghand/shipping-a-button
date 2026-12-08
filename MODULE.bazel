@@ -41,16 +41,10 @@ npm.npm_translate_lock(
         "//services:pnpm-workspace.yaml",
         "//services:patches/kafkajs@2.2.4.patch",
         "//services/api-edge:package.json",
-        "//services/button:package.json",
         "//services/button-worker:package.json",
-        "//services/counter:package.json",
         "//services/design-system:package.json",
-        "//services/hierarchy:package.json",
-        "//services/ingest:package.json",
-        "//services/interactions:package.json",
         "//services/kernel:package.json",
         "//services/portal-next:package.json",
-        "//services/settlement:package.json",
     ],
     # pnpm-lock.yaml does not record bins. tools/lint-gate.test.ts runs
     # services/node_modules/.bin/eslint, as `bun run lint` does.
@@ -124,6 +118,8 @@ register_toolchains("@rust_toolchains//:all")
 
 # >>> Chapter 5 (S-06): the Rust services, cross-built on the macOS arm64 host
 # for the linux arm64 images.
+# Any edit to this file changes the portal-next and api-edge digests, by
+# Chapter 4's design (tools/next_app.bzl hashes //:MODULE.bazel).
 
 # A C toolchain for linux arm64 inside Bazel (zig 0.15.2): rustc links through
 # it, and librdkafka and the -sys crates compile with it. glibc 2.28 as the

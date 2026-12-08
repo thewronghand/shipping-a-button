@@ -1,11 +1,5 @@
 packages:
   - kernel
-  - ingest
-  - hierarchy
-  - settlement
-  - button
-  - counter
-  - interactions
   - portal-next
   - api-edge
   - button-worker

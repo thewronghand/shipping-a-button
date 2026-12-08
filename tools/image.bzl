@@ -172,31 +172,6 @@ def rust_service_image(service, extra_layers = []):
         cmd = [binary],
     )
 
-def node_service_image(service, extra_layers = []):
-    """A Node service's image, as Chapter 3's runtime stage built it.
-
-    Args:
-        service: the workspace directory name under services/.
-        extra_layers: layers above the shared ones (ingest's data).
-    """
-    acme_image(
-        name = "image",
-        image = service,
-        base = "@node_slim_linux_arm64_v8",
-        layers = [
-            "//services:runtime_node_modules_layer",
-            "//services:runtime_sources_layer",
-        ] + extra_layers,
-        env = {
-            "NODE_ENV": "production",
-            "NODE_OPTIONS": "--max-old-space-size=160",
-        },
-        workdir = "/app/services/" + service,
-        user = "node",
-        exposed_ports = ["8080/tcp", "8081/tcp"],
-        cmd = ["node", "src/main.ts"],
-    )
-
 def next_app_image(app):
     """A Next app's image, as Chapter 3's next-app stage built it.
 

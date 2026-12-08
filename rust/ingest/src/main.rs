@@ -3,6 +3,7 @@
 //! the three input topics once: an empty topic is filled, a complete one is
 //! skipped, anything else is refused.
 
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -111,46 +112,66 @@ async fn connect(producer: &EventProducer) -> Result<()> {
 }
 
 /// KafkaJS `producer.send({ topic, acks: -1, messages })`: every message of
-/// the batch acknowledged by all replicas, or an error. As there, a retry
-/// sends the whole batch again; the final count check catches a duplicate.
+/// the batch acknowledged by all replicas, or an error. KafkaJS's caller
+/// retry sent the whole batch again, so messages already written were
+/// duplicated (and the final count check refused the result). librdkafka
+/// reports each message's delivery, so `pending` keeps the messages not yet
+/// acknowledged and a retry sends only those; a resent message lands after
+/// the delivered ones. A lost delivery report leaves the outcome unknown, so
+/// that message is resent and the final count check catches a duplicate.
 async fn send_batch(
     producer: &EventProducer,
     topic: &str,
     messages: &[(String, String)],
+    pending: &RefCell<Vec<usize>>,
 ) -> Result<()> {
-    let mut deliveries = Vec::with_capacity(messages.len());
-    for (key, value) in messages {
+    let indices = pending.take();
+    let mut deliveries = Vec::with_capacity(indices.len());
+    let (mut failure, mut undelivered) = (None, Vec::new());
+    for (position, &index) in indices.iter().enumerate() {
+        let (key, value) = &messages[index];
         let mut record = FutureRecord::to(topic)
             .key(key.as_str())
             .payload(value.as_str());
-        loop {
+        let queued = loop {
             match producer.send_result(record) {
-                Ok(delivery) => {
-                    deliveries.push(delivery);
-                    break;
-                }
+                Ok(delivery) => break Ok(delivery),
                 Err((KafkaError::MessageProduction(RDKafkaErrorCode::QueueFull), returned)) => {
                     record = returned;
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
-                Err((error, _)) => {
-                    exit_if_fatal(producer.client());
-                    return Err(Error::new(error.to_string()));
-                }
+                Err((error, _)) => break Err(error),
+            }
+        };
+        match queued {
+            Ok(delivery) => deliveries.push((index, delivery)),
+            Err(error) => {
+                // The rest of the batch was not queued; the queued part is
+                // still awaited below.
+                failure = Some(error.to_string());
+                undelivered.extend_from_slice(&indices[position..]);
+                break;
             }
         }
     }
-    for delivery in deliveries {
-        match delivery.await {
-            Ok(Ok(_)) => {}
-            Ok(Err((error, _))) => {
-                exit_if_fatal(producer.client());
-                return Err(Error::new(error.to_string()));
-            }
-            Err(_) => return Err(Error::new("Delivery report lost")),
+    for (index, delivery) in deliveries {
+        let error = match delivery.await {
+            Ok(Ok(_)) => continue,
+            Ok(Err((error, _))) => error.to_string(),
+            Err(_) => "Delivery report lost".to_owned(),
+        };
+        undelivered.push(index);
+        failure.get_or_insert(error);
+    }
+    undelivered.sort_unstable();
+    pending.replace(undelivered);
+    match failure {
+        None => Ok(()),
+        Some(error) => {
+            exit_if_fatal(producer.client());
+            Err(Error::new(error))
         }
     }
-    Ok(())
 }
 
 async fn publish(
@@ -165,11 +186,11 @@ async fn publish(
             .iter()
             .map(|event| (key(event).to_owned(), stringify(event)))
             .collect();
-        let messages = &messages;
+        let (messages, pending) = (&messages, &RefCell::new((0..messages.len()).collect()));
         retry_kafka(
             move || async move {
                 ensure_topics(admin, false).await?;
-                send_batch(producer, topic, messages).await
+                send_batch(producer, topic, messages, pending).await
             },
             label,
             None,
@@ -410,5 +431,45 @@ mod tests {
                 ("edge:A02:M003", "M003"),
             ]
         );
+    }
+
+    // When only some messages of a batch fail (here those of a leaderless
+    // partition, which time out), a retry sends only those, and every
+    // message lands once.
+    #[tokio::test]
+    async fn a_retry_resends_only_the_undelivered_messages() {
+        let cluster = rdkafka::mocking::MockCluster::new(1).unwrap();
+        cluster.create_topic("ingest-test", 2, 1).unwrap();
+        cluster.partition_leader("ingest-test", 1, None).unwrap();
+        let producer: EventProducer = rdkafka::ClientConfig::new()
+            .set("bootstrap.servers", cluster.bootstrap_servers())
+            .set("enable.idempotence", "true")
+            .set("message.timeout.ms", "1000")
+            .create_with_context(KernelContext::default())
+            .unwrap();
+        let messages: Vec<(String, String)> = (0..20)
+            .map(|index| (format!("M{index:03}"), format!("{{\"n\":{index}}}")))
+            .collect();
+        let pending = RefCell::new((0..messages.len()).collect::<Vec<_>>());
+        assert!(send_batch(&producer, "ingest-test", &messages, &pending)
+            .await
+            .is_err());
+        let failed = pending.borrow().len();
+        assert!(failed > 0 && failed < messages.len(), "{failed}");
+        cluster.partition_leader("ingest-test", 1, Some(1)).unwrap();
+        send_batch(&producer, "ingest-test", &messages, &pending)
+            .await
+            .unwrap();
+        assert!(pending.borrow().is_empty());
+        let landed: i64 = (0..2)
+            .map(|partition| {
+                producer
+                    .client()
+                    .fetch_watermarks("ingest-test", partition, Duration::from_secs(5))
+                    .unwrap()
+                    .1
+            })
+            .sum();
+        assert_eq!(landed, 20);
     }
 }

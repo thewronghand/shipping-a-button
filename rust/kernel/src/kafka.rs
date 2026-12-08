@@ -1057,14 +1057,9 @@ mod tests {
         ))
     }
 
-    // A fatal error (fabricated here with librdkafka's
-    // `rd_kafka_test_fatal_error`) reaches the error callback with its
-    // underlying code, not `Fatal`; the client's `fatal_error()` tells it
-    // apart, and every later send fails, so a failed send checks it.
-    #[tokio::test]
-    async fn a_failed_send_finds_a_librdkafka_fatal_error() {
-        let producer = idempotent_producer("fatal-test").unwrap();
-        assert_eq!(fatal_error(producer.client()), None);
+    /// librdkafka's `rd_kafka_test_fatal_error`: the client turns fatal as
+    /// an out-of-order sequence would make it.
+    fn fabricate_fatal(producer: &FutureProducer<KernelContext>) {
         let code = unsafe {
             rdkafka::bindings::rd_kafka_test_fatal_error(
                 producer.client().native_ptr(),
@@ -1073,6 +1068,17 @@ mod tests {
             )
         };
         assert_eq!(code, RDKafkaRespErr::RD_KAFKA_RESP_ERR_NO_ERROR);
+    }
+
+    // A fatal error (fabricated here with librdkafka's
+    // `rd_kafka_test_fatal_error`) reaches the error callback with its
+    // underlying code, not `Fatal`; the client's `fatal_error()` tells it
+    // apart, and every later send fails, so a failed send checks it.
+    #[tokio::test]
+    async fn a_failed_send_finds_a_librdkafka_fatal_error() {
+        let producer = idempotent_producer("fatal-test").unwrap();
+        assert_eq!(fatal_error(producer.client()), None);
+        fabricate_fatal(&producer);
         let record = FutureRecord::to(topics::PRESSED).key("M001").payload("{}");
         let failed = FutureProducer::send(&producer, record, Timeout::Never).await;
         assert!(failed.is_err());
@@ -1082,6 +1088,46 @@ mod tests {
                 "Kafka client failed for good: OutOfOrderSequenceNumber: \
                  test_fatal_error: fabricated"
             )
+        );
+    }
+
+    const FATAL_CHILD: &str = "ACME_KERNEL_FATAL_SEND_CHILD";
+
+    // Runs only in the process the next test starts: a send through
+    // `EventSender` on a fatal client must not return.
+    #[tokio::test]
+    async fn fatal_send_child() {
+        if std::env::var_os(FATAL_CHILD).is_none() {
+            return;
+        }
+        let producer = idempotent_producer("fatal-exit-test").unwrap();
+        fabricate_fatal(&producer);
+        let sent = EventSender::send(&producer, topics::PRESSED, "M001", "{}").await;
+        panic!("the send returned instead of exiting: {sent:?}");
+    }
+
+    // The service exits 1 with the fatal error in its log when a send finds
+    // the client fatal (`exit_if_fatal` in `EventSender::send`).
+    #[test]
+    fn a_send_on_a_fatal_client_exits_1() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "kafka::tests::fatal_send_child", "--nocapture"])
+            .env(FATAL_CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            stdout.contains(
+                "Kafka client failed for good: OutOfOrderSequenceNumber: \
+                 test_fatal_error: fabricated"
+            ),
+            "{stdout}"
         );
     }
 

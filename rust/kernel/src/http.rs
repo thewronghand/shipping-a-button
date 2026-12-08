@@ -490,6 +490,11 @@ fn refuse(late: &Late, answer: &'static [u8]) -> Result<Reply> {
     Err(Error::new("answered by the connection"))
 }
 
+/// Two differences from Node that hyper does not let us change, both outside
+/// what the portal and the parity tool send: an HTTP/1.0 request gets an
+/// `HTTP/1.0` status line (Node always wrote `HTTP/1.1`), and a raw `<`, `>`
+/// or backtick in the request target gets hyper's bare 400 (Node routed it,
+/// so an unknown path was 404 "not found").
 fn builder(max_header_size: usize) -> hyper::server::conn::http1::Builder {
     let mut builder = hyper::server::conn::http1::Builder::new();
     builder

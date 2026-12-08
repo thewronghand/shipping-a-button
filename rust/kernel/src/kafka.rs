@@ -804,6 +804,10 @@ fn projection_consumer(
 ) -> Result<ProjectionConsumer> {
     let mut config = client_config(name);
     config
+        // TypeScript made one group id per process and reused it on every
+        // `consumer.run()` restart; a librdkafka consumer cannot be restarted,
+        // so each restart here joins a fresh group. Nothing reads committed
+        // offsets (auto commit is off and every join replays from 0).
         .set("group.id", format!("{name}-{}", uuid::Uuid::new_v4()))
         .set("allow.auto.create.topics", "false")
         .set("session.timeout.ms", "60000")

@@ -131,11 +131,28 @@ pub async fn load(api: &Api, route: &Route) -> Result<Screen, String> {
     }
 }
 
+/// A press's outcome and the period screen it was made on.
+#[derive(Clone, Debug, PartialEq)]
+struct Pressed {
+    merchant: String,
+    period: String,
+    outcome: Outcome,
+}
+
+/// The line under the button on `merchant`'s `period` screen: the outcome of
+/// a press made on that screen only. A press that ends after the screen was
+/// left (its request was still running) must not show on the next one.
+fn status_line(pressed: Option<&Pressed>, merchant: &str, period: &str) -> Option<String> {
+    pressed
+        .filter(|pressed| pressed.merchant == merchant && pressed.period == period)
+        .and_then(|pressed| pressed.outcome.message())
+}
+
 /// Moves to another screen, as following a link does.
 #[derive(Clone, Copy)]
 struct Navigator {
     route: Signal<Route>,
-    status: Signal<Option<Outcome>>,
+    status: Signal<Option<Pressed>>,
 }
 
 impl Navigator {
@@ -152,7 +169,7 @@ impl Navigator {
 #[component]
 pub fn App(start: Route, api: Api, probe: Probe, follow_refresh: bool, seam: Seam) -> Element {
     let route = use_signal(|| start.clone());
-    let status = use_signal(|| None::<Outcome>);
+    let status = use_signal(|| None::<Pressed>);
     let navigator = Navigator { route, status };
     let loader = api.clone();
     let screen = use_resource(move || {
@@ -182,7 +199,11 @@ pub fn App(start: Route, api: Api, probe: Probe, follow_refresh: bool, seam: Sea
             let file_name = format!("acme-statement-{merchant}-{period}.csv");
             let outcome = save::press(seam.choose(file_name), || api.statement(&merchant, &period)).await;
             probe.press(outcome.clone());
-            status.set(Some(outcome));
+            status.set(Some(Pressed {
+                merchant,
+                period,
+                outcome,
+            }));
         });
     };
 
@@ -204,7 +225,7 @@ pub fn App(start: Route, api: Api, probe: Probe, follow_refresh: bool, seam: Sea
                 Screen::Index(merchants) => index(merchants, navigator),
                 Screen::Merchant { target, href } => refresh(target, href, navigator),
                 Screen::Period(data) => {
-                    let message = status.read().as_ref().and_then(Outcome::message);
+                    let message = status_line(status.read().as_ref(), &data.merchant.merchant_id, &data.period);
                     period_screen(data, message, navigator, press)
                 }
             }
@@ -456,7 +477,8 @@ fn period_screen(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::headless::{click, document, run_until};
+    use crate::headless::{click, click_at, document, hits, run_until};
+    use crate::html;
     use crate::save::{SAVE_PATH_ENV, SEAM_ENV_LOCK};
     use dioxus_native::DioxusDocument;
     use std::path::PathBuf;
@@ -546,7 +568,7 @@ mod tests {
         });
         doc.initial_build();
         runtime
-            .block_on(run_until(&mut doc, || probe.state().screen.is_some(), "screen"))
+            .block_on(run_until(&mut doc, |_| probe.state().screen.is_some(), "screen"))
             .unwrap();
         assert_eq!(probe.state().screen, Some(Ok(())));
         doc.resolve(0.0);
@@ -567,11 +589,63 @@ mod tests {
         let probe = Probe::default();
         let mut doc = period_screen(&runtime, &origin, &probe, Seam::Cancel);
         click(&mut doc, "a.button").unwrap();
-        let pressed = runtime.block_on(run_until(&mut doc, || probe.state().press.is_some(), "press"));
+        let pressed = runtime.block_on(run_until(&mut doc, |_| probe.state().press.is_some(), "press"));
         std::env::remove_var(SAVE_PATH_ENV);
         pressed.unwrap();
         assert_eq!(probe.state().press, Some(Outcome::Cancelled));
         assert!(!leftover.exists());
         assert!(!seen.lock().unwrap().iter().any(|path| path.ends_with(".csv")), "{seen:?}");
+    }
+
+    /// Clicks the inline link `selector` selects, which has no box of its
+    /// own to aim at: at the first point of its parent's box that hits it.
+    fn click_link(doc: &mut DioxusDocument, selector: &str) {
+        let id = doc.query_selector(selector).unwrap().unwrap();
+        let parent = doc.get_node(doc.get_node(id).unwrap().parent.unwrap()).unwrap();
+        let origin = parent.absolute_position(0.0, 0.0);
+        let size = parent.final_layout.size;
+        let points = (0..size.height as u32)
+            .flat_map(|y| (0..size.width as u32).map(move |x| (origin.x + x as f32, origin.y + y as f32)));
+        let (x, y) = points.into_iter().find(|&(x, y)| hits(doc, x, y, id)).expect(selector);
+        click_at(doc, x, y);
+    }
+
+    #[test]
+    fn a_press_that_ends_on_another_screen_says_nothing_there() {
+        let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        let _entered = runtime.enter();
+        let (open, gate) = watch::channel(false);
+        let (origin, seen) = runtime.block_on(ingress(gate));
+        let path = scratch_dir("elsewhere").join("s.csv");
+        let probe = Probe::default();
+        let mut doc = period_screen(&runtime, &origin, &probe, Seam::Path(path.clone()));
+        // Press on 2026-07, and while its statement is held back, move on
+        // to 2026-08.
+        click(&mut doc, "a.button").unwrap();
+        click_link(&mut doc, "nav a[href='2026-08.html']");
+        let other = |doc: &DioxusDocument| html::document(doc).contains("<h2>Settlement summary — 2026-08</h2>");
+        runtime.block_on(run_until(&mut doc, other, "2026-08")).unwrap();
+        assert!(seen.lock().unwrap().iter().any(|path| path == "/m/M001/2026-07.csv"), "{seen:?}");
+        open.send(true).unwrap();
+        runtime
+            .block_on(run_until(&mut doc, |_| probe.state().press.is_some(), "press"))
+            .unwrap();
+        assert_eq!(probe.state().press, Some(Outcome::Saved { path, bytes: 8 }));
+        let screen = html::document(&doc);
+        assert!(other(&doc));
+        assert!(!screen.contains("role=\"status\""), "{screen}");
+    }
+
+    #[test]
+    fn the_status_line_belongs_to_its_screen() {
+        let pressed = Pressed {
+            merchant: "M001".to_owned(),
+            period: "2026-07".to_owned(),
+            outcome: Outcome::Failed("x".to_owned()),
+        };
+        assert_eq!(status_line(Some(&pressed), "M001", "2026-07"), Some("Download failed: x".to_owned()));
+        assert_eq!(status_line(Some(&pressed), "M001", "2026-08"), None);
+        assert_eq!(status_line(Some(&pressed), "M002", "2026-07"), None);
+        assert_eq!(status_line(None, "M001", "2026-07"), None);
     }
 }

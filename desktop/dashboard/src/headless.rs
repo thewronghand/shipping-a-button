@@ -35,10 +35,15 @@ use crate::save::{Outcome, Seam, SAVE_PATH_ENV};
 /// How long a screen's data or a press may take before the run fails.
 const DEADLINE: Duration = Duration::from_secs(30);
 
-/// Polls the document, applying the Dioxus work it has, until `done` holds.
-pub(crate) async fn run_until(doc: &mut DioxusDocument, done: impl Fn() -> bool, what: &str) -> Result<(), String> {
+/// Polls the document, applying the Dioxus work it has, until `done` holds
+/// for it.
+pub(crate) async fn run_until(
+    doc: &mut DioxusDocument,
+    done: impl Fn(&DioxusDocument) -> bool,
+    what: &str,
+) -> Result<(), String> {
     let deadline = Instant::now() + DEADLINE;
-    while !done() {
+    while !done(doc) {
         let remaining = deadline
             .checked_duration_since(Instant::now())
             .ok_or_else(|| format!("{what}: not done within {DEADLINE:?}"))?;
@@ -56,6 +61,29 @@ pub(crate) async fn run_until(doc: &mut DioxusDocument, done: impl Fn() -> bool,
     Ok(())
 }
 
+/// Whether a click at (x, y) lands on the node `id` or inside it.
+pub(crate) fn hits(doc: &DioxusDocument, x: f32, y: f32, id: usize) -> bool {
+    let mut hit = doc.hit(x, y).map(|hit| hit.node_id);
+    while let Some(node_id) = hit.filter(|&node_id| node_id != id) {
+        hit = doc.get_node(node_id).and_then(|node| node.parent);
+    }
+    hit == Some(id)
+}
+
+/// A click at (x, y): mouse down and up, as the window delivers them.
+pub(crate) fn click_at(doc: &mut DioxusDocument, x: f32, y: f32) {
+    let event = |buttons| BlitzMouseButtonEvent {
+        x,
+        y,
+        button: MouseEventButton::Main,
+        buttons,
+        mods: keyboard_types::Modifiers::empty(),
+    };
+    doc.handle_ui_event(UiEvent::MouseMove(event(MouseEventButtons::None)));
+    doc.handle_ui_event(UiEvent::MouseDown(event(MouseEventButtons::Primary)));
+    doc.handle_ui_event(UiEvent::MouseUp(event(MouseEventButtons::None)));
+}
+
 /// Clicks the element `selector` selects at its centre, as the window does.
 pub(crate) fn click(doc: &mut DioxusDocument, selector: &str) -> Result<(), String> {
     let id = doc
@@ -68,23 +96,10 @@ pub(crate) fn click(doc: &mut DioxusDocument, selector: &str) -> Result<(), Stri
     let (x, y) = (origin.x + size.width / 2.0, origin.y + size.height / 2.0);
     // The hit test must land on the element or inside it, or the click would
     // go to something else.
-    let mut hit = doc.hit(x, y).map(|hit| hit.node_id);
-    while let Some(node_id) = hit.filter(|&node_id| node_id != id) {
-        hit = doc.get_node(node_id).and_then(|node| node.parent);
-    }
-    if hit != Some(id) {
+    if !hits(doc, x, y, id) {
         return Err(format!("{selector}: its centre ({x}, {y}) does not hit it"));
     }
-    let event = |buttons| BlitzMouseButtonEvent {
-        x,
-        y,
-        button: MouseEventButton::Main,
-        buttons,
-        mods: keyboard_types::Modifiers::empty(),
-    };
-    doc.handle_ui_event(UiEvent::MouseMove(event(MouseEventButtons::None)));
-    doc.handle_ui_event(UiEvent::MouseDown(event(MouseEventButtons::Primary)));
-    doc.handle_ui_event(UiEvent::MouseUp(event(MouseEventButtons::None)));
+    click_at(doc, x, y);
     Ok(())
 }
 
@@ -136,7 +151,7 @@ pub fn run(route: Route, press: bool) -> ExitCode {
     let mut doc = document(props);
     doc.initial_build();
     let path = route.path();
-    if let Err(error) = runtime.block_on(run_until(&mut doc, || probe.state().screen.is_some(), &path)) {
+    if let Err(error) = runtime.block_on(run_until(&mut doc, |_| probe.state().screen.is_some(), &path)) {
         eprintln!("dashboard: {error}");
         return ExitCode::FAILURE;
     }
@@ -147,7 +162,7 @@ pub fn run(route: Route, press: bool) -> ExitCode {
         failed = true;
     } else if press {
         let pressed = click(&mut doc, "a.button")
-            .and_then(|()| runtime.block_on(run_until(&mut doc, || probe.state().press.is_some(), "press")));
+            .and_then(|()| runtime.block_on(run_until(&mut doc, |_| probe.state().press.is_some(), "press")));
         if let Err(error) = pressed {
             eprintln!("dashboard: {error}");
             return ExitCode::FAILURE;

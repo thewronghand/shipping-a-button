@@ -17,7 +17,7 @@ use acme_kernel::kafka::{Abort, Apply, Projection};
 use acme_kernel::validation::{matches, MERCHANT};
 use acme_kernel::{Error, Result};
 
-use crate::graphs::{Graphs, Neo4j};
+use crate::graphs::{GraphDriver, Graphs, Neo4j};
 use crate::retry::StoreRetry;
 
 type Store = Graphs<Neo4j>;
@@ -44,6 +44,42 @@ async fn respond(graphs: &Store, request: Request, response: Response) -> Result
         return Ok(());
     }
     Err(Error::http(404, "not found"))
+}
+
+/// main.ts's `cleanup` at shutdown: stop the projection, abort and await the
+/// startup, then close the graphs.
+async fn clean_up<D: GraphDriver>(
+    projection: Arc<OnceLock<Arc<Projection>>>,
+    graphs: Arc<Graphs<D>>,
+    abort: Abort,
+    startup: tokio::task::JoinHandle<()>,
+) {
+    // Stop the projection first, so an apply cut short by the abort below
+    // does not count as a failed application.
+    let mut stopping = projection
+        .get()
+        .cloned()
+        .map(|running| Box::pin(async move { running.stop().await }));
+    let mut stopped = false;
+    if let Some(stopping) = stopping.as_mut() {
+        stopped = tokio::select! {
+            biased;
+            () = stopping => true,
+            () = std::future::ready(()) => false,
+        };
+    }
+    abort.abort(Error::new("This operation was aborted"));
+    let _ = startup.await;
+    match stopping {
+        Some(stopping) if !stopped => stopping.await,
+        Some(_) => {}
+        None => {
+            if let Some(running) = projection.get() {
+                running.stop().await;
+            }
+        }
+    }
+    graphs.close().await;
 }
 
 #[tokio::main]
@@ -123,37 +159,12 @@ async fn main() {
             }
         })
     };
-    let cleanup = {
-        let (projection, graphs) = (Arc::clone(&projection), Arc::clone(&graphs));
-        async move {
-            // Stop the projection first, so an apply cut short by the abort
-            // below does not count as a failed application.
-            let mut stopping = projection
-                .get()
-                .cloned()
-                .map(|running| Box::pin(async move { running.stop().await }));
-            let mut stopped = false;
-            if let Some(stopping) = stopping.as_mut() {
-                stopped = tokio::select! {
-                    biased;
-                    () = stopping => true,
-                    () = std::future::ready(()) => false,
-                };
-            }
-            abort.abort(Error::new("This operation was aborted"));
-            let _ = startup.await;
-            match stopping {
-                Some(stopping) if !stopped => stopping.await,
-                Some(_) => {}
-                None => {
-                    if let Some(running) = projection.get() {
-                        running.stop().await;
-                    }
-                }
-            }
-            graphs.close().await;
-        }
-    };
+    let cleanup = clean_up(
+        Arc::clone(&projection),
+        Arc::clone(&graphs),
+        abort,
+        startup,
+    );
     let handler = handler(move |request, response| {
         let graphs = Arc::clone(&graphs);
         async move { respond(&graphs, request, response).await }
@@ -163,7 +174,50 @@ async fn main() {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use super::*;
+    use crate::graphs::{Parameters, Record};
+
+    struct ClosingDriver {
+        closed: Arc<AtomicBool>,
+    }
+
+    impl GraphDriver for ClosingDriver {
+        async fn verify_connectivity(&self) -> Result<()> {
+            Ok(())
+        }
+
+        async fn execute_query(&self, _: &str, _: Parameters) -> Result<Vec<Record>> {
+            Ok(Vec::new())
+        }
+
+        async fn close(&self) {
+            self.closed.store(true, Ordering::SeqCst);
+        }
+    }
+
+    // main.ts closed the Neo4j driver at shutdown; the shutdown path closes
+    // the graphs, also when the stores never initialized.
+    #[tokio::test]
+    async fn shutting_down_closes_the_graphs() {
+        let closed = Arc::new(AtomicBool::new(false));
+        let driver = ClosingDriver {
+            closed: Arc::clone(&closed),
+        };
+        let graphs = Arc::new(Graphs::new(driver, "http://127.0.0.1:9".to_owned()));
+        let abort = Abort::new();
+        let startup = tokio::spawn({
+            let abort = abort.clone();
+            async move {
+                while !abort.is_aborted() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }
+        });
+        clean_up(Arc::new(OnceLock::new()), graphs, abort, startup).await;
+        assert!(closed.load(Ordering::SeqCst));
+    }
 
     #[test]
     fn merchant_route_matches_the_typescript_pattern() {

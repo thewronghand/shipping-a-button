@@ -50,6 +50,12 @@ exports_files(
     ],
 )
 
+# The desktop client's fee rate test derives every screen's rate from it.
+exports_files(
+    ["golden/summary.tsv"],
+    visibility = ["//desktop/dashboard:__pkg__"],
+)
+
 js_library(
     name = "golden",
     srcs = glob(["golden/*"]),

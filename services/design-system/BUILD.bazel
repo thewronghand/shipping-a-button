@@ -6,6 +6,16 @@ load("//tools:defs.bzl", "FINDER_FILES", "LINTABLE", "LOCAL_OUTPUTS", "node_test
 
 npm_link_all_packages(name = "node_modules")
 
+# The style sheet as files: the desktop client (//desktop/dashboard) includes
+# it in its binary.
+exports_files(
+    [
+        "styles/components.css",
+        "styles/tokens.css",
+    ],
+    visibility = ["//desktop/dashboard:__pkg__"],
+)
+
 # Everything lint and typecheck read in this workspace.
 js_library(
     name = "srcs",

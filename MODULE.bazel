@@ -217,6 +217,33 @@ use_repo(crate, "wasm_bindgen_cli")
 
 register_toolchains("//rust/button-worker:wasm_bindgen_toolchain")
 
+# The desktop client (D6): Dioxus Native for macOS arm64, its own Cargo
+# workspace (desktop/Cargo.toml says why), built for the host only.
+crate.from_cargo(
+    name = "crates_desktop",
+    cargo_lockfile = "//desktop:Cargo.lock",
+    manifests = [
+        "//desktop:Cargo.toml",
+        "//desktop/dashboard:Cargo.toml",
+    ],
+    supported_platform_triples = ["aarch64-apple-darwin"],
+)
+
+# vello_shaders's build script finds its shader sources through
+# env!("CARGO_MANIFEST_DIR"), the absolute path the script was compiled in.
+# Bazel compiles and runs build scripts in different sandboxes, so that path
+# is gone when it runs; the crate reads this variable instead (its escape
+# hatch for Bazel). rules_rust turns the $(execpath) into an absolute path
+# when the script runs.
+crate.annotation(
+    build_script_env = {
+        "UNSTABLE_BAZEL_VELLO_SHADERS_CRATE_MANIFEST_PATH": "$(execpath :Cargo.toml)",
+    },
+    crate = "vello_shaders",
+    repositories = ["crates_desktop"],
+)
+use_repo(crate, "crates_desktop")
+
 # The images' bases: the digests Chapters 1-3 pinned in their Dockerfile, as
 # their linux/arm64 (v8) images.
 oci = use_extension("@rules_oci//oci:extensions.bzl", "oci")

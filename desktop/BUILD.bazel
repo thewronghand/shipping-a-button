@@ -1,0 +1,6 @@
+# Chapter 5 (S-06, D6): the desktop Cargo workspace, read by crate_universe
+# (MODULE.bazel's crate.from_cargo, @crates_desktop).
+exports_files([
+    "Cargo.lock",
+    "Cargo.toml",
+])

@@ -1,0 +1,14 @@
+# Chapter 5 (S-06, D6): the desktop client, a Dioxus Native app for macOS on
+# arm64. A workspace of its own: its target is the build host, not the server
+# images' linux arm64, and Dioxus Native's crates (Stylo, wgpu, winit, ...)
+# stay out of the server workspace's lockfile and feature unification
+# (rust/Cargo.toml). This manifest and Cargo.lock are authoritative (D5);
+# crate_universe reads them as they are (MODULE.bazel, @crates_desktop).
+[workspace]
+resolver = "2"
+members = ["dashboard"]
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.96"
+publish = false

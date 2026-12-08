@@ -1,0 +1,156 @@
+//! The Blitz document as HTML, for the headless dump (D6 check ①).
+//!
+//! blitz-dom's own `outer_html` is a debugging aid and parity cannot read it
+//! (Chapter 5 T1): it keeps the two attributes dioxus-native-dom's
+//! `MutationWriter::create_event_listener` sets on an element with a handler
+//! (`click="<rust func>"` and `data-dioxus-id`), writes an element without
+//! children as `<td />` (parity's patterns expect `<td></td>`), and does not
+//! escape text. This serializer follows the HTML standard's fragment
+//! serialization instead: every non-void element gets its end tag, text is
+//! escaped (`& < >` and no-break space) except inside raw text elements such
+//! as `<style>`, attribute values are escaped (`& "` and no-break space), and
+//! the listener placeholders are left out. tools/parity.ts reads the result
+//! unchanged.
+
+use blitz_dom::{BaseDocument, NodeData};
+
+/// The value dioxus-native-dom writes for an event listener attribute.
+const LISTENER_PLACEHOLDER: &str = "<rust func>";
+/// The attribute dioxus-native-dom adds to find an element with handlers.
+const DIOXUS_ID: &str = "data-dioxus-id";
+
+const VOID_ELEMENTS: [&str; 13] = [
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr",
+];
+const RAW_TEXT_ELEMENTS: [&str; 7] = ["style", "script", "xmp", "iframe", "noembed", "noframes", "plaintext"];
+
+/// The whole document: `<!DOCTYPE html>` and the root's children.
+pub fn document(doc: &BaseDocument) -> String {
+    let mut out = String::from("<!DOCTYPE html>");
+    for &child in &doc.root_node().children {
+        write_node(doc, child, false, &mut out);
+    }
+    out
+}
+
+fn write_node(doc: &BaseDocument, id: usize, raw_text: bool, out: &mut String) {
+    let Some(node) = doc.get_node(id) else { return };
+    match &node.data {
+        NodeData::Document => {
+            for &child in &node.children {
+                write_node(doc, child, false, out);
+            }
+        }
+        NodeData::Element(element) => {
+            let name: &str = &element.name.local;
+            out.push('<');
+            out.push_str(name);
+            for attribute in element.attrs() {
+                let attribute_name: &str = &attribute.name.local;
+                if attribute_name == DIOXUS_ID || attribute.value == LISTENER_PLACEHOLDER {
+                    continue;
+                }
+                out.push(' ');
+                out.push_str(attribute_name);
+                out.push_str("=\"");
+                escape(&attribute.value, true, out);
+                out.push('"');
+            }
+            out.push('>');
+            if VOID_ELEMENTS.contains(&name) {
+                return;
+            }
+            let raw = RAW_TEXT_ELEMENTS.contains(&name);
+            for &child in &node.children {
+                write_node(doc, child, raw, out);
+            }
+            out.push_str("</");
+            out.push_str(name);
+            out.push('>');
+        }
+        NodeData::Text(text) if raw_text => out.push_str(&text.content),
+        NodeData::Text(text) => escape(&text.content, false, out),
+        // Blitz keeps no comment text, and anonymous blocks are layout boxes,
+        // not part of the DOM.
+        NodeData::Comment | NodeData::AnonymousBlock(_) => {}
+    }
+}
+
+fn escape(text: &str, attribute: bool, out: &mut String) {
+    for character in text.chars() {
+        match character {
+            '&' => out.push_str("&amp;"),
+            '\u{a0}' => out.push_str("&nbsp;"),
+            '"' if attribute => out.push_str("&quot;"),
+            '<' if !attribute => out.push_str("&lt;"),
+            '>' if !attribute => out.push_str("&gt;"),
+            _ => out.push(character),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use blitz_dom::DocumentConfig;
+    use dioxus::prelude::*;
+    use dioxus_native::DioxusDocument;
+
+    #[allow(non_snake_case)]
+    fn Sample() -> Element {
+        let text = "Tom & Jerry <b> \u{a0}\u{203a} ok";
+        rsx! {
+            style { "p > a {{ color: red; }}" }
+            meta { http_equiv: "refresh", content: "0; url=a&b.html" }
+            p { class: "crumb", "{text}" }
+            table {
+                tbody {
+                    tr { td {} td { class: "n", "1,000" } }
+                }
+            }
+            a {
+                class: "button",
+                href: "x.csv",
+                download: "say \"hi\".csv",
+                onclick: move |event: MouseEvent| event.prevent_default(),
+                "Go"
+            }
+        }
+    }
+
+    #[test]
+    fn writes_what_parity_reads() {
+        let mut doc = DioxusDocument::new(VirtualDom::new(Sample), DocumentConfig::default());
+        doc.initial_build();
+        assert_eq!(
+            document(&doc),
+            concat!(
+                "<!DOCTYPE html><html><head></head><body><main id=\"main\">",
+                "<style>p > a { color: red; }</style>",
+                "<meta http-equiv=\"refresh\" content=\"0; url=a&amp;b.html\">",
+                "<p class=\"crumb\">Tom &amp; Jerry &lt;b&gt; &nbsp;› ok</p>",
+                "<table><tbody><tr><td></td><td class=\"n\">1,000</td></tr></tbody></table>",
+                "<a class=\"button\" href=\"x.csv\" download=\"say &quot;hi&quot;.csv\">Go</a>",
+                "</main></body></html>",
+            )
+        );
+    }
+
+    #[test]
+    fn blitz_marks_the_listener_as_this_serializer_expects() {
+        // If dioxus-native-dom stops writing these, the filter above is stale.
+        let mut doc = DioxusDocument::new(VirtualDom::new(Sample), DocumentConfig::default());
+        doc.initial_build();
+        let button = doc.query_selector("a.button").unwrap().unwrap();
+        let attributes: Vec<(String, String)> = doc
+            .get_node(button)
+            .unwrap()
+            .attrs()
+            .unwrap()
+            .iter()
+            .map(|attribute| (attribute.name.local.to_string(), attribute.value.clone()))
+            .collect();
+        assert!(attributes.contains(&("click".to_owned(), LISTENER_PLACEHOLDER.to_owned())), "{attributes:?}");
+        assert!(attributes.iter().any(|(name, _)| name == DIOXUS_ID), "{attributes:?}");
+    }
+}

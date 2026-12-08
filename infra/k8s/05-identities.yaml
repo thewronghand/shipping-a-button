@@ -36,6 +36,11 @@ metadata: { name: portal-next, namespace: acme }
 apiVersion: v1
 kind: ServiceAccount
 automountServiceAccountToken: false
+metadata: { name: portal-leptos, namespace: acme }
+---
+apiVersion: v1
+kind: ServiceAccount
+automountServiceAccountToken: false
 metadata: { name: api-edge, namespace: acme }
 ---
 apiVersion: v1

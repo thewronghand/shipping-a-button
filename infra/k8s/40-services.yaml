@@ -289,6 +289,56 @@ spec:
             httpGet: { path: /healthz, port: 8081 }
             periodSeconds: 15
 ---
+# Chapter 5 (D1): the portal's three holes rendered with Leptos SSR (Rust),
+# called by portal-next only. It reads settlement and counter.
+apiVersion: v1
+kind: Service
+metadata: { name: portal-leptos, namespace: acme }
+spec:
+  selector: { app: portal-leptos }
+  ports: [{ name: http, port: 8080, targetPort: 8080 }, { name: http-probes, port: 8081, targetPort: 8081 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: portal-leptos, namespace: acme }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: portal-leptos }
+  template:
+    metadata:
+      labels: { app: portal-leptos }
+      annotations:
+        sidecar.istio.io/rewriteAppHTTPProbers: "true"
+        proxy.istio.io/config: '{"holdApplicationUntilProxyStarts":true}'
+        sidecar.istio.io/proxyCPU: "10m"
+        sidecar.istio.io/proxyCPULimit: "100m"
+        sidecar.istio.io/proxyMemory: "64Mi"
+        sidecar.istio.io/proxyMemoryLimit: "128Mi"
+    spec:
+      serviceAccountName: portal-leptos
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: portal-leptos
+          image: acme/portal-leptos:chapter-5
+          imagePullPolicy: Never
+          ports: [{ containerPort: 8080 }, { containerPort: 8081 }]
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 250m, memory: 256Mi }
+          startupProbe:
+            httpGet: { path: /healthz, port: 8081 }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /readyz, port: 8081 }
+            periodSeconds: 2
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8081 }
+            periodSeconds: 15
+---
 # workerd in front of button. Probes are served by a second Worker on 8081.
 apiVersion: v1
 kind: Service

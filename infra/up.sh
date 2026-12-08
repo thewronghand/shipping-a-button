@@ -79,18 +79,20 @@ assert_istio_version() {
       }
     }
     if (process.argv[1] === "proxies") {
-      assert.ok(Array.isArray(version.dataPlaneVersion) && version.dataPlaneVersion.length >= 13, "Expected ingress, three store, seven application and two Knative proxies");
+      assert.ok(Array.isArray(version.dataPlaneVersion) && version.dataPlaneVersion.length >= 14, "Expected ingress, three store, eight application and two Knative proxies");
       for (const proxy of version.dataPlaneVersion) {
         assert.ok(supported(proxy.IstioVersion), `Proxy ${proxy.ID} must be exactly 1.31.2`);
       }
       const ids = version.dataPlaneVersion.map((proxy) => proxy.ID);
       // The Chapter 1 portal was removed; a leftover proxy means a stale pod.
-      assert.ok(!ids.some((id) => /^portal-(?!next-).*\.acme$/.test(id)), "Chapter 1 portal proxy still present");
+      // Exactly portal-<replicaset hash>-<pod suffix>, so neither portal-next
+      // nor the Chapter 5 portal-leptos counts.
+      assert.ok(!ids.some((id) => /^portal-[a-z0-9]+-[a-z0-9]+\.acme$/.test(id)), "Chapter 1 portal proxy still present");
       // Chapter 3: api-edge is a Knative revision that may be scaled to zero,
       // so its proxy is optional. A Chapter 2 Deployment pod is stale.
       assert.ok(!ids.some((id) => /^api-edge-[a-z0-9]+-[a-z0-9]+\.acme$/.test(id)), "Chapter 2 api-edge proxy still present");
       for (const store of ["kafka", "neo4j", "dgraph"]) assert.ok(ids.includes(`${store}-0.acme-data`), `Missing ${store} proxy`);
-      for (const service of ["hierarchy", "settlement", "button", "counter", "interactions", "portal-next", "button-worker", "istio-ingressgateway", "activator", "autoscaler"]) {
+      for (const service of ["hierarchy", "settlement", "button", "counter", "interactions", "portal-leptos", "portal-next", "button-worker", "istio-ingressgateway", "activator", "autoscaler"]) {
         const namespace = service === "istio-ingressgateway" ? "istio-system" : ["activator", "autoscaler"].includes(service) ? "knative-serving" : "acme";
         // Exactly <deployment>-<replicaset hash>-<pod suffix>: button- must not
         // be satisfied by a button-worker pod.
@@ -193,13 +195,13 @@ for image in docker.io/istio/pilot:1.31.2@sha256:cc1376dfd15b82c2e1a5dae72c30645
   registry_pin="${registry_repository%:*}@${image#*@}"
   docker exec --privileged "$cluster-control-plane" ctr --namespace=k8s.io images pull "$registry_pin"
 done
-# >>> Chapter 4 (S-05): Bazel builds the nine images (rules_oci, on the
+# >>> Chapter 4 (S-05): Bazel builds the ten images (rules_oci, on the
 # pinned bases it pulls itself); `bazel run` of each oci_load loads it into
 # Docker as acme/<name>:chapter-5, and load_image imports it into kind. The
 # list is //:images (BUILD.bazel), the only place that names them.
 bazel build //:images
 images=$(bazel query 'labels(srcs, //:images)')
-[[ $(wc -l <<< "$images") -eq 9 ]] || { echo 'Expected nine images in //:images' >&2; false; }
+[[ $(wc -l <<< "$images") -eq 10 ]] || { echo 'Expected ten images in //:images' >&2; false; }
 for label in $images; do
   bazel run "${label}_load"
   package=${label%:image}
@@ -276,8 +278,8 @@ transition_applied=true
 k apply -f infra/k8s/35-transition.yaml
 k apply -f infra/k8s/40-services.yaml
 # Fixed local tags require fresh Pods after an image rebuild.
-k -n acme rollout restart deployment/hierarchy deployment/settlement deployment/button deployment/counter deployment/interactions deployment/portal-next deployment/button-worker
-for service in hierarchy settlement button counter interactions portal-next button-worker; do
+k -n acme rollout restart deployment/hierarchy deployment/settlement deployment/button deployment/counter deployment/interactions deployment/portal-leptos deployment/portal-next deployment/button-worker
+for service in hierarchy settlement button counter interactions portal-leptos portal-next button-worker; do
   k -n acme rollout status "deployment/$service" --timeout=600s
 done
 # >>> Chapter 3: api-edge as a Knative Service

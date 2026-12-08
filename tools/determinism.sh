@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Chapter 4 (S-05) deterministic build gate. Builds the nine images, the
+# Chapter 4 (S-05) deterministic build gate. Builds the ten images, the
 # HTTP/1 guard Wasm and the manifest that embeds it three times, each time in
 # a new, empty Bazel output base, and compares their digests: the image
 # manifest digest, or the file's sha256. Every action runs again in each
@@ -54,7 +54,7 @@ trap 'exit 143' TERM
 # The images are //:images' (BUILD.bazel names them once).
 targets=()
 while IFS= read -r target; do targets+=("$target"); done < <(bazel query 'labels(srcs, //:images)' 2>/dev/null)
-[[ ${#targets[@]} -eq 9 ]] || { echo "determinism.sh: expected nine images in //:images, found ${#targets[@]}" >&2; exit 2; }
+[[ ${#targets[@]} -eq 10 ]] || { echo "determinism.sh: expected ten images in //:images, found ${#targets[@]}" >&2; exit 2; }
 targets+=(//infra/envoy:http1_guard_wasm //infra/envoy:http1_guard_yaml)
 
 # name <label>: services/x:image -> x, infra/envoy:y -> y

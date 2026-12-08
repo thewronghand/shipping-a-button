@@ -22,7 +22,8 @@ diagnostics() {
   done
 }
 # >>> transition guard (tools/up-transition.test.ts runs this block)
-# Set while 35-transition.yaml is applied. No exit path (error, explicit exit,
+# Set while a transition policy may be applied (24-transition-counter.yaml,
+# 35-transition.yaml). No exit path (error, explicit exit,
 # SIGINT/SIGTERM/SIGHUP) may leave the gateway allowed to call button directly,
 # or portal-next allowed to call counter's data port.
 transition_applied=false
@@ -214,10 +215,11 @@ done
 k apply -f infra/k8s/00-namespaces.yaml
 k apply -f infra/k8s/05-identities.yaml
 # >>> policies (tools/up-transition.test.ts runs this block)
-# The transitions go first: 25-authorization.yaml may narrow what the pods
-# still running from an earlier deployment call (see 35-transition.yaml).
+# counter's transition goes first: 25-authorization.yaml narrows what the
+# portal-next pods of an earlier deployment still call (see
+# 24-transition-counter.yaml).
 transition_applied=true
-k apply -f infra/k8s/35-transition.yaml
+k apply -f infra/k8s/24-transition-counter.yaml
 k apply -f infra/k8s/25-authorization.yaml
 # <<< policies
 # Remove objects that a plain kubectl apply would leave from round 1. Auto
@@ -280,8 +282,14 @@ done
 k -n acme delete job ingest --ignore-not-found --wait=true
 k apply -f infra/k8s/30-ingest.yaml
 k -n acme wait --for=condition=complete job/ingest --timeout=600s
-# 35-transition.yaml (applied above) keeps ingress -> button allowed until the
-# ingress routes statements to button-worker.
+# >>> button transition (tools/up-transition.test.ts runs this block)
+# Keep ingress -> button allowed until the ingress routes statements to
+# button-worker (see 35-transition.yaml). Not before: until 40-services.yaml
+# replaces them, button's pods of a Chapter 1 deployment keep the `public`
+# label that 25-authorization.yaml's public-callers admits.
+transition_applied=true
+k apply -f infra/k8s/35-transition.yaml
+# <<< button transition
 k apply -f infra/k8s/40-services.yaml
 # Fixed local tags require fresh Pods after an image rebuild.
 k -n acme rollout restart deployment/hierarchy deployment/settlement deployment/button deployment/counter deployment/interactions deployment/portal-leptos deployment/portal-next deployment/button-worker

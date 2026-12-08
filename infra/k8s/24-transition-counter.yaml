@@ -1,0 +1,19 @@
+# Chapter 5 (T4): portal-next no longer calls counter's data port (portal-leptos
+# renders the counter hole), so 25-authorization.yaml lets it reach only 8081.
+# On a redeploy over Chapter 4 the running portal-next pods still read the
+# counter on 8080 until the new ones replace them; without this policy those
+# reads would get RBAC 403 from the moment 25-authorization.yaml is applied.
+# up.sh applies it before 25-authorization.yaml and deletes it once no
+# portal-next pod of an earlier template is left.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: chapter-5-transition-counter, namespace: acme }
+spec:
+  selector:
+    matchLabels: { app: counter }
+  action: ALLOW
+  rules:
+    - from:
+        - source: { principals: [cluster.local/ns/acme/sa/portal-next] }
+      to:
+        - operation: { ports: ["8080"] }

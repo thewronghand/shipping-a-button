@@ -43,7 +43,8 @@ function run(body: string, env: Record<string, string> = {}): { status: number |
     return { status: result.status, log: calls, stderr: result.stderr };
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }
-// The guard's deletion: both transition policies (35-transition.yaml).
+// The guard's deletion: both transition policies (24-transition-counter.yaml,
+// 35-transition.yaml).
 const deletion = "k --request-timeout=30s -n acme delete authorizationpolicy chapter-2-transition-button chapter-5-transition-counter --ignore-not-found";
 const deletions = (log: string[]): number => log.filter((line) => line === deletion).length;
 
@@ -82,21 +83,35 @@ test("up.sh switches the ingress and drops the policy exactly once on success", 
 
 // Chapter 5 (T5): a redeploy over Chapter 4 narrows counter-callers while the
 // old portal-next pods still read the counter on 8080.
-test("up.sh applies the transition policies before it narrows 25-authorization.yaml", () => {
+test("up.sh applies counter's transition before it narrows 25-authorization.yaml", () => {
   const result = run(block("policies"));
   assert.equal(result.status, 0, result.stderr);
-  const transitions = result.log.indexOf("k apply -f infra/k8s/35-transition.yaml");
-  const authorization = result.log.indexOf("k apply -f infra/k8s/25-authorization.yaml");
-  assert.ok(transitions >= 0 && transitions < authorization, result.log.join("\n"));
+  assert.deepEqual(result.log.filter((line) => line.startsWith("k apply")), ["k apply -f infra/k8s/24-transition-counter.yaml", "k apply -f infra/k8s/25-authorization.yaml"]);
   // Applied means guarded: the exit removes both again here.
   assert.equal(deletions(result.log), 1);
   // A failing apply leaves no transition behind either.
-  for (const manifest of ["infra/k8s/35-transition.yaml", "infra/k8s/25-authorization.yaml"]) {
+  for (const manifest of ["infra/k8s/24-transition-counter.yaml", "infra/k8s/25-authorization.yaml"]) {
     const failed = run(block("policies"), { K_APPLY_FAIL: manifest });
     assert.notEqual(failed.status, 0, manifest);
     assert.equal(deletions(failed.log), 1, manifest);
     assert.ok(failed.log.indexOf(deletion) < failed.log.findIndex((line) => line.startsWith("diagnostics")), failed.log.join("\n"));
   }
+});
+
+// Ingress -> button is allowed only from 40-services.yaml, which replaces
+// button's public pods of a Chapter 1 deployment, until the ingress switch;
+// not across the data stores and ingest (T5 review).
+test("up.sh allows ingress -> button only from after ingest, just before 40-services.yaml", () => {
+  const lines = up.split("\n");
+  const at = (line: string): number[] => lines.flatMap((text, index) => text === line ? [index] : []);
+  const button = at("k apply -f infra/k8s/35-transition.yaml");
+  assert.equal(button.length, 1);
+  assert.ok(at("k -n acme wait --for=condition=complete job/ingest --timeout=600s")[0] < button[0]);
+  assert.ok(button[0] < at("k apply -f infra/k8s/40-services.yaml")[0]);
+  // Applied means guarded.
+  const result = run(block("button transition"));
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.log, ["k apply -f infra/k8s/35-transition.yaml", "done", deletion]);
 });
 
 test("up.sh narrows counter only after every terminating portal-next pod is gone", () => {

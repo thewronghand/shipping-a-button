@@ -76,7 +76,14 @@ fn events_decode_and_encode_to_the_typescript_bytes() {
                 "{file}"
             );
         }
-        assert!(text(&entry["key"]).len() > 0, "{file}");
+        // Every producer's key rule: the event's `merchant_id`, else its
+        // `child_id` (an edge's merchant or agency), else its `event_id`.
+        let decoded = &entry["decoded"];
+        let rule = ["merchant_id", "child_id", "event_id"]
+            .into_iter()
+            .find_map(|field| decoded.get(field))
+            .map(text);
+        assert_eq!(Some(text(&entry["key"])), rule, "{file}");
     }
 }
 

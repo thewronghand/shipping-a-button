@@ -125,7 +125,11 @@ mod tests {
         // `"\u0085x\u0085".trim()` keeps NEL; `"\ufeff x\u2028".trim()` is "x".
         assert_eq!(js_trim("\u{85}x\u{85}"), "\u{85}x\u{85}");
         assert_eq!(js_trim("\u{feff} x\u{2028}\u{3000}"), "x");
-        assert!(!is_js_whitespace('\u{85}') && is_js_whitespace('\u{feff}') && is_js_whitespace('\u{a0}'));
+        assert!(
+            !is_js_whitespace('\u{85}')
+                && is_js_whitespace('\u{feff}')
+                && is_js_whitespace('\u{a0}')
+        );
     }
 
     #[test]

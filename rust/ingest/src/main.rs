@@ -103,10 +103,16 @@ async fn connect(producer: &EventProducer) -> Result<()> {
 /// KafkaJS `producer.send({ topic, acks: -1, messages })`: every message of
 /// the batch acknowledged by all replicas, or an error. As there, a retry
 /// sends the whole batch again; the final count check catches a duplicate.
-async fn send_batch(producer: &EventProducer, topic: &str, messages: &[(String, String)]) -> Result<()> {
+async fn send_batch(
+    producer: &EventProducer,
+    topic: &str,
+    messages: &[(String, String)],
+) -> Result<()> {
     let mut deliveries = Vec::with_capacity(messages.len());
     for (key, value) in messages {
-        let mut record = FutureRecord::to(topic).key(key.as_str()).payload(value.as_str());
+        let mut record = FutureRecord::to(topic)
+            .key(key.as_str())
+            .payload(value.as_str());
         loop {
             match producer.send_result(record) {
                 Ok(delivery) => {
@@ -229,7 +235,14 @@ async fn run() -> Result<()> {
                     ))
                 })
                 .collect();
-            publish(&admin, &producer, topics::TRANSACTIONS, &events, "ingest ledger publish").await?;
+            publish(
+                &admin,
+                &producer,
+                topics::TRANSACTIONS,
+                &events,
+                "ingest ledger publish",
+            )
+            .await?;
         }
         if admin.end_offset(topics::TRANSACTIONS).await? != length(transactions.len()) {
             return Err(Error::new("Unexpected final ledger count"));
@@ -277,7 +290,10 @@ mod tests {
             merchant("M002", "A01", "D01"),
             merchant("M003", "A02", "D01"),
         ]);
-        let ids: Vec<(&str, &str)> = nodes.iter().map(|event| (event.event_id(), key(event))).collect();
+        let ids: Vec<(&str, &str)> = nodes
+            .iter()
+            .map(|event| (event.event_id(), key(event)))
+            .collect();
         assert_eq!(
             ids,
             [
@@ -289,7 +305,10 @@ mod tests {
                 ("node:M003", "M003"),
             ]
         );
-        let ids: Vec<(&str, &str)> = edges.iter().map(|event| (event.event_id(), key(event))).collect();
+        let ids: Vec<(&str, &str)> = edges
+            .iter()
+            .map(|event| (event.event_id(), key(event)))
+            .collect();
         assert_eq!(
             ids,
             [

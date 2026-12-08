@@ -29,7 +29,11 @@ fn apply(counter: &Mutex<PressCounter>, event: Event) -> Result<()> {
     Ok(())
 }
 
-async fn respond(counter: Arc<Mutex<PressCounter>>, request: Request, response: Response) -> Result<()> {
+async fn respond(
+    counter: Arc<Mutex<PressCounter>>,
+    request: Request,
+    response: Response,
+) -> Result<()> {
     require_get(&request)?;
     if request.path() != "/internal/counter" {
         return Err(Error::http(404, "not found"));

@@ -48,8 +48,13 @@ pub fn button_handler(statement: Statement, publish: Publish) -> Handler {
                 .await;
             if written {
                 let event_id = uuid::Uuid::new_v4().to_string();
-                publish(ButtonPressed::new(event_id, merchant_id, period, iso_timestamp_now()))
-                    .await?;
+                publish(ButtonPressed::new(
+                    event_id,
+                    merchant_id,
+                    period,
+                    iso_timestamp_now(),
+                ))
+                .await?;
             }
             Ok(())
         }
@@ -87,10 +92,14 @@ mod tests {
     }
 
     fn header<'a>(reply: &'a str, name: &str) -> Option<&'a str> {
-        reply.split("\r\n\r\n").next()?.split("\r\n").find_map(|line| {
-            let (key, value) = line.split_once(": ")?;
-            key.eq_ignore_ascii_case(name).then_some(value)
-        })
+        reply
+            .split("\r\n\r\n")
+            .next()?
+            .split("\r\n")
+            .find_map(|line| {
+                let (key, value) = line.split_once(": ")?;
+                key.eq_ignore_ascii_case(name).then_some(value)
+            })
     }
 
     // handler.test.ts "only a successfully written, canonical GET publishes a
@@ -138,7 +147,10 @@ mod tests {
         for suffix in [String::new(), format!("?q={}", "x".repeat(6_000))] {
             let reply = exchange(address, &get(&format!("/m/M001/2026-07.csv{suffix}"))).await;
             assert!(reply.starts_with("HTTP/1.1 200 "), "{reply}");
-            assert_eq!(header(&reply, "content-type"), Some("text/csv; charset=utf-8"));
+            assert_eq!(
+                header(&reply, "content-type"),
+                Some("text/csv; charset=utf-8")
+            );
             assert_eq!(
                 header(&reply, "content-disposition"),
                 Some("attachment; filename=\"acme-statement-M001-2026-07.csv\"")
@@ -166,7 +178,10 @@ mod tests {
         // and nothing is counted.
         let mut socket = TcpStream::connect(address).await.unwrap();
         let reached = started.notified();
-        socket.write_all(get("/m/M002/2026-07.csv").as_bytes()).await.unwrap();
+        socket
+            .write_all(get("/m/M002/2026-07.csv").as_bytes())
+            .await
+            .unwrap();
         reached.await;
         socket.set_zero_linger().unwrap();
         drop(socket);
@@ -186,7 +201,11 @@ mod tests {
     #[test]
     fn csv_routes_match_the_node_pattern() {
         assert_eq!(csv_route("/m/M001/2026-07.csv"), Some(("M001", "2026-07")));
-        for path in ["/m/M001/2026-07.csv/x", "/m/M001/x/2026-07.csv", "/m/M0011/2026-07.csv"] {
+        for path in [
+            "/m/M001/2026-07.csv/x",
+            "/m/M001/x/2026-07.csv",
+            "/m/M0011/2026-07.csv",
+        ] {
             assert_eq!(csv_route(path), None, "{path}");
         }
     }

@@ -117,7 +117,10 @@ mod tests {
         .unwrap();
         let base = servers.application;
         let context = r#"{"merchant_id":"M001","period":"2026-07"}"#;
-        assert_eq!(status(base, "POST", "/i/button-hovered", Some(context)).await, 204);
+        assert_eq!(
+            status(base, "POST", "/i/button-hovered", Some(context)).await,
+            204
+        );
         for path in [
             "/i/page-viewed",
             "/i/period-selected",
@@ -129,16 +132,32 @@ mod tests {
         ] {
             assert_eq!(status(base, "GET", path, None).await, 404, "GET {path}");
             for method in ["HEAD", "PUT", "DELETE"] {
-                assert_eq!(status(base, method, path, None).await, 405, "{method} {path}");
+                assert_eq!(
+                    status(base, method, path, None).await,
+                    405,
+                    "{method} {path}"
+                );
             }
         }
-        assert_eq!(status(base, "POST", "/i/button-hovered", Some("invalid")).await, 400);
         assert_eq!(
-            status(base, "POST", "/i/button-hovered", Some(r#"{"merchant_id":"m001"}"#)).await,
+            status(base, "POST", "/i/button-hovered", Some("invalid")).await,
+            400
+        );
+        assert_eq!(
+            status(
+                base,
+                "POST",
+                "/i/button-hovered",
+                Some(r#"{"merchant_id":"m001"}"#)
+            )
+            .await,
             400
         );
         let large = "x".repeat(4_097);
-        assert_eq!(status(base, "POST", "/i/button-hovered", Some(&large)).await, 413);
+        assert_eq!(
+            status(base, "POST", "/i/button-hovered", Some(&large)).await,
+            413
+        );
         for state in [true, false] {
             ready.store(state, Ordering::SeqCst);
             for kind in [
@@ -151,13 +170,20 @@ mod tests {
                 "unknown/nested",
             ] {
                 let path = format!("/i/{kind}");
-                assert_eq!(status(base, "POST", &path, Some("{}")).await, 405, "POST {path}");
+                assert_eq!(
+                    status(base, "POST", &path, Some("{}")).await,
+                    405,
+                    "POST {path}"
+                );
             }
             for method in ["HEAD", "PUT", "DELETE"] {
                 assert_eq!(status(base, method, "/i/button-hovered", None).await, 405);
             }
         }
-        assert_eq!(status(base, "POST", "/i/button-hovered", Some("{}")).await, 503);
+        assert_eq!(
+            status(base, "POST", "/i/button-hovered", Some("{}")).await,
+            503
+        );
         assert_eq!(
             *sent.lock().unwrap(),
             [(topics::BUTTON_HOVERED.to_owned(), Some("M001".to_owned()))]
@@ -171,7 +197,9 @@ mod tests {
         let publish: Publish = {
             let sent = Arc::clone(&sent);
             Arc::new(move |_topic, event, key| {
-                sent.lock().unwrap().push(acme_kernel::json::stringify(&event));
+                sent.lock()
+                    .unwrap()
+                    .push(acme_kernel::json::stringify(&event));
                 assert_eq!(key, None);
                 Box::pin(async { Ok(()) })
             })
@@ -187,13 +215,26 @@ mod tests {
         .unwrap();
         let base = servers.application;
         assert_eq!(
-            status(base, "POST", "/i/button-hovered", Some(r#"{"merchant_id":null}"#)).await,
+            status(
+                base,
+                "POST",
+                "/i/button-hovered",
+                Some(r#"{"merchant_id":null}"#)
+            )
+            .await,
             400
         );
-        assert_eq!(status(base, "POST", "/i/button-hovered", Some("{}")).await, 204);
+        assert_eq!(
+            status(base, "POST", "/i/button-hovered", Some("{}")).await,
+            204
+        );
         let sent = sent.lock().unwrap().clone();
         assert_eq!(sent.len(), 1);
-        assert!(sent[0].contains(r#""type":"ButtonHovered","occurred_at":"#), "{}", sent[0]);
+        assert!(
+            sent[0].contains(r#""type":"ButtonHovered","occurred_at":"#),
+            "{}",
+            sent[0]
+        );
         assert!(!sent[0].contains("merchant_id"));
         servers.close().await;
     }

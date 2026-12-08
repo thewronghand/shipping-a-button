@@ -34,7 +34,11 @@ const FIRST_BACKOFF_MS: u64 = 250;
 const MAX_BACKOFF_MS: u64 = 5_000;
 
 /// `retryStore(operation, label, options)`.
-pub async fn retry_store<T, F, Fut>(mut operation: F, label: &str, options: &StoreRetry) -> Result<T>
+pub async fn retry_store<T, F, Fut>(
+    mut operation: F,
+    label: &str,
+    options: &StoreRetry,
+) -> Result<T>
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<T>>,
@@ -94,7 +98,12 @@ mod tests {
             heartbeat: None,
             wait: Some(wait),
         };
-        let failed = retry_store(|| async { Err::<(), _>(Error::new("offline")) }, "test", &options).await;
+        let failed = retry_store(
+            || async { Err::<(), _>(Error::new("offline")) },
+            "test",
+            &options,
+        )
+        .await;
         assert!(failed.unwrap_err().message().contains("aborted"));
         assert_eq!(
             *waits.lock().unwrap(),
@@ -102,7 +111,8 @@ mod tests {
         );
 
         let attempts = AtomicUsize::new(0);
-        let heartbeat: Heartbeat = Arc::new(|| Box::pin(async { Err(Error::new("lost assignment")) }));
+        let heartbeat: Heartbeat =
+            Arc::new(|| Box::pin(async { Err(Error::new("lost assignment")) }));
         let options = StoreRetry {
             heartbeat: Some(heartbeat),
             ..StoreRetry::default()

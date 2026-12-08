@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use acme_kernel::events::{topics, Event};
 use acme_kernel::http::{
-    cached_readiness, handler, json, require_get, require_get_method, serve, Ready, Request, Response,
+    cached_readiness, handler, json, require_get, require_get_method, serve, Ready, Request,
+    Response,
 };
 use acme_kernel::kafka::{Abort, Apply, Projection};
 use acme_kernel::validation::{matches, MERCHANT};
@@ -74,7 +75,8 @@ async fn main() {
     // Start probes while stores initialize/retry so liveness does not turn a
     // temporary store outage into a hierarchy crash loop.
     let startup = tokio::spawn({
-        let (graphs, abort, projection) = (Arc::clone(&graphs), abort.clone(), Arc::clone(&projection));
+        let (graphs, abort, projection) =
+            (Arc::clone(&graphs), abort.clone(), Arc::clone(&projection));
         async move {
             let started = async {
                 let retry = StoreRetry {
@@ -94,7 +96,8 @@ async fn main() {
                         }
                     })
                 });
-                let started = Projection::start("hierarchy", &[topics::NODES, topics::EDGES], apply).await?;
+                let started =
+                    Projection::start("hierarchy", &[topics::NODES, topics::EDGES], apply).await?;
                 let _ = projection.set(started);
                 Ok::<(), Error>(())
             }
@@ -110,7 +113,10 @@ async fn main() {
     let ready: Ready = {
         let projection = Arc::clone(&projection);
         Arc::new(move || {
-            if projection.get().is_some_and(|projection| projection.ready()) {
+            if projection
+                .get()
+                .is_some_and(|projection| projection.ready())
+            {
                 graph_ready()
             } else {
                 Box::pin(async { false })
@@ -161,7 +167,13 @@ mod tests {
     #[test]
     fn merchant_route_matches_the_typescript_pattern() {
         assert_eq!(merchant_route("/internal/m/M001"), Some("M001"));
-        for path in ["/internal/m/M01", "/internal/m/M0001", "/internal/m/m001", "/internal/m/M001/", "/internal/merchants"] {
+        for path in [
+            "/internal/m/M01",
+            "/internal/m/M0001",
+            "/internal/m/m001",
+            "/internal/m/M001/",
+            "/internal/merchants",
+        ] {
             assert_eq!(merchant_route(path), None, "{path}");
         }
     }

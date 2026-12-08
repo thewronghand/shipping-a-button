@@ -123,7 +123,12 @@ fn cell(value: neo4rs::BoltType) -> Cell {
 impl GraphDriver for Neo4j {
     /// `driver.verifyConnectivity()`: a round trip on a pooled connection.
     async fn verify_connectivity(&self) -> Result<()> {
-        match tokio::time::timeout(CONNECTION_TIMEOUT, self.execute_query("RETURN 1", Vec::new())).await {
+        match tokio::time::timeout(
+            CONNECTION_TIMEOUT,
+            self.execute_query("RETURN 1", Vec::new()),
+        )
+        .await
+        {
             Ok(result) => result.map(|_| ()),
             Err(_) => Err(Error::new(format!(
                 "Failed to establish connection in {}ms",
@@ -143,13 +148,24 @@ impl GraphDriver for Neo4j {
         let mut records = Vec::new();
         while let Some(row) = rows.next().await.map_err(neo4j_error)? {
             let values: HashMap<String, neo4rs::BoltType> = row.to().map_err(neo4j_error)?;
-            records.push(values.into_iter().map(|(key, value)| (key, cell(value))).collect());
+            records.push(
+                values
+                    .into_iter()
+                    .map(|(key, value)| (key, cell(value)))
+                    .collect(),
+            );
         }
         Ok(records)
     }
 }
 
-const SCHEMA_PREDICATES: [&str; 5] = ["acme.id", "acme.kind", "acme.name", "acme.fee_bp", "acme.parent"];
+const SCHEMA_PREDICATES: [&str; 5] = [
+    "acme.id",
+    "acme.kind",
+    "acme.name",
+    "acme.fee_bp",
+    "acme.parent",
+];
 
 fn schema() -> [Value; 5] {
     [
@@ -225,12 +241,22 @@ pub fn schema_matches(rows: Option<&Value>) -> Result<bool> {
 /// `nodeParameters(event)`: the merchant rate is a Neo4j INTEGER.
 pub fn node_parameters(event: &Event) -> Result<Parameters> {
     let (id, name, kind, bp) = match event {
-        Event::DistributorRegistered(event) => (&event.distributor_id, &event.name, "distributor", Cell::Null),
+        Event::DistributorRegistered(event) => (
+            &event.distributor_id,
+            &event.name,
+            "distributor",
+            Cell::Null,
+        ),
         Event::AgencyRegistered(event) => (&event.agency_id, &event.name, "agency", Cell::Null),
         Event::MerchantRegistered(event) => {
             let bp = i64::try_from(integer(event.fee_bp)?)
                 .map_err(|_| Error::new("Expected a nonnegative safe integer"))?;
-            (&event.merchant_id, &event.name, "merchant", Cell::Integer(bp))
+            (
+                &event.merchant_id,
+                &event.name,
+                "merchant",
+                Cell::Integer(bp),
+            )
         }
         _ => return Err(Error::new("Expected a node event")),
     };
@@ -246,10 +272,13 @@ pub fn node_parameters(event: &Event) -> Result<Parameters> {
 pub fn stored_fee(value: &Cell, stored_type: &Cell) -> Result<u64> {
     match (value, stored_type) {
         (Cell::Integer(value), Cell::String(stored)) if stored == "INTEGER NOT NULL" => {
-            let value = u64::try_from(*value).map_err(|_| Error::new("Expected a nonnegative safe integer"))?;
+            let value = u64::try_from(*value)
+                .map_err(|_| Error::new("Expected a nonnegative safe integer"))?;
             integer(value)
         }
-        _ => Err(Error::new(format!("Neo4j fee_bp must be INTEGER, got {stored_type}"))),
+        _ => Err(Error::new(format!(
+            "Neo4j fee_bp must be INTEGER, got {stored_type}"
+        ))),
     }
 }
 
@@ -290,7 +319,12 @@ impl<D: GraphDriver> Graphs<D> {
 
     /// A POST to Dgraph within 10 s: a non-2xx answer, a body that is not a
     /// JSON object, or a body with `errors` is an error.
-    async fn dgraph_request(&self, path: &str, body: String, content_type: &str) -> Result<Map<String, Value>> {
+    async fn dgraph_request(
+        &self,
+        path: &str,
+        body: String,
+        content_type: &str,
+    ) -> Result<Map<String, Value>> {
         let deadline = Instant::now() + DGRAPH_TIMEOUT;
         let request = hyper::Request::post(format!("{}{path}", self.dgraph))
             .header(hyper::header::CONTENT_TYPE, content_type)
@@ -312,15 +346,26 @@ impl<D: GraphDriver> Graphs<D> {
         let decoded = String::from_utf8_lossy(&bytes);
         let text = decoded.strip_prefix('\u{feff}').unwrap_or(&decoded);
         if !(200..=299).contains(&status) {
-            return Err(Error::new(format!("Dgraph {status}: {}", js_prefix(text, 1_024))));
+            return Err(Error::new(format!(
+                "Dgraph {status}: {}",
+                js_prefix(text, 1_024)
+            )));
         }
-        let invalid = || Error::new(format!("Dgraph {status}: expected JSON, got {}", js_prefix(text, 1_024)));
+        let invalid = || {
+            Error::new(format!(
+                "Dgraph {status}: expected JSON, got {}",
+                js_prefix(text, 1_024)
+            ))
+        };
         let value: Value = serde_json::from_str(text).map_err(|_| invalid())?;
         let Value::Object(result) = value else {
             return Err(invalid());
         };
         if let Some(errors) = result.get("errors") {
-            return Err(Error::new(format!("Dgraph {status}: {}", stringify(errors))));
+            return Err(Error::new(format!(
+                "Dgraph {status}: {}",
+                stringify(errors)
+            )));
         }
         Ok(result)
     }
@@ -428,7 +473,9 @@ acme.parent: uid ."
                 parameters,
             )
             .await?;
-        let fee = bp.map_or_else(String::new, |bp| format!("uid(n) <acme.fee_bp> \"{bp}\"^^<xs:int> ."));
+        let fee = bp.map_or_else(String::new, |bp| {
+            format!("uid(n) <acme.fee_bp> \"{bp}\"^^<xs:int> .")
+        });
         let (id, name, kind) = (stringify(&id), stringify(name), stringify(&kind));
         self.dgraph_request(
             "/mutate?commitNow=true",
@@ -467,7 +514,8 @@ acme.parent: uid ."
         let (neo, dgraph) = (neo?, dgraph?);
         let count = |value: &Cell| match value {
             Cell::Integer(value) => {
-                let value = u64::try_from(*value).map_err(|_| Error::new("Expected a nonnegative safe integer"))?;
+                let value = u64::try_from(*value)
+                    .map_err(|_| Error::new("Expected a nonnegative safe integer"))?;
                 integer(value)
             }
             _ => Err(Error::new("Expected a Neo4j integer count")),
@@ -629,7 +677,10 @@ mod tests {
         assert_eq!(bp, &Cell::Integer(330));
         let integer_type = Cell::String("INTEGER NOT NULL".to_owned());
         assert_eq!(stored_fee(bp, &integer_type).unwrap(), 330);
-        let float = stored_fee(&Cell::Float(330.0), &Cell::String("FLOAT NOT NULL".to_owned()));
+        let float = stored_fee(
+            &Cell::Float(330.0),
+            &Cell::String("FLOAT NOT NULL".to_owned()),
+        );
         assert!(float.unwrap_err().message().contains("must be INTEGER"));
         let unsafe_integer = stored_fee(&Cell::Integer(9_007_199_254_740_993), &integer_type);
         assert!(unsafe_integer.unwrap_err().message().contains("integer"));
@@ -646,12 +697,18 @@ mod tests {
         }
 
         async fn execute_query(&self, query: &str, parameters: Parameters) -> Result<Vec<Record>> {
-            self.writes.lock().unwrap().push((query.to_owned(), parameters));
+            self.writes
+                .lock()
+                .unwrap()
+                .push((query.to_owned(), parameters));
             if query.contains("DETACH DELETE") {
                 self.drift.store(false, Ordering::SeqCst);
             }
             if query.contains("RETURN n.id LIMIT 1") && self.drift.load(Ordering::SeqCst) {
-                return Ok(vec![Record::from([("n.id".to_owned(), Cell::String("M001".to_owned()))])]);
+                return Ok(vec![Record::from([(
+                    "n.id".to_owned(),
+                    Cell::String("M001".to_owned()),
+                )])]);
             }
             Ok(Vec::new())
         }
@@ -662,7 +719,10 @@ mod tests {
     #[tokio::test]
     async fn initialization_rebuilds_float_nodes_and_keeps_an_unchanged_schema() {
         let writes = Arc::new(Mutex::new(Vec::new()));
-        let (alters, error_body) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
+        let (alters, error_body) = (
+            Arc::new(AtomicUsize::new(0)),
+            Arc::new(AtomicBool::new(false)),
+        );
         let mut server = fake_dgraph({
             let (alters, error_body) = (Arc::clone(&alters), Arc::clone(&error_body));
             move |path| {
@@ -707,7 +767,12 @@ mod tests {
             .unwrap()
             .iter()
             .find(|(query, _)| query.contains("SET n.name"))
-            .and_then(|(_, parameters)| parameters.iter().find(|(key, _)| *key == "bp").map(|(_, bp)| bp.clone()));
+            .and_then(|(_, parameters)| {
+                parameters
+                    .iter()
+                    .find(|(key, _)| *key == "bp")
+                    .map(|(_, bp)| bp.clone())
+            });
         assert_eq!(bp, Some(Cell::Integer(330)));
         error_body.store(true, Ordering::SeqCst);
         // `AbortSignal.timeout(30)`.
@@ -750,8 +815,14 @@ mod tests {
             }
             if query.contains("AS nodes") {
                 return Ok(vec![Record::from([
-                    ("nodes".to_owned(), Cell::Integer(self.neo_nodes.load(Ordering::SeqCst))),
-                    ("edges".to_owned(), Cell::Integer(self.neo_edges.load(Ordering::SeqCst))),
+                    (
+                        "nodes".to_owned(),
+                        Cell::Integer(self.neo_nodes.load(Ordering::SeqCst)),
+                    ),
+                    (
+                        "edges".to_owned(),
+                        Cell::Integer(self.neo_edges.load(Ordering::SeqCst)),
+                    ),
                 ])]);
             }
             Ok(Vec::new())
@@ -762,16 +833,24 @@ mod tests {
     // with backoff; readiness checks both node/edge counts".
     #[tokio::test]
     async fn initialization_and_half_applied_events_retry_and_readiness_checks_counts() {
-        let (mutations, offline) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
+        let (mutations, offline) = (
+            Arc::new(AtomicUsize::new(0)),
+            Arc::new(AtomicBool::new(false)),
+        );
         let (nodes, edges) = (Arc::new(AtomicI64::new(27)), Arc::new(AtomicI64::new(24)));
         let mut server = fake_dgraph({
-            let (mutations, offline, nodes, edges) =
-                (Arc::clone(&mutations), Arc::clone(&offline), Arc::clone(&nodes), Arc::clone(&edges));
+            let (mutations, offline, nodes, edges) = (
+                Arc::clone(&mutations),
+                Arc::clone(&offline),
+                Arc::clone(&nodes),
+                Arc::clone(&edges),
+            );
             move |path| {
                 if offline.load(Ordering::SeqCst) {
                     return (503, "private store outage".to_owned());
                 }
-                if path.starts_with("/mutate") && mutations.fetch_add(1, Ordering::SeqCst) + 1 == 1 {
+                if path.starts_with("/mutate") && mutations.fetch_add(1, Ordering::SeqCst) + 1 == 1
+                {
                     return (503, "Dgraph restarting".to_owned());
                 }
                 let body = json!({ "data": {
@@ -782,8 +861,11 @@ mod tests {
             }
         })
         .await;
-        let (neo_writes, neo_nodes, neo_edges) =
-            (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicI64::new(27)), Arc::new(AtomicI64::new(24)));
+        let (neo_writes, neo_nodes, neo_edges) = (
+            Arc::new(AtomicUsize::new(0)),
+            Arc::new(AtomicI64::new(27)),
+            Arc::new(AtomicI64::new(24)),
+        );
         let driver = RestartingDriver {
             connections: AtomicUsize::new(0),
             neo_writes: Arc::clone(&neo_writes),
@@ -818,7 +900,10 @@ mod tests {
             heartbeat: Some(heartbeat),
             signal: None,
         };
-        graphs.apply(&merchant_registered("Shop"), &retry).await.unwrap();
+        graphs
+            .apply(&merchant_registered("Shop"), &retry)
+            .await
+            .unwrap();
         // Retry the same idempotent event when only Neo4j succeeded.
         assert_eq!(neo_writes.load(Ordering::SeqCst), 2);
         assert_eq!(mutations.load(Ordering::SeqCst), 2);
@@ -861,7 +946,12 @@ mod tests {
         ];
         let matches = |rows: Vec<Value>| schema_matches(Some(&Value::Array(rows))).unwrap();
         assert!(matches(rows.clone()));
-        assert!(!matches(rows.iter().filter(|row| row["predicate"] != "acme.name").cloned().collect()));
+        assert!(!matches(
+            rows.iter()
+                .filter(|row| row["predicate"] != "acme.name")
+                .cloned()
+                .collect()
+        ));
         let replaced = |predicate: &str, key: &str, value: Value| -> Vec<Value> {
             rows.iter()
                 .map(|row| {

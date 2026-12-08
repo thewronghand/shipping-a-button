@@ -1129,7 +1129,10 @@ mod tests {
                 "x".repeat(pad)
             )
         };
-        for (head, largest) in [(&one_pad as &dyn Fn(usize) -> String, 32_753), (&ten_headers, 32_703)] {
+        for (head, largest) in [
+            (&one_pad as &dyn Fn(usize) -> String, 32_753),
+            (&ten_headers, 32_703),
+        ] {
             let passing = head(largest);
             assert!(passing.len() > 32_768);
             assert!(exchange(servers.application, &passing)
@@ -1185,7 +1188,10 @@ mod tests {
             late("GET / HTTP/1.1\r\nHost: test\r\nContent-Length: 10\r\n\r\n{}"),
         );
         for (reply, elapsed) in [idle, head, body] {
-            assert_eq!(reply, "HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n");
+            assert_eq!(
+                reply,
+                "HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n"
+            );
             assert!(elapsed >= Duration::from_millis(4_900), "{elapsed:?}");
         }
         assert_eq!(*lock(&written), [false]);
@@ -1207,8 +1213,14 @@ mod tests {
                         wait.notified().await;
                     }
                     // Larger than the socket buffers: the client must read it.
-                    let size = if request.path() == "/big" { 16 << 20 } else { 64 };
-                    let wrote = response.write(200, "x".repeat(size), "text/plain", &[]).await;
+                    let size = if request.path() == "/big" {
+                        16 << 20
+                    } else {
+                        64
+                    };
+                    let wrote = response
+                        .write(200, "x".repeat(size), "text/plain", &[])
+                        .await;
                     lock(&record).push(wrote);
                     Ok(())
                 }
@@ -1216,7 +1228,11 @@ mod tests {
             ready_now(|| true),
         )
         .await;
-        let reply = exchange(servers.application, "GET /now HTTP/1.1\r\nHost: test\r\n\r\n").await;
+        let reply = exchange(
+            servers.application,
+            "GET /now HTTP/1.1\r\nHost: test\r\n\r\n",
+        )
+        .await;
         assert!(reply.starts_with("HTTP/1.1 200 "));
         let mut socket = TcpStream::connect(servers.application).await.unwrap();
         socket
@@ -1242,7 +1258,11 @@ mod tests {
             .await
             .unwrap();
         tokio::time::sleep(Duration::from_millis(200)).await;
-        assert_eq!(lock(&written).len(), 2, "the large response is still being sent");
+        assert_eq!(
+            lock(&written).len(),
+            2,
+            "the large response is still being sent"
+        );
         socket.set_zero_linger().unwrap();
         drop(socket);
         tokio::time::timeout(Duration::from_secs(5), async {

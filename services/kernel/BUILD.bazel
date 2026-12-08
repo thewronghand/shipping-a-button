@@ -1,6 +1,6 @@
 load("@aspect_rules_js//js:defs.bzl", "js_library")
 load("@npm//:defs.bzl", "npm_link_all_packages")
-load("//tools:defs.bzl", "LINTABLE", "LOCAL_OUTPUTS", "node_tests")
+load("//tools:defs.bzl", "IMAGE_EXCLUDE", "LINTABLE", "LOCAL_OUTPUTS", "node_tests")
 
 npm_link_all_packages(name = "node_modules")
 
@@ -29,4 +29,11 @@ node_tests(
         "//:baseline_fixtures",
         "//:golden",
     ],
+)
+
+# This workspace's files in the Node images (//services:runtime_sources_layer).
+filegroup(
+    name = "image_srcs",
+    srcs = glob(["**"], exclude = IMAGE_EXCLUDE),
+    visibility = ["//services:__pkg__"],
 )

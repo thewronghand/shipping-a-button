@@ -1,4 +1,5 @@
 load("@aspect_rules_js//js:defs.bzl", "js_library", "js_run_binary")
+load("@bazel_lib//lib:output_files.bzl", "output_files")
 load("@bazel_lib//lib:write_source_files.bzl", "write_source_files")
 
 # Chapter 0 stays frozen: baseline/ gets no BUILD file and is reached from here.
@@ -24,6 +25,19 @@ js_run_binary(
     mnemonic = "BaselineFixtures",
     tool = "//tools:baseline_fixtures",
     visibility = ["//visibility:public"],
+)
+
+# ingest's image carries the generated data and its digests at /app/data.
+output_files(
+    name = "baseline_data",
+    paths = ["baseline/data"],
+    target = ":baseline_fixtures",
+    visibility = ["//services/ingest:__pkg__"],
+)
+
+exports_files(
+    ["golden/data.sha256"],
+    visibility = ["//services/ingest:__pkg__"],
 )
 
 js_library(
@@ -54,4 +68,24 @@ js_library(
 write_source_files(
     name = "http1_guard_yaml",
     files = {"infra/k8s/20-mesh.yaml": "//infra/envoy:http1_guard_yaml"},
+)
+
+# Chapter 4 (S-05): the nine images infra/up.sh deploys. Each is
+# //services/<name>:image, loaded into Docker as acme/<name>:chapter-4 by
+# `bazel run //services/<name>:image_load`.
+IMAGES = [
+    "ingest",
+    "hierarchy",
+    "settlement",
+    "button",
+    "counter",
+    "interactions",
+    "portal-next",
+    "api-edge",
+    "button-worker",
+]
+
+filegroup(
+    name = "images",
+    srcs = ["//services/%s:image" % image for image in IMAGES],
 )

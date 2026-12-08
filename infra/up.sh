@@ -49,7 +49,7 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 # <<< transition guard
 
-for tool in perl node bun docker kind kubectl istioctl; do command -v "$tool" >/dev/null; done
+for tool in perl node bun bazel docker kind kubectl istioctl; do command -v "$tool" >/dev/null; done
 [[ $(node -p 'process.versions.node.split(".")[0]') == 24 ]] || { echo 'Node 24 is required' >&2; exit 1; }
 # D6: Bun is the package manager and script runner; services still run on Node.
 [[ $(bun --version) == 1.3.5 ]] || { echo 'Bun 1.3.5 is required' >&2; exit 1; }
@@ -175,21 +175,15 @@ for image in docker.io/istio/pilot:1.31.2@sha256:cc1376dfd15b82c2e1a5dae72c30645
   registry_pin="${registry_repository%:*}@${image#*@}"
   docker exec --privileged "$cluster-control-plane" ctr --namespace=k8s.io images pull "$registry_pin"
 done
-for base in node:24.11.1-slim@sha256:48abc13a19400ca3985071e287bd405a1d99306770eb81d61202fb6b65cf0b57 oven/bun:1.3.5-slim@sha256:6111acec4c5a703f2069d6e681967c047920ff2883e7e5a5e64f4ac95ddeb27f debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e; do
-  docker pull "$base"
+# >>> Chapter 4 (S-05): Bazel builds the nine images (rules_oci, on the
+# pinned bases it pulls itself); `bazel run` of each oci_load loads it into
+# Docker as acme/<name>:chapter-4, and load_image imports it into kind.
+bazel build //:images
+for image in ingest hierarchy settlement button counter interactions portal-next api-edge button-worker; do
+  bazel run "//services/$image:image_load"
+  load_image "acme/$image:chapter-4"
 done
-for service in ingest hierarchy settlement button counter interactions; do
-  target=service
-  [[ "$service" != ingest ]] || target=ingest
-  docker build --build-arg "SERVICE=$service" --target "$target" -f services/Dockerfile -t "acme/$service:chapter-3" .
-  load_image "acme/$service:chapter-3"
-done
-for app in portal-next api-edge; do
-  docker build --build-arg "APP=$app" --target next-app -f services/Dockerfile -t "acme/$app:chapter-3" .
-  load_image "acme/$app:chapter-3"
-done
-docker build --target button-worker -f services/Dockerfile -t acme/button-worker:chapter-3 .
-load_image acme/button-worker:chapter-3
+# <<< Chapter 4
 
 k apply -f infra/k8s/00-namespaces.yaml
 k apply -f infra/k8s/05-identities.yaml
@@ -274,8 +268,8 @@ if [[ -z $(k -n acme get service/api-edge --ignore-not-found -o 'jsonpath={.meta
 fi
 k apply -f infra/k8s/45-api-edge.yaml
 # A running revision Pod keeps the image it started with; replace it so a
-# rebuilt acme/api-edge:chapter-3 is used. A scaled-to-zero revision has none.
-k -n acme delete pod -l serving.knative.dev/revision=api-edge-r3 --ignore-not-found --wait=true
+# rebuilt acme/api-edge:chapter-4 is used. A scaled-to-zero revision has none.
+k -n acme delete pod -l serving.knative.dev/revision=api-edge-r4 --ignore-not-found --wait=true
 k -n acme wait ksvc/api-edge --for=condition=Ready --timeout=300s
 # <<< Chapter 3: api-edge as a Knative Service
 # >>> ingress switch (tools/up-transition.test.ts runs this block)
@@ -294,8 +288,8 @@ transition_applied=false
 # Chapter 3: return only once the gateway routes /api/ to the revision.
 for attempt in $(seq 1 60); do
   routes=$(istioctl proxy-config routes --context "$context" deploy/istio-ingressgateway.istio-system -o json)
-  if [[ "$routes" == *'outbound|80||api-edge-r3.acme.svc.cluster.local'* ]]; then break; fi
-  [[ "$attempt" != 60 ]] || { echo 'Ingress never received the api-edge-r3 route' >&2; false; }
+  if [[ "$routes" == *'outbound|80||api-edge-r4.acme.svc.cluster.local'* ]]; then break; fi
+  [[ "$attempt" != 60 ]] || { echo 'Ingress never received the api-edge-r4 route' >&2; false; }
   sleep 1
 done
 # Chapter 2 replaced portal with portal-next/api-edge; apply does not prune.
@@ -311,4 +305,4 @@ istioctl version --context "$context" --output=json | assert_istio_version proxi
 present=$(k -n acme get authorizationpolicy chapter-2-transition-button --ignore-not-found -o name)
 [[ -z "$present" ]] || { echo 'authorizationpolicy/chapter-2-transition-button is still present' >&2; false; }
 # <<< transition gate
-echo 'Chapter 3 ready: http://127.0.0.1:8098/'
+echo 'Chapter 4 ready: http://127.0.0.1:8098/'

@@ -2,6 +2,7 @@ load("@aspect_rules_js//js:defs.bzl", "js_library")
 load("@npm//:defs.bzl", "npm_link_all_packages")
 load("@npm//services:eslint/package_json.bzl", eslint_bin = "bin")
 load("@npm//services:typescript/package_json.bzl", typescript_bin = "bin")
+load("//tools:image.bzl", "image_layer")
 
 exports_files([
     "package.json",
@@ -78,3 +79,47 @@ typescript_bin.tsc_test(
         "//tools:srcs",
     ] + ["//services/%s:srcs" % w for w in WORKSPACES] + ["//services/%s:node_modules" % w for w in WORKSPACES],
 )
+
+# >>> Chapter 4 (S-05): the layers every plain Node service image shares,
+# as Chapter 3's runtime stage made them.
+
+# The workspaces whose production dependencies Chapter 3's filtered
+# `bun install --production` put in the plain Node services' images.
+NODE_SERVICES = [
+    "button",
+    "counter",
+    "hierarchy",
+    "ingest",
+    "interactions",
+    "kernel",
+    "settlement",
+]
+
+# /app/services/node_modules: those dependencies hoisted (Bun's layout; one
+# version of each) and a link to each of those workspaces. kafkajs comes
+# patched by rules_js (patches/), as the postinstall patched Chapter 3's.
+image_layer(
+    name = "runtime_node_modules_layer",
+    links = {"/app/services/node_modules/@acme/" + w: "../../" + w for w in NODE_SERVICES},
+    npm = ["//services/%s:%s" % (w, "pkg" if w == "kernel" else "lib") for w in NODE_SERVICES],
+    npm_dest = "/app/services/node_modules",
+    visibility = ["//services:__subpackages__"],
+)
+
+# /app/services: every workspace's sources (Chapter 3 copied them all into
+# each image), without tests, build files and local outputs.
+image_layer(
+    name = "runtime_sources_layer",
+    files = glob(
+        ["*"],
+        exclude = [
+            "BUILD.bazel",
+            "pnpm-lock.yaml",
+            "pnpm-workspace.yaml",
+        ],
+    ) + ["//services/%s:image_srcs" % w for w in WORKSPACES],
+    files_dest = "/app/services",
+    files_strip = "services/",
+    visibility = ["//services:__subpackages__"],
+)
+# <<< Chapter 4

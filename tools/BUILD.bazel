@@ -37,3 +37,10 @@ exports_files(
     ["http1-guard-yaml.ts"],
     visibility = ["//infra/envoy:__pkg__"],
 )
+
+exports_files(
+    ["ca-certificates.ts"],
+    visibility = ["//services/button-worker:__pkg__"],
+)
+
+exports_files(["image-layer.sh"])

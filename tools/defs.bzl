@@ -9,6 +9,15 @@ LINTABLE = ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.js", "**/*.jsx"
 # Local build outputs a working copy may hold; never sources.
 LOCAL_OUTPUTS = [".next/**", "dist/**", "storybook-static/**", "next-env.d.ts"]
 
+# What a workspace contributes to the Node images' /app/services (Chapter 3's
+# `COPY services` with .dockerignore): everything but tests, build files and
+# local outputs.
+IMAGE_EXCLUDE = LOCAL_OUTPUTS + [
+    "BUILD.bazel",
+    "src/*.test.ts",
+    "tsconfig.tsbuildinfo",
+]
+
 # rules_js package store directories the Next images add to what standalone
 # traced. Labels carry the locked version (and kafkajs its patch hash), so a
 # lockfile change that moves them fails the build here.
@@ -22,6 +31,9 @@ LINUX_ARM64_NATIVES = [
     "//services:.aspect_rules_js/node_modules/@img+sharp-libvips-linux-arm64@1.3.5/dir",
     "//services:.aspect_rules_js/node_modules/@img+sharp-libvips-linuxmusl-arm64@1.3.5/dir",
 ]
+
+# workerd's linux arm64 package (button-worker's image carries its binary).
+WORKERD_LINUX_ARM64 = "//services:.aspect_rules_js/node_modules/@cloudflare+workerd-linux-arm64@1.20261202.1/dir"
 
 def node_tests(name, srcs, data = [], **kwargs):
     """One js_test per test file, each run as `node --test <file>` (C-02).

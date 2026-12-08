@@ -39,6 +39,18 @@ js_library(
     visibility = ["//services:__subpackages__"],
 )
 
+# What tools/lockfiles.test.ts compares.
+js_library(
+    name = "lockfiles",
+    srcs = [
+        "bun.lock",
+        "package.json",
+        "pnpm-lock.yaml",
+        "pnpm-workspace.yaml",
+    ],
+    visibility = ["//tools:__pkg__"],
+)
+
 js_library(
     name = "eslint_config",
     srcs = ["eslint.config.js"],
@@ -113,6 +125,7 @@ image_layer(
     files = glob(
         ["*"],
         exclude = [
+            ".DS_Store",
             "BUILD.bazel",
             "pnpm-lock.yaml",
             "pnpm-workspace.yaml",

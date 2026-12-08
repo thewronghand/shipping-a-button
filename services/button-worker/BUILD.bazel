@@ -27,14 +27,18 @@ node_tests(
 # `bun run build` (package.json) from a copy of this directory, as in the
 # Chapter 3 Dockerfile's build stage. Bun names each module in a comment by
 # its real path; the sandbox's inputs are symlinks into the checkout, so it
-# bundles real copies to keep those comments (and the bytes) the same.
+# bundles real copies, in a temporary directory, to keep those comments (and
+# the bytes) the same.
+filegroup(
+    name = "dist_srcs",
+    srcs = glob(["src/*.ts"], exclude = ["src/*.test.ts"]),
+)
+
 genrule(
     name = "dist",
     srcs = [
         "package.json",
-        "src/handler.ts",
-        "src/probes.ts",
-        "src/worker.ts",
+        ":dist_srcs",
         "//services:tsconfig.json",
     ],
     outs = [
@@ -44,11 +48,12 @@ genrule(
     cmd = " ".join([
         "out=$$PWD/$(RULEDIR)/dist &&",
         "bun=$$PWD/$(execpath @bun_darwin_aarch64//:bun) &&",
-        "copy=$$PWD/$(RULEDIR)/dist.src &&",
+        "copy=$$(mktemp -d \"$${TMPDIR:-/tmp}/button-worker-dist.XXXXXX\") &&",
+        "trap 'rm -rf \"$${copy:?}\"' EXIT &&",
         "mkdir -p $$copy/button-worker/src &&",
         "cp -L services/tsconfig.json $$copy/ &&",
         "cp -L services/button-worker/package.json $$copy/button-worker/ &&",
-        "cp -L services/button-worker/src/*.ts $$copy/button-worker/src/ &&",
+        "cp -L $(locations :dist_srcs) $$copy/button-worker/src/ &&",
         "cd $$copy/button-worker &&",
         "$$bun build src/worker.ts src/probes.ts --outdir $$out",
         "--format esm --target browser --entry-naming [name].js",
@@ -72,13 +77,15 @@ filegroup(
 BASE_LAYER = "blobs/sha256/7f1aa0b5c351d0542b2066749ed47608e5873bcdd1fd14f4df6f0a05cac02f8e"
 
 # ca-certificates, openssl and libssl3, pinned in MODULE.bazel.
+DEBS = {
+    "ca-certificates": "@deb_ca_certificates//file",
+    "libssl3": "@deb_libssl3//file",
+    "openssl": "@deb_openssl//file",
+}
+
 image_layer(
     name = "packages_layer",
-    debs = [
-        "@deb_ca_certificates//file",
-        "@deb_libssl3//file",
-        "@deb_openssl//file",
-    ],
+    debs = DEBS.values(),
     base_dirs = ":base_layer_names",
     preserve_modes = True,
 )
@@ -129,8 +136,8 @@ genrule(
         "ca-certificates-links.tsv",
     ],
     cmd = " && ".join([
-        "share=$(RULEDIR)/ca-certificates-share",
-        "mkdir -p $$share",
+        "share=$$(mktemp -d \"$${TMPDIR:-/tmp}/ca-certificates.XXXXXX\")",
+        "trap 'rm -rf \"$${share:?}\"' EXIT",
         "$(BSDTAR_BIN) -xOf $(execpath @deb_ca_certificates//file) 'data.tar.*' | $(BSDTAR_BIN) -xf - -C $$share ./usr/share/ca-certificates",
         "$(NODE_PATH) $(execpath //tools:ca-certificates.ts) $$share/usr/share/ca-certificates $(execpath ca-certificates.conf) $(execpath ca-certificates.crt) $(execpath ca-certificates-links.tsv)",
     ]),
@@ -140,6 +147,38 @@ genrule(
     ],
     tools = [
         "//tools:ca-certificates.ts",
+        "@nodejs_toolchains//:resolved_toolchain",
+    ],
+)
+
+# The base's dpkg status with the three packages' entries, as `dpkg --install`
+# leaves it (tools/dpkg-status.ts): dpkg-query and image scanners list them.
+# dpkg's other records (/var/lib/dpkg/info: file lists, md5sums, maintainer
+# scripts) are still absent.
+genrule(
+    name = "dpkg_status",
+    srcs = ["@debian_slim_linux_arm64_v8"] + DEBS.values(),
+    outs = ["var/lib/dpkg/status"],
+    cmd = " && ".join([
+        "work=$$(mktemp -d \"$${TMPDIR:-/tmp}/dpkg-status.XXXXXX\")",
+        "trap 'rm -rf \"$${work:?}\"' EXIT",
+        "$(BSDTAR_BIN) -xOf $(execpath @debian_slim_linux_arm64_v8)/{layer} var/lib/dpkg/status > $$work/base-status".format(layer = BASE_LAYER),
+    ] + [
+        " && ".join([
+            "mkdir -p $$work/{name}/control $$work/{name}/data",
+            "$(BSDTAR_BIN) -xOf $(execpath {deb}) 'control.tar.*' | $(BSDTAR_BIN) -xf - -C $$work/{name}/control",
+            "if [ -f $$work/{name}/control/conffiles ]; then $(BSDTAR_BIN) -xOf $(execpath {deb}) 'data.tar.*' | $(BSDTAR_BIN) -xf - -C $$work/{name}/data $$(sed 's|^|.|' $$work/{name}/control/conffiles); fi",
+        ]).format(name = name, deb = deb)
+        for name, deb in DEBS.items()
+    ] + [
+        "$(NODE_PATH) $(execpath //tools:dpkg-status.ts) $$work/base-status $@ " + " ".join(["$$work/" + name for name in DEBS]),
+    ]),
+    toolchains = [
+        "@bsd_tar_toolchains//:resolved_toolchain",
+        "@nodejs_toolchains//:resolved_toolchain",
+    ],
+    tools = [
+        "//tools:dpkg-status.ts",
         "@nodejs_toolchains//:resolved_toolchain",
     ],
 )
@@ -156,6 +195,7 @@ image_layer(
     file_map = {
         ":ca-certificates.conf": "/etc/ca-certificates.conf",
         ":ca-certificates.crt": "/etc/ssl/certs/ca-certificates.crt",
+        ":var/lib/dpkg/status": "/var/lib/dpkg/status",
     } | {":etc/" + f: "/etc/" + f for f in ACCOUNT_LINES} | {":etc/%s-" % f: "/etc/%s-" % f for f in ACCOUNT_LINES},
     link_tables = [":ca-certificates-links.tsv"],
 )

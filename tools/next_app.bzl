@@ -7,7 +7,7 @@ and packages the image needs beyond what Next traced.
 """
 
 load("@aspect_rules_js//js:defs.bzl", "js_run_binary")
-load("//tools:defs.bzl", "KAFKAJS", "LINUX_ARM64_NATIVES")
+load("//tools:defs.bzl", "FINDER_FILES", "KAFKAJS", "LINUX_ARM64_NATIVES")
 
 def _next_app_tree_impl(ctx):
     dot_next = [f for f in ctx.files.next_build if f.basename == ".next"]
@@ -83,10 +83,12 @@ def next_app(app, tool, deps):
         "//services:node_modules/@types/node",
         "//services:node_modules/typescript",
         "//services:workspace_root",
-    ] + deps + native.glob(["app/**"]) + native.glob(["src/**"], exclude = ["src/**/*.test.ts"])
+    ] + deps + native.glob(["app/**"], exclude = FINDER_FILES) + native.glob(["src/**"], exclude = ["src/**/*.test.ts"] + FINDER_FILES)
 
     # S-05 deterministic build: the digest tools/next-build-pins.ts pins
-    # next build's random values from.
+    # next build's random values from. Besides the sources it covers the
+    # third-party versions (pnpm-lock.yaml), the Node binary that runs
+    # next build, the preload and this script.
     native.genrule(
         name = "next_build_inputs",
         srcs = srcs + [
@@ -94,8 +96,31 @@ def next_app(app, tool, deps):
             "//tools:next-build-pins.ts",
         ],
         outs = ["next-build-inputs.sha256"],
-        cmd = "$(execpath //tools:next-build-inputs.sh) $@ $(SRCS)",
-        tools = ["//tools:next-build-inputs.sh"],
+        visibility = ["//tools:__pkg__"],
+        cmd = "$(execpath //tools:next-build-inputs.sh) $@ $(NODE_PATH) $(execpath //tools:next-build-inputs.sh) $(SRCS)",
+        toolchains = ["@nodejs_toolchains//:resolved_toolchain"],
+        tools = [
+            "//tools:next-build-inputs.sh",
+            "@nodejs_toolchains//:resolved_toolchain",
+        ],
+    )
+
+    # The Next keys, keyed by this machine's secret (tools/next_build_secret.bzl):
+    # the secret is an input of this action only, never copied to the output tree.
+    native.genrule(
+        name = "next_build_keys",
+        srcs = [
+            ":next_build_inputs",
+            "@next_build_secret//:secret",
+        ],
+        outs = ["next-build-keys.json"],
+        visibility = ["//tools:__pkg__"],
+        cmd = "$(NODE_PATH) $(execpath //tools:next-build-keys.ts) $(execpath @next_build_secret//:secret) $(execpath :next_build_inputs) $@",
+        toolchains = ["@nodejs_toolchains//:resolved_toolchain"],
+        tools = [
+            "//tools:next-build-keys.ts",
+            "@nodejs_toolchains//:resolved_toolchain",
+        ],
     )
 
     # Turbopack, Next 16's default bundler and Chapter 3's, refuses the
@@ -107,6 +132,7 @@ def next_app(app, tool, deps):
         name = "next_build",
         srcs = srcs + [
             ":next_build_inputs",
+            ":next_build_keys",
             "//tools:next_build_pins",
         ],
         args = ["build"],
@@ -115,6 +141,7 @@ def next_app(app, tool, deps):
             "NEXT_TELEMETRY_DISABLED": "1",
             # Both paths are relative to chdir, bazel-out/<config>/bin/<package>.
             "ACME_NEXT_INPUTS_FILE": "next-build-inputs.sha256",
+            "ACME_NEXT_KEYS_FILE": "next-build-keys.json",
             "NODE_OPTIONS": "--import=" + "../" * len(native.package_name().split("/")) + "tools/next-build-pins.ts",
         },
         mnemonic = "NextBuild",
@@ -125,7 +152,10 @@ def next_app(app, tool, deps):
         # sources into the output tree, which other targets make too.
         execution_requirements = {"no-sandbox": "1"},
         tool = tool,
-        visibility = ["//services:__subpackages__"],
+        visibility = [
+            "//services:__subpackages__",
+            "//tools:__pkg__",
+        ],
     )
 
     _next_app_tree(

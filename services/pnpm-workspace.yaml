@@ -11,8 +11,9 @@ packages:
   - button-worker
   - design-system
 linkWorkspacePackages: true
-overrides:
-  glob: 14.0.7
 patchedDependencies:
   kafkajs@2.2.4: patches/kafkajs@2.2.4.patch
 onlyBuiltDependencies: []
+# Generated from package.json `overrides` by tools/pnpm-lock.sh write.
+overrides:
+  glob: 14.0.7

@@ -9,10 +9,14 @@ LINTABLE = ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.js", "**/*.jsx"
 # Local build outputs a working copy may hold; never sources.
 LOCAL_OUTPUTS = [".next/**", "dist/**", "storybook-static/**", "next-env.d.ts"]
 
+# Files the macOS Finder leaves in a working copy (Chapter 3's .dockerignore
+# kept them out of the images); never sources.
+FINDER_FILES = ["**/.DS_Store"]
+
 # What a workspace contributes to the Node images' /app/services (Chapter 3's
 # `COPY services` with .dockerignore): everything but tests, build files and
 # local outputs.
-IMAGE_EXCLUDE = LOCAL_OUTPUTS + [
+IMAGE_EXCLUDE = LOCAL_OUTPUTS + FINDER_FILES + [
     "BUILD.bazel",
     "src/*.test.ts",
     "tsconfig.tsbuildinfo",

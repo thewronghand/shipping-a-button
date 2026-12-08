@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Digest of the files one `next build` reads (Chapter 4, S-05), behind each
 # Next workspace's :next_build_inputs. tools/next-build-pins.ts derives the
-# BUILD_ID and keys from it. Third-party packages count through
-# pnpm-lock.yaml; directories (package links) are skipped, their files are
-# listed on their own.
+# BUILD_ID and Math.random's seed from it, tools/next-build-keys.ts the keys
+# (with this machine's secret). Third-party packages count through
+# pnpm-lock.yaml; the Node binary and this script are listed like sources;
+# directories (package links) are skipped, their files are listed on their
+# own.
 # Usage: next-build-inputs.sh <output> <file>...
 set -euo pipefail
 

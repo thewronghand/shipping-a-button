@@ -10,6 +10,7 @@ load("@aspect_rules_js//js:providers.bzl", "JsInfo")
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load")
 
 _TAR_TOOLCHAIN = "@tar.bzl//tar/toolchain:type"
+_ZSTD_TOOLCHAIN = "@bazel_lib//lib:zstd_toolchain_type"
 
 # The tag every Chapter 4 image is loaded under (Chapter 3's stay as they were).
 TAG = "chapter-4"
@@ -69,13 +70,14 @@ def _image_layer_impl(ctx):
 
     ops_file = ctx.actions.declare_file(ctx.label.name + ".ops")
     ctx.actions.write(ops_file, "".join(["\t".join(op) + "\n" for op in ops]))
-    out = ctx.actions.declare_file(ctx.label.name + ".tar")
+    out = ctx.actions.declare_file(ctx.label.name + ".tar.gz")
     tar = ctx.toolchains[_TAR_TOOLCHAIN].tarinfo
+    zstd = ctx.toolchains[_ZSTD_TOOLCHAIN].zstdinfo
     ctx.actions.run(
         executable = ctx.executable._script,
-        arguments = [tar.binary.path, out.path, ops_file.path, "1" if ctx.attr.preserve_modes else "0"],
+        arguments = [tar.binary.path, zstd.binary.path, out.path, ops_file.path, "1" if ctx.attr.preserve_modes else "0"],
         inputs = inputs + [ops_file],
-        tools = [tar.binary],
+        tools = [tar.binary, zstd.binary],
         outputs = [out],
         env = tar.default_env,
         mnemonic = "ImageLayer",
@@ -85,7 +87,7 @@ def _image_layer_impl(ctx):
 
 image_layer = rule(
     implementation = _image_layer_impl,
-    doc = "One image layer: an uncompressed tar whose entries are owned by root, dated 2000-01-01 and sorted.",
+    doc = "One image layer: a gzip-compressed tar whose entries are owned by root, dated 2000-01-01 and sorted.",
     attrs = {
         "attrs": attr.string_dict(doc = "Path to `MODE UID GID` for entries that are not root's 0644 files and 0755 directories."),
         "base_dirs": attr.label(allow_single_file = True, doc = "`bsdtar -t` listing of the image below; directories in it are left out."),
@@ -102,7 +104,7 @@ image_layer = rule(
         "preserve_modes": attr.bool(doc = "Keep the copied modes (Debian packages) instead of 0644/0755."),
         "tree": attr.label(allow_single_file = True, doc = "A directory output copied to tree_dest."),
         "tree_dest": attr.string(),
-        "tree_filter": attr.string_list(doc = "+NAME keeps only these top-level entries; -PATH drops a path."),
+        "tree_filter": attr.string_list(doc = "+PATH keeps only these entries; -PATH drops these entries (paths below the tree)."),
         "_script": attr.label(
             default = "//tools:image-layer.sh",
             executable = True,
@@ -110,7 +112,7 @@ image_layer = rule(
             cfg = "exec",
         ),
     },
-    toolchains = [_TAR_TOOLCHAIN],
+    toolchains = [_TAR_TOOLCHAIN, _ZSTD_TOOLCHAIN],
 )
 
 def acme_image(name, image, layers, **kwargs):

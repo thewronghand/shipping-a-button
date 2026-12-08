@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# Chapter 4 (S-05): writes one image layer (an uncompressed tar) from Bazel
+# Chapter 4 (S-05): writes one image layer (a gzip-compressed tar) from Bazel
 # outputs, for //tools:image.bzl's image_layer. Every entry is owned by 0:0
 # and dated 2000-01-01, and entries are sorted by path, so the same inputs
-# give the same bytes.
+# give the same tar. The pinned zstd compresses it in gzip format at a fixed
+# level; its gzip header holds no file name and a zero time, so the same tar
+# gives the same bytes.
 #
-#   image-layer.sh BSDTAR OUT.tar OPS PRESERVE_MODES
+#   image-layer.sh BSDTAR ZSTD OUT.tar.gz OPS PRESERVE_MODES
 #
 # OPS is a tab-separated file, one operation per line:
 #   file    DEST SRC              copy a file
-#   tree    DEST SRC [-|+]NAME... copy a directory's contents (following
-#                                 links); +NAME keeps only these entries,
-#                                 -NAME drops these paths
+#   tree    DEST SRC [-|+]PATH... copy a directory's contents (following
+#                                 links); +PATH keeps only these entries,
+#                                 -PATH drops these entries
 #   package DIR STORE_DIR         an npm package from rules_js's store
 #                                 (…/.aspect_rules_js/<key>/node_modules/<name>)
 #                                 at DIR/<name>; two of one name fail
@@ -31,7 +33,7 @@
 # modes as copied (Debian packages).
 set -euo pipefail
 
-bsdtar=$1 out=$2 ops=$3 preserve=$4
+bsdtar=$1 zstd=$2 out=$3 ops=$4 preserve=$5
 stage=$(mktemp -d "${TMPDIR:-/tmp}/image-layer.XXXXXX")
 trap 'chmod -R u+w "$stage" 2>/dev/null; rm -rf "$stage"' EXIT
 root=$stage/root
@@ -43,7 +45,9 @@ existing=$stage/existing
 
 parent() { mkdir -p "$(dirname "$root$1")"; }
 
-# /etc/dpkg/dpkg.cfg.d/docker of the debian:bookworm-slim base.
+# /etc/dpkg/dpkg.cfg.d/docker of the debian:bookworm-slim base, pattern for
+# pattern: its kde path-exclude is already covered by /usr/share/doc/*.
+# shellcheck disable=SC2221,SC2222
 deb_filtered() {
   case $1 in
     /usr/share/doc/*/copyright | /usr/share/doc/kde/HTML/C/* | /usr/share/gnome/help/*/C/* \
@@ -133,8 +137,9 @@ while IFS=$'\t' read -r op a b rest; do
         cp -Pp "$data/$path" "$root/$path"
       done
       # Directory modes last: some are not writable by their owner.
+      # Perl's lstat, not stat(1): its flags differ between BSD and GNU.
       (cd "$data" && find . -mindepth 1 -type d) | while read -r path; do
-        chmod "$(stat -f %Lp "$data/$path")" "$root/$path"
+        chmod "$(perl -e 'printf "%04o", (lstat $ARGV[0])[2] & 07777' "$data/$path")" "$root/$path"
       done
       chmod -R u+w "$data"
       rm -rf "$data"
@@ -183,4 +188,4 @@ done < "$ops"
         die "image-layer: attr for a missing entry: " . join(" ", keys %attr) . "\n" if %attr;
       '
 } > "$stage/spec"
-"$bsdtar" -cf "$out" "@$stage/spec"
+"$bsdtar" -cf - "@$stage/spec" | "$zstd" --quiet --format=gzip -6 --stdout > "$out"

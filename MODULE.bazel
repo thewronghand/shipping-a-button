@@ -25,6 +25,12 @@ node.toolchain(node_version = "24.11.1")
 # infra/envoy:http1_guard_yaml runs its script with this Node in a genrule.
 use_repo(node, "nodejs_toolchains")
 
+# This machine's secret for next build's preview and server actions keys,
+# outside the repository (tools/next_build_secret.bzl).
+next_build_secret = use_repo_rule("//tools:next_build_secret.bzl", "next_build_secret")
+
+next_build_secret(name = "next_build_secret")
+
 # rules_js reads pnpm-lock.yaml, not bun.lock: tools/pnpm-lock.sh derives one
 # from the other and infra/up.sh checks they agree.
 npm = use_extension("@aspect_rules_js//npm:extensions.bzl", "npm")
@@ -76,6 +82,28 @@ http_archive(
     sha256 = "db17588a4aea8804856825d4bead3f05e1f37276ca606f37e369b4f72f35d3fb",
     strip_prefix = "bun-darwin-aarch64",
     urls = ["https://github.com/oven-sh/bun/releases/download/bun-v1.3.5/bun-darwin-aarch64.zip"],
+)
+
+# kafkajs as published, unpatched (the integrity both lockfiles record):
+# tools/kafkajs-patch.test.ts checks that pnpm's patches/kafkajs@2.2.4.patch
+# and Bun's postinstall (services/kernel/src/patch-kafkajs.ts) write the same
+# bytes into it.
+http_archive(
+    name = "kafkajs_2_2_4",
+    build_file_content = 'exports_files(["src/network/requestQueue/index.js"])',
+    integrity = "sha512-j/YeapB1vfPT2iOIUn/vxdyKEuhuY2PxMBvf5JWux6iSaukAccrMtXEY/Lb7OvavDhOWME589bpLrEdnVHjfjA==",
+    strip_prefix = "package",
+    urls = ["https://registry.npmjs.org/kafkajs/-/kafkajs-2.2.4.tgz"],
+)
+
+# shellcheck for //tools:shellcheck_test: the release binary for the build
+# host (macOS arm64), digest from the release's asset metadata.
+http_archive(
+    name = "shellcheck_darwin_aarch64",
+    build_file_content = 'exports_files(["shellcheck"])',
+    sha256 = "c014f7e5f766d68c9ce6f2cd322f8c2b7e531dc7ad7f008b30ec76b6d606a307",
+    strip_prefix = "shellcheck-v0.12.0",
+    urls = ["https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.darwin.aarch64.tar.gz"],
 )
 
 # infra/envoy/http1-guard.rs (Chapter 1's Wasm network guard). Bazel downloads

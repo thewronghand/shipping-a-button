@@ -88,6 +88,8 @@ function compareLayer(layout1: string, layout2: string, d1: Descriptor, d2: Desc
     }
   }
   console.log(`  layer ${d1.digest.slice(0, 19)} vs ${d2.digest.slice(0, 19)}: ${differing.length} entries differ`);
+  // Same entries, different blob: the tar framing or its compression differs.
+  if (differing.length === 0) console.log("    same entries: the tar framing or its gzip compression differs");
   for (const line of differing.slice(0, max)) console.log(`    ${line}`);
 }
 

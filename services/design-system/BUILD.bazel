@@ -2,7 +2,7 @@ load("@aspect_rules_js//js:defs.bzl", "js_library", "js_run_binary")
 load("@npm//:defs.bzl", "npm_link_all_packages")
 load("@npm//services:typescript/package_json.bzl", typescript_bin = "bin")
 load("@npm//services/design-system:storybook/package_json.bzl", storybook_bin = "bin")
-load("//tools:defs.bzl", "IMAGE_EXCLUDE", "LINTABLE", "LOCAL_OUTPUTS", "node_tests")
+load("//tools:defs.bzl", "FINDER_FILES", "IMAGE_EXCLUDE", "LINTABLE", "LOCAL_OUTPUTS", "node_tests")
 
 npm_link_all_packages(name = "node_modules")
 
@@ -22,7 +22,7 @@ js_library(
             "src/**/*.ts",
             "styles/**",
         ],
-        exclude = ["src/**/*.test.ts"],
+        exclude = ["src/**/*.test.ts"] + FINDER_FILES,
     ),
     deps = [
         ":node_modules/@types/react",
@@ -62,7 +62,7 @@ js_run_binary(
         "src/**/*.ts",
         "stories/**",
         "styles/**",
-    ], exclude = ["src/**/*.test.ts"]),
+    ], exclude = ["src/**/*.test.ts"] + FINDER_FILES),
     args = [
         "build",
         "-o",

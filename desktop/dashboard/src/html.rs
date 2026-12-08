@@ -12,12 +12,23 @@
 //! the listener placeholders are left out. tools/parity.ts reads the result
 //! unchanged.
 
-use blitz_dom::{BaseDocument, NodeData};
+use std::str::FromStr;
 
-/// The value dioxus-native-dom writes for an event listener attribute.
-const LISTENER_PLACEHOLDER: &str = "<rust func>";
+use blitz_dom::{BaseDocument, NodeData};
+use blitz_traits::events::DomEventKind;
+
 /// The attribute dioxus-native-dom adds to find an element with handlers.
 const DIOXUS_ID: &str = "data-dioxus-id";
+
+/// Whether `name` is a listener placeholder's. dioxus-native-dom names it
+/// after the event (`click` for `onclick`) and counts it as a listener when
+/// Blitz's `DomEventKind` reads that name, the events Blitz dispatches; so
+/// does this filter. Told by name, not by the placeholder value, so that an
+/// attribute of the page whose value happens to read `<rust func>` stays.
+/// (`DomEventKind` also reads an `on` prefix; no attribute here has one.)
+fn is_listener(name: &str) -> bool {
+    DomEventKind::from_str(name).is_ok()
+}
 
 const VOID_ELEMENTS: [&str; 13] = [
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr",
@@ -47,7 +58,7 @@ fn write_node(doc: &BaseDocument, id: usize, raw_text: bool, out: &mut String) {
             out.push_str(name);
             for attribute in element.attrs() {
                 let attribute_name: &str = &attribute.name.local;
-                if attribute_name == DIOXUS_ID || attribute.value == LISTENER_PLACEHOLDER {
+                if attribute_name == DIOXUS_ID || is_listener(attribute_name) {
                     continue;
                 }
                 out.push(' ');
@@ -103,6 +114,7 @@ mod tests {
             style { "p > a {{ color: red; }}" }
             meta { http_equiv: "refresh", content: "0; url=a&b.html" }
             p { class: "crumb", "{text}" }
+            p { title: "<rust func>", "a value, not a listener" }
             table {
                 tbody {
                     tr { td {} td { class: "n", "1,000" } }
@@ -129,6 +141,7 @@ mod tests {
                 "<style>p > a { color: red; }</style>",
                 "<meta http-equiv=\"refresh\" content=\"0; url=a&amp;b.html\">",
                 "<p class=\"crumb\">Tom &amp; Jerry &lt;b&gt; &nbsp;› ok</p>",
+                "<p title=\"<rust func>\">a value, not a listener</p>",
                 "<table><tbody><tr><td></td><td class=\"n\">1,000</td></tr></tbody></table>",
                 "<a class=\"button\" href=\"x.csv\" download=\"say &quot;hi&quot;.csv\">Go</a>",
                 "</main></body></html>",
@@ -150,7 +163,8 @@ mod tests {
             .iter()
             .map(|attribute| (attribute.name.local.to_string(), attribute.value.clone()))
             .collect();
-        assert!(attributes.contains(&("click".to_owned(), LISTENER_PLACEHOLDER.to_owned())), "{attributes:?}");
+        assert!(attributes.contains(&("click".to_owned(), "<rust func>".to_owned())), "{attributes:?}");
+        assert!(is_listener("click"));
         assert!(attributes.iter().any(|(name, _)| name == DIOXUS_ID), "{attributes:?}");
     }
 }

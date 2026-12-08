@@ -433,6 +433,58 @@ mod tests {
         );
     }
 
+    const FATAL_CHILD: &str = "ACME_INGEST_FATAL_BATCH_CHILD";
+
+    // Runs only in the process the next test starts: a batch on a fatal
+    // client must not return.
+    #[tokio::test]
+    async fn fatal_batch_child() {
+        if std::env::var_os(FATAL_CHILD).is_none() {
+            return;
+        }
+        let producer = idempotent_producer("ingest-fatal-test").unwrap();
+        // librdkafka's `rd_kafka_test_fatal_error`: the client turns fatal as
+        // an out-of-order sequence would make it.
+        let code = unsafe {
+            rdkafka::bindings::rd_kafka_test_fatal_error(
+                producer.client().native_ptr(),
+                rdkafka::types::RDKafkaRespErr::RD_KAFKA_RESP_ERR_OUT_OF_ORDER_SEQUENCE_NUMBER,
+                c"fabricated".as_ptr(),
+            )
+        };
+        assert_eq!(code, rdkafka::types::RDKafkaRespErr::RD_KAFKA_RESP_ERR_NO_ERROR);
+        let messages = vec![("M001".to_owned(), "{}".to_owned())];
+        let pending = RefCell::new(vec![0]);
+        let sent = send_batch(&producer, topics::TRANSACTIONS, &messages, &pending).await;
+        panic!("the batch returned instead of exiting: {sent:?}");
+    }
+
+    // The Job exits 1 with the fatal error in its log when a batch finds the
+    // client fatal, instead of retrying it forever (`exit_if_fatal` in
+    // `send_batch`).
+    #[test]
+    fn a_batch_on_a_fatal_client_exits_1() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::fatal_batch_child", "--nocapture"])
+            .env(FATAL_CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            stdout.contains(
+                "Kafka client failed for good: OutOfOrderSequenceNumber: \
+                 test_fatal_error: fabricated"
+            ),
+            "{stdout}"
+        );
+    }
+
     // When only some messages of a batch fail (here those of a leaderless
     // partition, which time out), a retry sends only those, and every
     // message lands once.

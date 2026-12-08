@@ -54,7 +54,7 @@ exports_files(
         "ca-certificates.ts",
         "dpkg-status.ts",
     ],
-    visibility = ["//services/button-worker:__pkg__"],
+    visibility = ["//rust/button-worker:__pkg__"],
 )
 
 exports_files(["image-layer.sh"])

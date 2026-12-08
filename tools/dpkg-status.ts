@@ -1,6 +1,6 @@
 // button-worker's /var/lib/dpkg/status (Chapter 4, S-05): the base image's
 // status with the entries `dpkg --install` writes for the packages whose files
-// //services/button-worker:packages_layer holds, so dpkg-query and image
+// //rust/button-worker:packages_layer holds, so dpkg-query and image
 // scanners see them installed, as in Chapter 3's apt-installed image.
 //
 // An entry is the package's control fields in dpkg's own field order, with

@@ -41,7 +41,6 @@ npm.npm_translate_lock(
         "//services:pnpm-workspace.yaml",
         "//services:patches/kafkajs@2.2.4.patch",
         "//services/api-edge:package.json",
-        "//services/button-worker:package.json",
         "//services/design-system:package.json",
         "//services/kernel:package.json",
         "//services/portal-next:package.json",
@@ -65,18 +64,7 @@ npm.npm_exclude_package_contents(
 )
 use_repo(npm, "npm")
 
-# button-worker's bundle is `bun build` (Chapter 2, docs/architecture/chapter-2.md
-# "Deterministic bundle"), the same Bun as Chapter 3's Dockerfile bun stage.
-# Only the build host's binary: Bazel runs on one macOS arm64 machine.
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
-
-http_archive(
-    name = "bun_darwin_aarch64",
-    build_file_content = 'exports_files(["bun"])',
-    sha256 = "db17588a4aea8804856825d4bead3f05e1f37276ca606f37e369b4f72f35d3fb",
-    strip_prefix = "bun-darwin-aarch64",
-    urls = ["https://github.com/oven-sh/bun/releases/download/bun-v1.3.5/bun-darwin-aarch64.zip"],
-)
 
 # kafkajs as published, unpatched (the integrity both lockfiles record):
 # tools/kafkajs-patch.test.ts checks that pnpm's patches/kafkajs@2.2.4.patch

@@ -57,11 +57,11 @@ for tool in perl node bun bazel docker kind kubectl istioctl; do command -v "$to
 # binary must be that version).
 [[ $(bazel --version) == "bazel $(cat .bazelversion)" ]] || { echo "Bazel $(cat .bazelversion) is required" >&2; exit 1; }
 # Chapter 4: the images build on macOS arm64 only (review r2 minor 2): Bazel
-# runs darwin arm64 binaries of Bun (button-worker's bundle) and shellcheck,
-# and next build runs on the host, whose traced sharp natives the Next trees
+# runs darwin arm64 binaries of shellcheck and (in a test) workerd, and next
+# build runs on the host, whose traced sharp natives the Next trees
 # swap for linux arm64 ones by their darwin arm64 names (tools/defs.bzl
 # MACOS_ARM64). The images themselves are linux arm64.
-[[ $(uname -sm) == "Darwin arm64" ]] || { echo "The images build on macOS arm64 only (darwin arm64 Bun and shellcheck, host-traced sharp natives); this host is $(uname -sm)" >&2; exit 1; }
+[[ $(uname -sm) == "Darwin arm64" ]] || { echo "The images build on macOS arm64 only (darwin arm64 shellcheck and workerd, host-traced sharp natives); this host is $(uname -sm)" >&2; exit 1; }
 
 assert_istio_version() {
   # JavaScript, not shell: its ${...} are template literals.

@@ -20,7 +20,6 @@ node_modules/
 .next/
 next-env.d.ts
 *.tsbuildinfo
-services/button-worker/dist/
 
 # Chapter 4 Bazel output links and machine-local settings
 /bazel-*

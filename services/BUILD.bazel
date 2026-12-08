@@ -8,8 +8,6 @@ exports_files([
     "pnpm-workspace.yaml",
     "pnpm-lock.yaml",
     "patches/kafkajs@2.2.4.patch",
-    # Bun reads the nearest tsconfig when bundling button-worker.
-    "tsconfig.json",
 ])
 
 npm_link_all_packages(name = "node_modules")
@@ -18,7 +16,6 @@ npm_link_all_packages(name = "node_modules")
 # :node_modules.
 WORKSPACES = [
     "api-edge",
-    "button-worker",
     "design-system",
     "kernel",
     "portal-next",

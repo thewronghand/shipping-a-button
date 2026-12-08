@@ -10,11 +10,11 @@ LINTABLE = ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.js", "**/*.jsx"
 LOCAL_OUTPUTS = [".next/**", "dist/**", "storybook-static/**", "next-env.d.ts"]
 
 # The only build host (review r2 minor 2): macOS on arm64. Actions that run a
-# darwin arm64 binary (button-worker's Bun, shellcheck) or depend on the host
-# (next build, whose traced sharp natives the Next trees swap for linux arm64
-# ones by their darwin arm64 names) require it, so on any other host they find
-# no execution platform instead of running the wrong binary. infra/up.sh also
-# checks `uname -sm`.
+# darwin arm64 binary (shellcheck; workerd in //tools:button-worker) or
+# depend on the host (next build, whose traced sharp natives the Next trees
+# swap for linux arm64 ones by their darwin arm64 names) require it, so on any
+# other host they find no execution platform instead of running the wrong
+# binary. infra/up.sh also checks `uname -sm`.
 MACOS_ARM64 = [
     "@platforms//os:macos",
     "@platforms//cpu:aarch64",
@@ -23,15 +23,6 @@ MACOS_ARM64 = [
 # Files the macOS Finder leaves in a working copy (Chapter 3's .dockerignore
 # kept them out of the images); never sources.
 FINDER_FILES = ["**/.DS_Store"]
-
-# What a workspace contributes to the Node images' /app/services (Chapter 3's
-# `COPY services` with .dockerignore): everything but tests, build files and
-# local outputs.
-IMAGE_EXCLUDE = LOCAL_OUTPUTS + FINDER_FILES + [
-    "BUILD.bazel",
-    "src/*.test.ts",
-    "tsconfig.tsbuildinfo",
-]
 
 # rules_js package store directories the Next images add to what standalone
 # traced. Labels carry the locked version (and kafkajs its patch hash), so a

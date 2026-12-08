@@ -31,7 +31,7 @@ Three locked packages are on Bun's default list (Bun 1.3.5, checked against ever
 | Package | Locked version | Install script | Pulled in by | Runs |
 |---|---|---|---|---|
 | `esbuild` | 0.28.2 | `postinstall: node install.js` | `storybook` (dev dependency of `@acme/design-system`) | Yes |
-| `workerd` | 1.20261202.1 | `postinstall: node install.js` | `@acme/button-worker` (dev dependency; the statement Worker runtime, C-09) | Yes |
+| `workerd` | 1.20261202.1 | `postinstall: node install.js` | the `services` workspace root (dev dependency; the statement Worker runtime, C-09; until Chapter 5 `@acme/button-worker`'s, whose TypeScript Worker the Rust one replaced) | Yes |
 | `sharp` | 0.35.6 | none | `next` (optional) | Nothing to run |
 
 Both scripts run on every full `bun install` on the host (the `./infra/up.sh` gate). Until Chapter 3 they also ran in the `build` stage of `services/Dockerfile`; from Chapter 4 there is no Dockerfile, and no image is built from Bun's install (see below). Each script checks or links its platform binary, which `bun.lock` pins by integrity hash with the rest of the package. The workspace root's own `postinstall` also runs and applies the KafkaJS timer patch in `services/kernel/src/patch-kafkajs.ts`. No other script runs: no locked package carries a `binding.gyp`, and the platform-specific binary packages that were not installed on the host are not on the default list either, so a script in one of them would be blocked.

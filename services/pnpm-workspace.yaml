@@ -2,7 +2,6 @@ packages:
   - kernel
   - portal-next
   - api-edge
-  - button-worker
   - design-system
 linkWorkspacePackages: true
 patchedDependencies:

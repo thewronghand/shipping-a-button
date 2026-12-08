@@ -13,6 +13,7 @@
         "pnpm": "10.34.9",
         "typescript": "5.9.3",
         "typescript-eslint": "8.74.0",
+        "workerd": "1.20261202.1",
       },
     },
     "api-edge": {
@@ -27,13 +28,6 @@
       "devDependencies": {
         "@types/react": "19.3.3",
         "@types/react-dom": "19.3.0",
-      },
-    },
-    "button-worker": {
-      "name": "@acme/button-worker",
-      "version": "1.0.0",
-      "devDependencies": {
-        "workerd": "1.20261202.1",
       },
     },
     "design-system": {
@@ -81,8 +75,6 @@
   },
   "packages": {
     "@acme/api-edge": ["@acme/api-edge@workspace:api-edge"],
-
-    "@acme/button-worker": ["@acme/button-worker@workspace:button-worker"],
 
     "@acme/design-system": ["@acme/design-system@workspace:design-system"],
 

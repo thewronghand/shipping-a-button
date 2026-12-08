@@ -90,7 +90,8 @@ write_source_files(
 # Chapter 4 (S-05): the images infra/up.sh deploys, each loaded into Docker as
 # acme/<name>:chapter-5 by `bazel run <image>_load`. From Chapter 5 (S-06) the
 # six services are Rust (//rust/<name>:image), and so is portal-leptos, the
-# tenth image (D1); the Next apps and the Worker stay //services/<name>:image.
+# tenth image (D1), and the Worker (D2); the Next apps stay
+# //services/<name>:image.
 # The one list of them: infra/up.sh and tools/determinism.sh read it with
 # `bazel query 'labels(srcs, //:images)'` and name each image after its
 # package.
@@ -102,12 +103,12 @@ RUST_IMAGES = [
     "counter",
     "interactions",
     "portal-leptos",
+    "button-worker",
 ]
 
 TYPESCRIPT_IMAGES = [
     "portal-next",
     "api-edge",
-    "button-worker",
 ]
 
 filegroup(

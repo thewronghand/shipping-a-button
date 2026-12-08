@@ -1,3 +1,4 @@
+load("@aspect_rules_js//js:defs.bzl", "js_library")
 load("@bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
 load("@bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
 load("@rules_rust//rust:defs.bzl", "rust_shared_library", "rust_test")
@@ -73,6 +74,13 @@ rust_wasm_bindgen(
 release(
     name = "bindgen_release",
     srcs = [":bindgen"],
+)
+
+# The two JavaScript modules, for the lint gate (//services:lint).
+js_library(
+    name = "js",
+    srcs = glob(["js/*.js"]),
+    visibility = ["//services:__pkg__"],
 )
 
 # What workerd serves: config.capnp, the two main modules, the glue, the Wasm

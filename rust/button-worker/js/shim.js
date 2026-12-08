@@ -3,12 +3,13 @@
 // $HANDLERS filled in by hand for the one fetch handler, so the repository
 // needs no worker-build and no bundler: workerd loads this module, the
 // wasm-bindgen glue (index.js), the Wasm and the glue's snippets as separate
-// modules. Two changes: the glue is wasm-bindgen's `web` output, which this
+// modules. Three changes: the glue is wasm-bindgen's `web` output, which this
 // module instantiates with the Wasm workerd compiled (worker-build's `module`
-// output does that itself), and only the handler is exported, as the
-// TypeScript Worker exported only its handler object (workerd treats every
-// named export as an entrypoint; worker-build also exports the glue's classes
-// for Durable Objects, which this Worker has none of).
+// output does that itself); only the handler is exported, as the TypeScript
+// Worker exported only its handler object (workerd treats every named export
+// as an entrypoint; worker-build also exports the glue's classes for Durable
+// Objects, which this Worker has none of); and a critical error is logged
+// with console.log, not console.error (S-03, the lint gate).
 import { WorkerEntrypoint } from "cloudflare:workers";
 import wasmModule from "./index_bg.wasm";
 import * as exports from "./index.js";
@@ -35,7 +36,7 @@ addEventListener("error", (e) => {
 
 function handleMaybeCritical(e) {
   if (e instanceof WebAssembly.RuntimeError) {
-    console.error("Critical", e);
+    console.log("Critical", e);
     initState.criticalError = true;
   }
 }

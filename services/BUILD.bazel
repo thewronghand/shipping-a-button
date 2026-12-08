@@ -47,7 +47,8 @@ js_library(
     visibility = ["//tools:__pkg__"],
 )
 
-# `bun run lint`: run from the repository root over services/ and tools/.
+# `bun run lint`: run from the repository root over services/, tools/ and the
+# Rust Worker's JavaScript modules.
 eslint_bin.eslint_test(
     name = "lint",
     args = [
@@ -57,10 +58,12 @@ eslint_bin.eslint_test(
         "0",
         "services",
         "tools",
+        "rust/button-worker/js",
     ],
     data = [
         "eslint.config.js",
         ":node_modules/typescript-eslint",
+        "//rust/button-worker:js",
         "//tools:srcs",
     ] + ["//services/%s:srcs" % w for w in WORKSPACES],
 )

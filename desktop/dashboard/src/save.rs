@@ -140,6 +140,19 @@ where
 /// A statement on its way to `target`: a new file in the target's directory
 /// (a rename within one directory replaces the target in one step), removed
 /// when dropped before `commit` has renamed it.
+///
+/// The rename replaces the directory entry, not the contents of the file that
+/// was there, so unlike writing that file in place:
+/// - a symbolic link at the target is replaced by a regular file: the link is
+///   not followed, and the file it pointed to stays as it was;
+/// - the saved file is a new inode with default permissions (0666 less the
+///   umask): the old file's permissions and extended attributes are not kept,
+///   and its other hard links still hold the old contents;
+/// - saving needs permission to create a file in the directory, not only to
+///   write the existing file; a read-only file in a writable directory is
+///   replaced;
+/// - a forced kill during the download (no `Drop` runs) leaves the temporary
+///   file `.acme-statement.<pid>-<n>.part` behind.
 struct Partial {
     file: Option<File>,
     path: PathBuf,
@@ -148,18 +161,16 @@ struct Partial {
 }
 
 impl Partial {
-    /// Creates `.<target name>.<pid>-<n>.part` next to `target`; never an
-    /// existing file.
+    /// Creates `.acme-statement.<pid>-<n>.part` next to `target`; never an
+    /// existing file. The name does not grow with the target's, so a target
+    /// name at the file system's 255-byte limit still saves.
     fn create(target: &Path) -> io::Result<Partial> {
-        let name = target
-            .file_name()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a file path"))?;
+        if target.file_name().is_none() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a file path"));
+        }
         let directory = target.parent().unwrap_or(Path::new("/"));
         for attempt in 0..100u32 {
-            let mut file_name = OsString::from(".");
-            file_name.push(name);
-            file_name.push(format!(".{}-{attempt}.part", std::process::id()));
-            let path = directory.join(file_name);
+            let path = directory.join(format!(".acme-statement.{}-{attempt}.part", std::process::id()));
             match OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(file) => {
                     return Ok(Partial {
@@ -385,6 +396,17 @@ mod tests {
         assert_eq!(error.to_string(), "disk full");
         assert_eq!(std::fs::read(&path).unwrap(), b"an older statement");
         assert_eq!(files(&directory), ["s.csv"]);
+    }
+
+    #[test]
+    fn a_target_name_at_the_length_limit_saves() {
+        let directory = scratch_dir("long");
+        // 255 bytes, NAME_MAX: no room left to add a suffix to it.
+        let name = format!("{}.csv", "a".repeat(251));
+        let path = directory.join(&name);
+        Partial::create(&path).unwrap().commit(b"a,b\n").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"a,b\n");
+        assert_eq!(files(&directory), [name]);
     }
 
     #[tokio::test]

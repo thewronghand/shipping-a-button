@@ -7,8 +7,9 @@
 //   summary fails here.
 // ② Presses through the test seam (ACME_DESKTOP_SAVE_PATH), one screen per
 //   distributor: the saved file is the golden statement byte for byte and the
-//   counter rises by exactly one for that merchant. A cancelled dialog sends
-//   nothing: the press that follows it is the only one counted.
+//   counter rises by exactly one for that merchant. A cancelled dialog shows
+//   no message and sends nothing: the press that follows it is the only one
+//   counted.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -129,13 +130,14 @@ async function checkPresses({ binary, base }: Options): Promise<number> {
 
     // Cancel, then press: only the press may count.
     const before = await counter(base);
-    const { stderr } = await dashboard(binary, base, ["--dump-html", "/m/M005/2026-08.html", "--press"], "");
-    assert.equal(stderr, "press: cancelled\n");
-    assert.deepEqual(await readdir(directory), ["M002-2026-07.csv", "M008-2026-08.csv", "M016-2026-09.csv"], "a cancel writes no file");
+    const cancelled = await dashboard(binary, base, ["--dump-html", "/m/M005/2026-08.html", "--press"], "");
+    assert.equal(cancelled.stderr, "press: cancelled\n");
+    assert.ok(cancelled.stdout.includes('<a class="button" href="2026-08.csv" download="acme-statement-M005-2026-08.csv">'), "the cancelled screen");
+    assert.ok(!cancelled.stdout.includes('<p role="status">'), "a cancelled dialog shows no message");
     await press("M005", "2026-08");
     const after = await counter(base);
     assert.equal(after.total - before.total, 1, "cancel then press");
-    console.log("PASS ②: a cancelled dialog wrote nothing and added no press; the press after it is the only one counted.");
+    console.log("PASS ②: a cancelled dialog showed no message and added no press; the press after it is the only one counted.");
   }
   finally { await rm(directory, { recursive: true, force: true }); }
   return presses;

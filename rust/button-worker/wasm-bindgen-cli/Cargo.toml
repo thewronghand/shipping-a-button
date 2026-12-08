@@ -1,0 +1,22 @@
+# Chapter 5 (S-06): the wasm-bindgen command line tool that writes the
+# Worker's JavaScript glue. It must be exactly the wasm-bindgen crate version
+# the Worker links (../Cargo.toml): the tool refuses a module whose schema
+# version differs. rules_rust_wasm_bindgen 0.75.0 ships 0.2.121, so
+# crate_universe builds this one from the pinned Cargo.lock beside this file
+# (MODULE.bazel). The package itself is empty; only the tool's binary is used.
+# No default features: they add a TLS stack for the test runner's downloads,
+# which the `wasm-bindgen` binary never makes.
+[package]
+name = "acme-wasm-bindgen-cli"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.96"
+publish = false
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+wasm-bindgen-cli = { version = "=0.2.130", default-features = false }
+
+[workspace]

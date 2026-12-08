@@ -47,8 +47,10 @@ LINUX_ARM64_NATIVES = [
     "//services:.aspect_rules_js/node_modules/@img+sharp-libvips-linuxmusl-arm64@1.3.5/dir",
 ]
 
-# workerd's linux arm64 package (button-worker's image carries its binary).
+# workerd's linux arm64 package (button-worker's image carries its binary) and
+# the darwin arm64 one (//tools:button-worker runs the Worker on it).
 WORKERD_LINUX_ARM64 = "//services:.aspect_rules_js/node_modules/@cloudflare+workerd-linux-arm64@1.20261202.1/dir"
+WORKERD_DARWIN_ARM64 = "//services:.aspect_rules_js/node_modules/@cloudflare+workerd-darwin-arm64@1.20261202.1/dir"
 
 def node_tests(name, srcs, data = [], **kwargs):
     """One js_test per test file, each run as `node --test <file>` (C-02).

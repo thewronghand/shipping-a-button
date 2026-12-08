@@ -103,6 +103,24 @@ linux_arm64_release = rule(
     attrs = {"srcs": attr.label_list(cfg = _linux_arm64_release_transition)},
 )
 
+def _release_transition_impl(_settings, _attr):
+    return {"//command_line_option:compilation_mode": "opt"}
+
+_release_transition = transition(
+    implementation = _release_transition_impl,
+    inputs = [],
+    outputs = ["//command_line_option:compilation_mode"],
+)
+
+def _release_impl(ctx):
+    return [DefaultInfo(files = depset(ctx.files.srcs))]
+
+release = rule(
+    implementation = _release_impl,
+    doc = "Its sources built in `opt` mode on their own platforms (the Worker's Wasm: rust_wasm_bindgen moves it to wasm32), as a release ships.",
+    attrs = {"srcs": attr.label_list(cfg = _release_transition)},
+)
+
 def _static_libs_dir_refusal_test_impl(ctx):
     # A transitioned attribute is a list of one.
     target = ctx.attr.target[0]

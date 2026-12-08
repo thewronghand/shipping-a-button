@@ -1,0 +1,6 @@
+# The wasm-bindgen command line tool's pinned crates, read by crate_universe
+# (MODULE.bazel's wasm_bindgen_cli repository).
+exports_files([
+    "Cargo.lock",
+    "Cargo.toml",
+])

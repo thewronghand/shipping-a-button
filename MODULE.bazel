@@ -192,6 +192,43 @@ crate.annotation(
 )
 use_repo(crate, "crates")
 
+# The statement Worker (D2): workers-rs compiled to wasm32 and run by workerd.
+# Its own Cargo workspace (rust/button-worker/Cargo.toml says why); the
+# procedural macros build for the host.
+crate.from_cargo(
+    name = "worker_crates",
+    cargo_lockfile = "//rust/button-worker:Cargo.lock",
+    manifests = ["//rust/button-worker:Cargo.toml"],
+    supported_platform_triples = [
+        "aarch64-apple-darwin",
+        "wasm32-unknown-unknown",
+    ],
+)
+use_repo(crate, "worker_crates")
+
+# wasm-bindgen writes the Worker's JavaScript glue. rules_rust_wasm_bindgen's
+# own toolchain is 0.2.121, and the tool refuses a module of another
+# wasm-bindgen version (worker 0.9.0 needs 0.2.130), so the root registers a
+# toolchain (rust/button-worker/BUILD.bazel) whose tool crate_universe builds
+# from rust/button-worker/wasm-bindgen-cli/Cargo.lock. Root registrations
+# come before the module's default one.
+bazel_dep(name = "rules_rust_wasm_bindgen", version = "0.75.0")
+
+crate.from_cargo(
+    name = "wasm_bindgen_cli",
+    cargo_lockfile = "//rust/button-worker/wasm-bindgen-cli:Cargo.lock",
+    manifests = ["//rust/button-worker/wasm-bindgen-cli:Cargo.toml"],
+    supported_platform_triples = ["aarch64-apple-darwin"],
+)
+crate.annotation(
+    crate = "wasm-bindgen-cli",
+    gen_binaries = ["wasm-bindgen"],
+    repositories = ["wasm_bindgen_cli"],
+)
+use_repo(crate, "wasm_bindgen_cli")
+
+register_toolchains("//rust/button-worker:wasm_bindgen_toolchain")
+
 # The images' bases: the digests Chapters 1-3 pinned in their Dockerfile, as
 # their linux/arm64 (v8) images.
 oci = use_extension("@rules_oci//oci:extensions.bzl", "oci")

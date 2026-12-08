@@ -1,0 +1,103 @@
+load("@bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
+load("@rules_rust//rust:defs.bzl", "rust_shared_library", "rust_test")
+load("@rules_rust_wasm_bindgen//:defs.bzl", "rust_wasm_bindgen", "rust_wasm_bindgen_toolchain")
+load("@worker_crates//:defs.bzl", "aliases", "all_crate_deps")
+load("//tools:rust.bzl", "release")
+
+exports_files([
+    "Cargo.lock",
+    "Cargo.toml",
+])
+
+# The workers-rs template's release profile (lto, one codegen unit, strip) as
+# rustc flags; `release` below builds it in opt mode.
+rust_shared_library(
+    name = "button_worker",
+    srcs = ["src/lib.rs"],
+    aliases = aliases(),
+    crate_name = "button_worker",
+    edition = "2021",
+    proc_macro_deps = all_crate_deps(proc_macro = True),
+    rustc_flags = [
+        "-Clto=fat",
+        "-Ccodegen-units=1",
+        "-Cstrip=symbols",
+    ],
+    # It links JavaScript imports only on wasm32; `bazel build //...` skips it
+    # on the host and builds it through :bindgen.
+    target_compatible_with = ["@platforms//cpu:wasm32"],
+    deps = all_crate_deps(normal = True),
+)
+
+# The unit tests in src/lib.rs, on the host.
+rust_test(
+    name = "unit_test",
+    srcs = ["src/lib.rs"],
+    aliases = aliases(),
+    crate_name = "button_worker",
+    edition = "2021",
+    proc_macro_deps = all_crate_deps(proc_macro = True),
+    deps = all_crate_deps(normal = True),
+)
+
+# wasm-bindgen-cli/Cargo.lock pins the glue tool at the linked crate's version.
+rust_test(
+    name = "versions_test",
+    srcs = ["tests/versions.rs"],
+    data = [
+        "Cargo.lock",
+        "//rust/button-worker/wasm-bindgen-cli:Cargo.lock",
+    ],
+    edition = "2021",
+    env = {
+        "CLI_LOCK": "$(rootpath //rust/button-worker/wasm-bindgen-cli:Cargo.lock)",
+        "WORKER_LOCK": "$(rootpath Cargo.lock)",
+    },
+)
+
+rust_wasm_bindgen(
+    name = "bindgen",
+    bindgen_flags = [
+        "--no-typescript",
+        "--experimental-reset-state-function",
+        "--force-enable-abort-handler",
+    ],
+    out_name = "index",
+    target = "web",
+    wasm_file = ":button_worker",
+)
+
+release(
+    name = "bindgen_release",
+    srcs = [":bindgen"],
+)
+
+# What workerd serves: config.capnp, the two main modules, the glue, the Wasm
+# and the glue's snippets, side by side as config.capnp embeds them, as
+# //tools:button-worker runs them.
+copy_to_directory(
+    name = "dist",
+    srcs = [
+        "config.capnp",
+        "js/probes.js",
+        "js/shim.js",
+        ":bindgen_release",
+    ],
+    replace_prefixes = {
+        "bindgen/": "",
+        "js/": "",
+    },
+    visibility = ["//tools:__pkg__"],
+)
+
+# wasm-bindgen 0.2.130 (MODULE.bazel says why it is registered here).
+rust_wasm_bindgen_toolchain(
+    name = "wasm_bindgen_toolchain_impl",
+    wasm_bindgen_cli = "@wasm_bindgen_cli//:wasm-bindgen-cli__wasm-bindgen",
+)
+
+toolchain(
+    name = "wasm_bindgen_toolchain",
+    toolchain = ":wasm_bindgen_toolchain_impl",
+    toolchain_type = "@rules_rust_wasm_bindgen//:toolchain_type",
+)

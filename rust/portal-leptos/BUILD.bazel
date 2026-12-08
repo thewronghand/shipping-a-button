@@ -1,0 +1,27 @@
+load("@crates//:defs.bzl", "all_crate_deps")
+load("@rules_rust//rust:defs.bzl", "rust_test")
+load("//tools:image.bzl", "rust_service_image")
+load("//tools:rust.bzl", "rust_image_binary")
+
+exports_files(["Cargo.toml"])
+
+# portal-leptos: the HTML of portal-next's three holes, rendered with Leptos
+# SSR (Chapter 5, S-06; D1).
+rust_image_binary(
+    name = "portal-leptos",
+    srcs = glob(["src/**/*.rs"]),
+    deps = ["//rust/kernel:acme_kernel"] + all_crate_deps(normal = True),
+)
+
+# The unit tests in src/, the markup contract among them: every fixture of
+# testdata/contract/markup.json (rendered by the React design system) to the
+# same bytes.
+rust_test(
+    name = "unit_test",
+    crate = ":portal-leptos",
+    compile_data = ["//testdata/contract:sources"],
+    deps = all_crate_deps(normal_dev = True),
+)
+
+# acme/portal-leptos:<TAG> (:image, loaded by :image_load).
+rust_service_image(service = "portal-leptos")

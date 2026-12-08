@@ -10,6 +10,7 @@ members = [
     "ingest",
     "interactions",
     "kernel",
+    "portal-leptos",
     "probe",
     "settlement",
 ]
@@ -26,6 +27,9 @@ bytes = "=1.12.2"
 http-body-util = "=0.1.5"
 hyper = { version = "=1.13.1", features = ["client", "http1", "server"] }
 hyper-util = { version = "=0.1.21", features = ["client-legacy", "http1", "server", "tokio"] }
+# Server-side rendering only (D1, D7: the stable release): no `hydrate` or
+# `csr`, so no Leptos code reaches the browser.
+leptos = { version = "=0.8.23", default-features = false, features = ["ssr"] }
 neo4rs = "=0.8.0"
 # No default features: rdkafka-sys then needs no libz-sys; librdkafka comes
 # with its own zlib and zstd (MODULE.bazel).

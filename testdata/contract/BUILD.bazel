@@ -13,8 +13,9 @@ js_library(
     ],
 )
 
-# The same files as sources, for the Rust producers' tests that include_str!
-# them (rust/ingest, rust/button, rust/interactions).
+# The same files as sources, for the Rust tests that include_str! them: the
+# producers' (rust/ingest, rust/button, rust/interactions) and the markup
+# contract's (rust/portal-leptos).
 filegroup(
     name = "sources",
     srcs = glob(["**/*.json"]),
@@ -22,5 +23,6 @@ filegroup(
         "//rust/button:__pkg__",
         "//rust/ingest:__pkg__",
         "//rust/interactions:__pkg__",
+        "//rust/portal-leptos:__pkg__",
     ],
 )

@@ -26,35 +26,35 @@ diagnostics() {
 # 35-transition.yaml). No exit path (error, explicit exit,
 # SIGINT/SIGTERM/SIGHUP) may leave the gateway allowed to call button directly,
 # or portal-next allowed to call counter's data port once no portal-next pod
-# of an earlier rollout runs.
+# runs an image that reads it.
 transition_applied=false
 transition_policies=(chapter-2-transition-button chapter-5-transition-counter)
-# The restartedAt annotation of this run's portal-next rollout, set after its
-# `rollout restart`; empty until then.
-portal_next_rollout=
-# The portal-next pods of an earlier rollout that still run, one per line:
-# before this run's restart, every running pod. They may run a template that
-# reads counter's data port (Chapter 4's). Fails if they cannot be listed.
+# Chapter 5's portal-next reads the counter through portal-leptos; earlier
+# images (Chapter 4's acme/portal-next:chapter-4) call counter's data port.
+portal_next_image=acme/portal-next:chapter-5
+# The running portal-next pods whose image may read counter's data port: any
+# but this chapter's, one per line. On a redeploy over Chapter 5 itself there
+# are none, before or after the rollout. Fails if they cannot be listed.
 old_portal_next_pods() {
-  local listed name phase restarted
-  listed=$(k --request-timeout=30s -n acme get pods -l app=portal-next -o 'jsonpath={range .items[*]}{.metadata.name}{"\t"}{.status.phase}{"\t"}{.metadata.annotations.kubectl\.kubernetes\.io/restartedAt}{"\n"}{end}') || return 1
-  while IFS=$'\t' read -r name phase restarted; do
+  local listed name phase image
+  listed=$(k --request-timeout=30s -n acme get pods -l app=portal-next -o 'jsonpath={range .items[*]}{.metadata.name}{"\t"}{.status.phase}{"\t"}{.spec.containers[?(@.name=="portal-next")].image}{"\n"}{end}') || return 1
+  while IFS=$'\t' read -r name phase image; do
     [[ -n "$name" && "$phase" != Succeeded && "$phase" != Failed ]] || continue
-    [[ -n "$portal_next_rollout" && "$restarted" == "$portal_next_rollout" ]] || echo "$name"
+    [[ "$image" == "$portal_next_image" ]] || echo "$name"
   done <<< "$listed"
 }
 remove_transition() {
   [[ "$transition_applied" == true ]] || return 0
   transition_applied=false
   local policies=(chapter-2-transition-button) old
-  # counter's transition stays while an older portal-next may still read
-  # counter's data port: 25-authorization.yaml is already narrowed, so those
-  # reads would get RBAC 403. The next successful run deletes it once those
-  # pods are gone, and its final gate checks that it did.
+  # counter's transition stays while a portal-next of an earlier image may
+  # still read counter's data port: 25-authorization.yaml is already narrowed,
+  # so those reads would get RBAC 403. The next successful run deletes it once
+  # those pods are gone, and its final gate checks that it did.
   if old=$(old_portal_next_pods) && [[ -z "$old" ]]; then
     policies+=(chapter-5-transition-counter)
   else
-    echo "Kept authorizationpolicy chapter-5-transition-counter in acme: portal-next pods of an earlier rollout may still read counter's data port (${old:-they could not be listed}). The next successful infra/up.sh deletes it." >&2
+    echo "Kept authorizationpolicy chapter-5-transition-counter in acme: portal-next pods of an image other than $portal_next_image may still read counter's data port (${old:-they could not be listed}). The next successful infra/up.sh deletes it." >&2
   fi
   k --request-timeout=30s -n acme delete authorizationpolicy "${policies[@]}" --ignore-not-found >&2 \
     || echo "Could not delete authorizationpolicy ${policies[*]} in acme; delete them by hand" >&2
@@ -318,15 +318,12 @@ k apply -f infra/k8s/35-transition.yaml
 k apply -f infra/k8s/40-services.yaml
 # Fixed local tags require fresh Pods after an image rebuild.
 k -n acme rollout restart deployment/hierarchy deployment/settlement deployment/button deployment/counter deployment/interactions deployment/portal-leptos deployment/portal-next deployment/button-worker
-# The rollout old_portal_next_pods (transition guard) tells older pods by.
-portal_next_rollout=$(k -n acme get deployment portal-next -o 'jsonpath={.spec.template.metadata.annotations.kubectl\.kubernetes\.io/restartedAt}')
-[[ -n "$portal_next_rollout" ]] || { echo 'portal-next has no restartedAt annotation after rollout restart' >&2; false; }
 for service in hierarchy settlement button counter interactions portal-leptos portal-next button-worker; do
   k -n acme rollout status "deployment/$service" --timeout=600s
 done
 # >>> counter transition (tools/up-transition.test.ts runs this block)
 # Chapter 5: portal-next reads the counter through portal-leptos and keeps
-# only counter's probe port. A portal-next of an earlier rollout may still
+# only counter's probe port. A portal-next of an earlier image may still
 # call counter's data port while it runs. portal-next's Recreate strategy
 # (40-services.yaml) starts the new pod only once the old ones stopped
 # running, so after rollout status none should be left. The wait stays as a

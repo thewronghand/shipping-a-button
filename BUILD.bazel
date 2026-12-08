@@ -73,6 +73,7 @@ js_library(
     name = "infra",
     srcs = [
         "infra/k8s/20-mesh.yaml",
+        "infra/k8s/40-services.yaml",
         "infra/up.sh",
     ],
     visibility = ["//visibility:public"],

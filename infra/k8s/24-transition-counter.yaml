@@ -4,7 +4,7 @@
 # counter on 8080 until the new ones replace them; without this policy those
 # reads would get RBAC 403 from the moment 25-authorization.yaml is applied.
 # up.sh applies it before 25-authorization.yaml and deletes it once no
-# portal-next pod of an earlier template is left.
+# portal-next pod runs an image other than acme/portal-next:chapter-5.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata: { name: chapter-5-transition-counter, namespace: acme }

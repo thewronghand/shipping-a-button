@@ -22,12 +22,12 @@ function run(body: string, env: Record<string, string> = {}): { status: number |
       "set -Eeuo pipefail",
       "context=stub",
       // K_PODS: the portal-next pods `get pods` lists, each as
-      // name,phase,restartedAt, or "fail"; K_WAIT=fail: waiting for a
+      // name,phase,image, or "fail"; K_WAIT=fail: waiting for a
       // deletion times out; K_APPLY_FAIL: the manifest whose apply fails;
       // K_GET: the transition policies present, or "fail".
       `k() { echo "k $*" >> "$CALLS";
         if [[ "$*" == *" get pods "* ]]; then [[ "\${K_PODS:-}" != fail ]] || return 1
-          for pod in \${K_PODS:-}; do IFS=, read -r name phase restarted <<< "$pod"; printf '%s\\t%s\\t%s\\n' "$name" "$phase" "$restarted"; done; return 0; fi
+          for pod in \${K_PODS:-}; do IFS=, read -r name phase image <<< "$pod"; printf '%s\\t%s\\t%s\\n' "$name" "$phase" "$image"; done; return 0; fi
         if [[ "$*" == *" wait --for=delete "* && "\${K_WAIT:-}" == fail ]]; then return 1; fi
         if [[ -n "\${K_APPLY_FAIL:-}" && "$*" == *"apply -f $K_APPLY_FAIL"* ]]; then return 1; fi
         if [[ "\${K_GET:-}" != "" && "$*" == *" get authorizationpolicy "* ]]; then [[ "$K_GET" == fail ]] && return 1
@@ -49,7 +49,7 @@ function run(body: string, env: Record<string, string> = {}): { status: number |
 // 35-transition.yaml).
 const deletion = "k --request-timeout=30s -n acme delete authorizationpolicy chapter-2-transition-button chapter-5-transition-counter --ignore-not-found";
 const deletions = (log: string[]): number => log.filter((line) => line === deletion).length;
-// The guard's deletion while a portal-next pod of an earlier rollout runs.
+// The guard's deletion while a portal-next pod of an earlier image runs.
 const buttonDeletion = "k --request-timeout=30s -n acme delete authorizationpolicy chapter-2-transition-button --ignore-not-found";
 // old_portal_next_pods's listing, which precedes the guard's deletion.
 const listing = (line: string): boolean => line.startsWith("k --request-timeout=30s -n acme get pods -l app=portal-next ");
@@ -121,11 +121,14 @@ test("up.sh allows ingress -> button only from after ingest, just before 40-serv
   assert.deepEqual(result.log.filter((line) => !listing(line)), ["k apply -f infra/k8s/35-transition.yaml", "done", deletion]);
 });
 
-// After this run's rollout (restartedAt T2): pods of earlier rollouts that
-// still run are waited for; finished ones and this rollout's are not.
-const pods = "portal-next-old-a,Running,T1 portal-next-old-b,Running, portal-next-new,Running,T2 portal-next-evicted,Failed,T1 portal-next-done,Succeeded,";
-test("up.sh narrows counter only after every running portal-next pod of an earlier rollout is gone", () => {
-  const result = run(`transition_applied=true\nportal_next_rollout=T2\n${block("counter transition")}\ntransition_applied=false`, { K_PODS: pods });
+// Chapter 4's image reads counter's data port, Chapter 5's does not.
+const chapter4 = "acme/portal-next:chapter-4";
+const chapter5 = "acme/portal-next:chapter-5";
+// Running pods of any image but Chapter 5's (one whose image could not be
+// read included) are waited for; finished ones and Chapter 5's are not.
+const pods = `portal-next-old-a,Running,${chapter4} portal-next-old-b,Running, portal-next-new,Running,${chapter5} portal-next-evicted,Failed,${chapter4} portal-next-done,Succeeded,`;
+test("up.sh narrows counter only after every running portal-next pod of an earlier image is gone", () => {
+  const result = run(`transition_applied=true\n${block("counter transition")}\ntransition_applied=false`, { K_PODS: pods });
   assert.equal(result.status, 0, result.stderr);
   assert.ok(listing(result.log[0]), result.log[0]);
   assert.deepEqual(result.log.slice(1), [
@@ -134,7 +137,7 @@ test("up.sh narrows counter only after every running portal-next pod of an earli
     "k -n acme delete authorizationpolicy chapter-5-transition-counter --ignore-not-found",
     "done",
   ]);
-  const none = run(`transition_applied=true\nportal_next_rollout=T2\n${block("counter transition")}\ntransition_applied=false`, { K_PODS: "portal-next-new,Running,T2" });
+  const none = run(`transition_applied=true\n${block("counter transition")}\ntransition_applied=false`, { K_PODS: `portal-next-new,Running,${chapter5}` });
   assert.equal(none.status, 0, none.stderr);
   assert.deepEqual(none.log.slice(1), ["k -n acme delete authorizationpolicy chapter-5-transition-counter --ignore-not-found", "done"]);
 });
@@ -142,33 +145,44 @@ test("up.sh narrows counter only after every running portal-next pod of an earli
 // T5 review: a failure before portal-next is replaced must not take counter's
 // data port from the old portal-next, as 25-authorization.yaml is already
 // narrowed.
-test("up.sh's guard keeps counter's transition while a portal-next pod of an earlier rollout may run", () => {
-  for (const [setup, env] of [
-    // Before this run's restart every running pod is older, whatever it carries.
-    ["", { K_PODS: "portal-next-old,Running,T1" }],
-    ["", { K_PODS: "portal-next-old,Pending," }],
-    // After it, one that is not this rollout's.
-    ["portal_next_rollout=T2", { K_PODS: "portal-next-old,Running,T1 portal-next-new,Running,T2" }],
+test("up.sh's guard keeps counter's transition while a portal-next pod of an earlier image may run", () => {
+  for (const pods of [
+    `portal-next-old,Running,${chapter4}`,
+    `portal-next-old,Pending,${chapter4}`,
+    `portal-next-old,Running,${chapter4} portal-next-new,Running,${chapter5}`,
+    // An image that could not be read may be an earlier one.
+    "portal-next-old,Running,",
     // Pods that cannot be listed may be older.
-    ["portal_next_rollout=T2", { K_PODS: "fail" }],
-  ] as const) {
-    const result = run(`transition_applied=true\n${setup}\nfalse`, env);
+    "fail",
+  ]) {
+    const result = run("transition_applied=true\nfalse", { K_PODS: pods });
     assert.notEqual(result.status, 0);
-    assert.deepEqual(result.log.filter((line) => line.includes(" delete ")), [buttonDeletion], JSON.stringify(env));
-    assert.match(result.stderr, /Kept authorizationpolicy chapter-5-transition-counter in acme: .* The next successful infra\/up\.sh deletes it\./, JSON.stringify(env));
+    assert.deepEqual(result.log.filter((line) => line.includes(" delete ")), [buttonDeletion], pods);
+    assert.match(result.stderr, /Kept authorizationpolicy chapter-5-transition-counter in acme: .* The next successful infra\/up\.sh deletes it\./, pods);
   }
   // An old pod that outlived the wait still runs.
-  const outlived = run(`transition_applied=true\nportal_next_rollout=T2\n${block("counter transition")}`, { K_PODS: "portal-next-old,Running,T1", K_WAIT: "fail" });
+  const outlived = run(`transition_applied=true\n${block("counter transition")}`, { K_PODS: `portal-next-old,Running,${chapter4}`, K_WAIT: "fail" });
   assert.notEqual(outlived.status, 0);
   assert.deepEqual(outlived.log.filter((line) => line.includes(" delete ")), [buttonDeletion]);
   assert.ok(outlived.log.indexOf(buttonDeletion) < outlived.log.findIndex((line) => line.startsWith("diagnostics")), outlived.log.join("\n"));
 });
 
-test("up.sh's guard deletes both transitions once only this rollout's portal-next runs", () => {
-  const result = run("transition_applied=true\nportal_next_rollout=T2\nfalse", { K_PODS: "portal-next-new,Running,T2 portal-next-evicted,Failed,T1 portal-next-done,Succeeded," });
-  assert.notEqual(result.status, 0);
-  assert.deepEqual(result.log.filter((line) => line.includes(" delete ")), [deletion]);
-  assert.doesNotMatch(result.stderr, /Kept/);
+// T6 review: on a redeploy over Chapter 5 itself, a failure between
+// 24-transition-counter.yaml and portal-next's restart found every running
+// pod "of an earlier rollout" and kept the transition until the next run.
+// Those pods already run Chapter 5's image, which never calls counter's data
+// port, so the transition goes, before the restart as after it.
+test("up.sh's guard deletes both transitions once only Chapter 5's portal-next runs", () => {
+  for (const pods of [
+    `portal-next-a,Running,${chapter5}`,
+    `portal-next-a,Running,${chapter5} portal-next-b,Pending,${chapter5} portal-next-evicted,Failed,${chapter4} portal-next-done,Succeeded,`,
+    "",
+  ]) {
+    const result = run("transition_applied=true\nfalse", { K_PODS: pods });
+    assert.notEqual(result.status, 0);
+    assert.deepEqual(result.log.filter((line) => line.includes(" delete ")), [deletion], pods);
+    assert.doesNotMatch(result.stderr, /Kept/, pods);
+  }
 });
 
 // The counter's transition closes only once portal-next's new rollout is
@@ -178,7 +192,14 @@ test("up.sh closes counter's transition only after portal-next's rollout", () =>
   const loop = /\nfor service in ([^;\n]*); do\n {2}k -n acme rollout status "deployment\/\$service" --timeout=600s\ndone\n/.exec(up);
   assert.ok(loop && loop[1].split(" ").includes("portal-next"), "the rollout status loop covers portal-next");
   assert.ok(loop.index < counter, "the counter transition follows the rollout status loop");
-  assert.ok(up.indexOf("portal_next_rollout=$(") < loop.index, "the rollout is recorded before");
+});
+
+// The image the guard tells Chapter 5's pods by is the one 40-services.yaml
+// deploys.
+test("up.sh's portal-next image is 40-services.yaml's", () => {
+  const services = readFileSync(new URL("../infra/k8s/40-services.yaml", import.meta.url), "utf8");
+  assert.match(block("transition guard"), new RegExp(`^portal_next_image=${chapter5}$`, "m"));
+  assert.ok(services.includes(`        - name: portal-next\n          image: ${chapter5}\n`), "40-services.yaml's portal-next container");
 });
 
 // Each policy on its own: a gate that missed one would pass here (T5 review).

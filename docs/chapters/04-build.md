@@ -52,7 +52,7 @@ The decisions below were proposed in the chapter's kickoff plan and approved by 
 - **Determinism**: `tools/determinism.sh`, three builds in empty output bases, the third after `bazel test //...` as `up.sh` runs it. A mutation (seeding `Math.random` from the clock) turned it red, 10 / 11, naming the two portal-next files that changed.
 - **Stale inputs**: `tools/next-stale-inputs.sh` adds a route, builds, deletes it and builds again; red on the code before the round 2 fix, green after.
 - **Parity**: the final run, against a deployment of `3112a02` with the parity tools at that commit: **256 cases, counter +22**, EXIT=0, with `--static-dir` from the deployed portal-next image. A first attempt failed on a cold `/api/` start (§5.3). It passed again after the cold-start control.
-- Three independent reviews, each by a reviewer that had not seen the others.
+- Three independent reviews, each by a fresh reviewer that had not written the code; rounds 2 and 3 were given the previous round's findings to verify.
 
 ## 5. Findings
 
@@ -86,10 +86,10 @@ Fix round 1 addressed all three major findings, seven of the nine minor ones and
 
 ### 5.3 Found while building, deploying and measuring
 
-- **Bun had hidden a dependency.** The design system referenced `@webgpu/types` that only Bun's hoisting made visible; under pnpm's layout `next build`'s type check failed until it was declared.
+- **Bun had hidden a dependency.** The design system referenced `@webgpu/types` that only Bun's hoisting made visible to the Next builds; under pnpm's layout `next build`'s type check failed until the package was added to the design system targets' Bazel `deps` (its `package.json` already listed it).
 - **rules_js's file system patch resolved recursive directory entries against the wrong directory**, so a test that lists the built static files failed under Bazel's runfiles. Fixed by a two-line patch to rules_js (`tools/aspect_rules_js-recursive-readdir.patch`), applied through `single_version_override`.
 - **rules_js deletes `*.md` and similar files from every package by default**; Bun installs packages whole, so the default was turned off to keep the images' contents.
-- **Bun put the sandbox's real path into the Worker bundle** in a comment. Copying the sources to real files first gives Chapter 3's `worker.js` and `probes.js` byte for byte.
+- **Bun put the checkout's path into the Worker bundle** in a comment: it followed the sandbox's symlinked inputs to the source files in the working tree. Copying the sources to real files first gives Chapter 3's `worker.js` and `probes.js` byte for byte.
 - **Storybook imports its framework from its own location** and needed `@storybook/nextjs-vite` hoisted. It also read the user's home directory: `project.json` carried a creation time and a "user since" date. It is now not written (`disableProjectJson`), and the build runs with `HOME` inside the sandbox.
 - **The standalone Next output embeds the directory it was built in** (Chapter 3 built and ran in `/app/services`). The image tree rewrites it to `/app/services` and fails if any copy remains.
 - **A glob reads the working tree**, untracked files included: the first image comparison put the then-undeleted Dockerfile into the source layer, as `COPY` would have.
@@ -100,13 +100,13 @@ Fix round 1 addressed all three major findings, seven of the nine minor ones and
 - **A cleanup removed a current image.** A "dangling" image in Docker's list was the current `acme/button-worker:chapter-4` (the containerd store showed it twice); `docker rmi` removed its tag, and `bazel run //services/button-worker:image_load` restored it with the same ID. The cluster's copy was not affected.
 - **A mutation that tested nothing.** To prove `up.sh` now checks the Wasm manifest, a comment line was first added to it; the generated manifest is made from the same file, so the check passed and `up.sh` redeployed. Changing one character of the embedded payload failed the bring-up at `bazel test //...`, before the cluster.
 - **The API cold start looked 41% slower.** The first set's median was 7.91 s at load average 3.6–21.6. With the running service switched to the Chapter 3 image, a control set gave 5.92 s as the load fell; switched back, a second Chapter 4 set at load 1.7–3.3 gave 6.69 s (+19%). The time went into Istio's init container and proxy start under load, in both images (README §9).
-- **The first final parity attempt timed out** about 15 s after `up.sh`, at load average 12–20: the first `/api/` request was a cold start, the pod's first readiness probe returned 500 and the next came 10 s later, past parity's 15 s fetch timeout. Run again with the revision up, it passed.
+- **The first final parity attempt timed out.** It started about 24 s after `up.sh` finished, at load average 12–20: the first `/api/` request was a cold start, the pod's first readiness probe returned 500 and the next came 10 s later, past parity's 15 s fetch timeout. Run again with the revision up, it passed.
 
 ### 5.4 What changed in the images
 
 Compared with Chapter 3's images, file by file. Each item is a before → after and the condition under which anyone would notice.
 
-- **All images: timestamps and owners.** Every file in the layers the build writes has mtime 2000-01-01 (Chapter 3: the time of the build) and owner 0:0. The base images' layers are unchanged.
+- **All images: timestamps.** Every file in the layers the build writes has mtime 2000-01-01 (Chapter 3: the time of the build). Owners are Chapter 3's: root (0:0), and root with group `shadow` (0:42) for `/etc/shadow`, `/etc/gshadow` and their backups in button-worker. The base images' layers are unchanged.
 - **The six Node service images: file modes.** When something reads the modes in `/app/services/node_modules`, 2,948 files are 0644 instead of Chapter 3's 0666 (Bun wrote them group- and world-writable); the Next images likewise (1,411 files 0666 → 0644, and 60 in portal-next and 48 in api-edge 0664 → 0644). `/app/services/Dockerfile` is gone. Contents are otherwise identical.
 - **portal-next and api-edge: build ID, keys and chunk names.** The build ID, preview keys and server actions key are the same on every build of the same inputs with the same machine secret (§6.1), instead of new on every build. **When `MODULE.bazel` or `pnpm-lock.yaml` changes, even unrelatedly, both apps get a new build ID and keys**, and so new image digests. Turbopack names some chunks after the `next` package's path, which is now under `.aspect_rules_js/`, so those names changed; their number and the routes, assets and manifests did not. Four license and readme files from the linux `sharp` packages are added.
 - **api-edge: `server.js`.** Its embedded Next configuration records `experimental.cpus` 9 instead of 5: the number of cores of the machine that built it (the Mac instead of the Docker VM). Nothing reads it at run time, but it makes the image depend on the build machine.
@@ -127,7 +127,7 @@ Bun stayed the package manager (C-02), and Bazel's JavaScript rules read only pn
 
 ### 6.3 The cache stops at the build
 
-Bazel's layers do what S-05 asked of Docker's: a source line rebuilds one shared 93 KB layer instead of twenty layers of 43.1 MB, and a change to the patched dependency four layers of 22.3 MB instead of twenty-six of 56.2 MB. Warm rebuilds with nothing changed fell from 3.2 s to 0.36 s. None of it reaches the cluster: `infra/up.sh` loads all nine images, about 767 MB, into Docker and again into kind on every run. Getting the saving to the deployment needs a different loader or a registry, which is outside this chapter.
+Bazel's layers do what S-05 asked of Docker's: a source line rebuilds one shared 93 KB layer instead of twenty layers of 43.1 MB, and a change to the patched dependency four layers of 22.3 MB instead of twenty-six of 56.2 MB. Warm rebuilds with nothing changed fell from 3.2 s to 0.36 s. None of it reaches the cluster: on every run, whatever changed, `infra/up.sh` loads all nine images, about 767 MB, from the host into Docker and again into kind. Chapter 3 built them inside Docker and sent them once, into kind; building on the host added the first transfer. Getting the saving to the deployment needs a different loader or a registry, which is outside this chapter.
 
 ### 6.4 One action outside the sandbox
 
@@ -151,7 +151,7 @@ Seven direct Bazel modules resolve to 29 transitive ones, including Kotlin, Swif
 6. **No determinism run starts from nothing.** Every run keeps the repository cache and Bazel 9's repo contents cache; emptying the latter costs about 3 GB more disk per output base and was not done.
 7. **The Worker image's packages are invisible to file-level package tools** (`dpkg -L`, scanners reading `info/*.list`).
 8. **Any change to `MODULE.bazel` or `pnpm-lock.yaml` gives the Next images new build IDs, keys and digests**, by design of the input digest.
-9. **The build host is macOS arm64 only.** On another host `up.sh` stops at its host check and `bazel test //...` stops during analysis.
+9. **The build host is macOS arm64 only.** Chapter 3 built every image inside Docker and checked no host, so any arm64 host with Docker, a Linux one included, could build them. Now, on any host but macOS arm64, `up.sh` stops at its host check and `bazel test //...` stops during analysis.
 10. **Untagged images accumulate in Docker.** Each `up.sh` that reloads a changed image leaves the previous one untagged (two of about 422 MB each after the final run).
 11. **Storybook's `index.json` records component paths relative to Bazel's output base.** It is not deployed.
 12. **Revision objects `api-edge-r1` to `api-edge-r3` remain** in the cluster and serve no traffic.

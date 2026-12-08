@@ -160,6 +160,8 @@ All 17 `console.error` and `console.warn` call sites in `kernel`, `hierarchy`, `
 bun install --frozen-lockfile && bun run test && bun run typecheck && bun run lint && bun audit && bun run --cwd design-system storybook:build
 ```
 
+*Chapter 4: `up.sh` keeps `bun install --frozen-lockfile` and `bun audit`, adds `tools/pnpm-lock.sh check` between them, and replaces the test, typecheck, lint and Storybook gates with `bazel test //...`, which runs them on the graph the images are built from. See [Deployment flow](chapter-4.md#deployment-flow).*
+
 ### Lint gate (S-04, S-03)
 
 ESLint 9.39.5 with `typescript-eslint` 8.74.0, flat config `services/eslint.config.js`, over every `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs` and `.cjs` file under `services/` and `tools/`, build output and `node_modules/` excluded, `--max-warnings 0`. It is not a style guide; it carries only two stakeholder rules:

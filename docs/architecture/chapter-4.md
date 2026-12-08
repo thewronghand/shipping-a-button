@@ -4,7 +4,7 @@ S-05 asked for a monorepo built with Bazel rather than beginner tooling, an opti
 
 **Status, 2026-12-08.**
 
-- Implementation, in six steps on `feat/chapter-4-build` from Chapter 3's merge (`fec8705`): the lockfiles and the Bazel workspace (`517654f`, `72e979d`), the Next apps, Worker bundle and Storybook (`d0c0eaf`), the Wasm guard (`f86c03f`), the images and `up.sh` (`ca8aed7`, first deployed 12:24), and determinism (`859a31e`, `52140fd`).
+- Implementation, in five steps on `feat/chapter-4-build` from Chapter 3's merge (`fec8705`): the lockfiles and the Bazel workspace (`517654f`, `72e979d`), the Next apps, Worker bundle and Storybook (`d0c0eaf`), the Wasm guard (`f86c03f`), the images and `up.sh` (`ca8aed7`, first deployed 12:24), and determinism (`859a31e`, `52140fd`).
 - Round 1 of independent review (`fec8705..52140fd`): **FAIL**, 0 blocker / 3 major / 9 minor / 4 nit. Fixed in `6cf60ae`, `d545668` and `b6e7cb0`.
 - Round 2 (`fec8705..b6e7cb0`): **FAIL**, 0 blocker / 1 major / 3 minor / 3 nit. The major: `next build`, outside the sandbox, read a deleted route from the output base. Fixed in `020f7d6`.
 - Round 3 (`fec8705..020f7d6`): **PASS**, 0 blocker / 0 major / 1 minor / 4 nit, fixed in `3112a02` without a further review.
@@ -85,7 +85,7 @@ pnpm needs settings Bun does not, in `services/pnpm-workspace.yaml`: the package
 
 `bun install` on the host still runs `services/kernel/src/patch-kafkajs.ts`; rules_js applies `services/patches/kafkajs@2.2.4.patch`. `//tools:kafkajs_patch_test` applies the script to the published file (fetched by Bazel with the integrity both lockfiles record) and requires the bytes rules_js produced.
 
-Bun had hidden one dependency: the design system used `@webgpu/types` through a triple-slash reference that only Bun's hoisting resolved. It is now declared where pnpm's layout needs it.
+Bun had hidden one dependency: the design system used `@webgpu/types` through a triple-slash reference that only Bun's hoisting resolved for the Next builds that type-check it. Its `package.json` already listed the package; it is now also in the design system targets' `deps` in its `BUILD.bazel`, which is what pnpm's layout needs.
 
 ## Next builds
 
@@ -109,7 +109,7 @@ The random path of that directory is written into a few files of the intermediat
 **The keys** (`:next_build_keys`, `tools/next-build-keys.ts`, a sandboxed action) are HMAC-SHA256 of `"<purpose>:<input digest>"` keyed by the build machine's secret, read as a declared input from the repository `@next_build_secret` (`tools/next_build_secret.bzl`):
 
 - The secret is 32 random bytes in hex at `$XDG_CONFIG_HOME/shipping-a-button/next-build-secret`, by default `~/.config/shipping-a-button/next-build-secret`, outside the repository and every output base. The first fetch writes it (mode 0600, through a temporary file linked into place so two builds cannot both write one) and prints its path and a reminder to back it up.
-- `--repo_env=SAB_NEXT_BUILD_SECRET=<absolute path>` uses a kept copy instead. A relative path, a path that does not exist, or a file group or others can read fails the fetch.
+- `--repo_env=SAB_NEXT_BUILD_SECRET=<absolute path>` uses a kept copy instead. A relative path, a path that does not exist, or a file that gives group or others any permission (read, write or execute) fails the fetch.
 - The repository only links to the file, and Bazel watches it: a new secret re-runs the key derivation and both Next builds.
 - The secret is never copied into `bazel-out`; the keys file is, and the keys end up in the image's manifests, where Next puts them. `//tools:next_build_keys_test` checks that the keys in both builds are the keys file's, differ from a derivation without the secret, and that the build ID is the public one.
 
@@ -117,10 +117,10 @@ Before review round 1 the keys came from the input digest alone and could be com
 
 **The image tree** (`:app_tree`, `tools/next-app-tree.sh`) lays out `/app/services` as Chapter 3's `next-app` stage did: Next's standalone output with its pnpm-style package store flattened into a hoisted `node_modules` (two versions of one name fail the build), `.next/static`, the kernel as a workspace directory linked from `node_modules/@acme/kernel`, the front server's sources and the packages the image needs beyond Next's trace (kafkajs). Two Chapter 3 conditions no longer hold:
 
-- **Next runs on the macOS host**, so its trace includes `@img/sharp-darwin-arm64` and `@img/sharp-libvips-darwin-arm64`. The tree drops them and adds the four linux arm64 packages (glibc and musl, `sharp` and `libvips`) from the rules_js store, as Chapter 3's Bun install inside the image had. A build for a linux target was tried and fails: Next looks for its SWC compiler next to the target's `next` package (T3). The packages' store labels include their versions, so a lockfile change that moves them fails the build until `tools/defs.bzl` is updated.
+- **Next runs on the macOS host**, so its trace includes `@img/sharp-darwin-arm64` and `@img/sharp-libvips-darwin-arm64`. The tree drops them and adds the four linux arm64 packages (glibc and musl, `sharp` and `libvips`) from the rules_js store, as Chapter 3's Bun install inside the image had. A build for a linux target was tried while the Next builds were written, and fails: Next looks for its SWC compiler next to the target's `next` package. The packages' store labels include their versions, so a lockfile change that moves them fails the build until `tools/defs.bzl` is updated.
 - **The build directory is not `/app/services`.** `outputFileTracingRoot`, `turbopack.root`, `appDir` and `repoRoot` in `required-server-files` and `server.js` carry the build's directory; the tree replaces it with `/app/services` and fails if any copy remains. `repoRoot` needed `services/package.json` (the file with `workspaces`) as an input to come out as Chapter 3's `/app/services`.
 
-Against Chapter 3's images, the trees have the same routes, prerendered routes, manifests and `.next/static` count; standalone has the same 14 packages. The differences are listed in [What changed in the images](#what-changed-in-the-images).
+Against Chapter 3's images, the trees have the same routes, prerendered routes, manifests and `.next/static` count, and the same packages in `node_modules`: the 13 that `next build` traces on the macOS host (as Chapter 3's local build on the host traced), with the two darwin `sharp` packages swapped for the four linux ones, plus kafkajs and the kernel link. The differences are listed in [What changed in the images](#what-changed-in-the-images).
 
 ## The Worker
 
@@ -153,11 +153,11 @@ The Wasm is 21,527 bytes, as before, but 223 of them differ: sha256 `78e1b1669fc
 
 `tools/image.bzl` defines `image_layer` and the image macros; `tools/image-layer.sh` writes each layer. A layer is staged in a directory and written through a bsdtar mtree: entries sorted by path, owner 0:0, mtime 2000-01-01, directories 0755 and files 0644 unless an `attr` operation sets otherwise (Bazel's outputs are all read-only executables, so the mode cannot be read from them). It is then compressed with the gzip mode of the zstd that bazel_lib pins, at level 6, with no file name and mtime 0 in the header; the header's operating-system byte (0x13) is that of the zlib the pinned zstd links. rules_oci (`oci_image`) stacks the layers on the pinned base and `oci_load` loads the result into Docker as `acme/<name>:chapter-4`.
 
-| Image | Base | Layers above it (gzip) |
+| Image | Base | Layers above it (gzip size at `3112a02`) |
 |---|---|---|
-| ingest, hierarchy, settlement, button, counter, interactions | `node:24.11.1-slim` (`48abc13a…`, linux/arm64/v8) | `node_modules` of the runtime packages (13.9 MB uncompressed, 2.2 MB gzip), one layer shared by all six; the services' sources (343 KB, 93 KB gzip), shared by all six; ingest adds its generated data at `/app/data` |
-| portal-next, api-edge | `node:24.11.1-slim` | the standalone `node_modules` (53.6 MB, 19.3 MB gzip), the same layer in both; the app (`.next`, the kernel, the front server), 1.5–1.6 MB |
-| button-worker | `debian:bookworm-slim` (`e67eeead…`, linux/arm64/v8) | the Debian packages (7.0 MB); the system files (accounts, certificates, dpkg status; 397 KB); workerd (159 MB, 49.8 MB gzip); the app (7.7 KB) |
+| ingest, hierarchy, settlement, button, counter, interactions | `node:24.11.1-slim` (`48abc13a…`, linux/arm64/v8) | `node_modules` of the runtime packages (2.2 MB), one layer shared by all six; the services' sources (93 KB), shared by all six; ingest adds its generated data at `/app/data` (1.3 MB) |
+| portal-next, api-edge | `node:24.11.1-slim` | the standalone `node_modules` (19.3 MB), the same layer in both; the app (`.next`, the kernel, the front server), 401 KB in portal-next and 437 KB in api-edge |
+| button-worker | `debian:bookworm-slim` (`e67eeead…`, linux/arm64/v8) | the Debian packages (2.6 MB); the system files (accounts, certificates, dpkg status; 164 KB); workerd (49.8 MB); the app (1.3 KB) |
 
 Dependencies and the application's own files are separate layers, so a change to a service's source rebuilds only the shared source layer, and the six Node service images share it. A change to the patched kafkajs rebuilds both `node_modules` layers and, because the Next input digest covers `pnpm-lock.yaml`, both Next app layers. README §9 has the measurements (C-16). Shared layers are content-addressed, so a node already holding one would not need it again; `infra/up.sh` does not use that ([Deployment flow](#deployment-flow)).
 
@@ -170,7 +170,7 @@ The first Bazel layers were uncompressed (rules_oci accepts plain tar). That shr
 - runs 1 and 2 build only these targets;
 - run 3 runs `bazel test //...` first and then the build, `up.sh`'s order, which checks that the bring-up's order gives the same artifacts.
 
-It exits 0 when all 11 agree in both comparisons, 1 when any differs (after `tools/determinism-diff.ts` lists the first differing entries of the differing layers, or reports a difference only in the tar framing or compression), and 2 when it cannot start. Every run keeps the repository cache (downloads, pinned by hash) and Bazel 9's repo contents cache (the extracted external repositories, which each output base links to), so no run is a build from nothing; `--repo_contents_cache=` would add about 3 GB of disk per output base. At `3112a02`: 11 / 11 in both comparisons, 49, 49 and 167 s. Seeding `Math.random` from the clock instead turned it red, 10 / 11, naming portal-next's two fallback segment files.
+It exits 0 when all 11 agree in both comparisons, 1 when any differs (after `tools/determinism-diff.ts` lists the first differing entries of the differing layers, or reports a difference only in the tar framing or compression), and 2 when it cannot start. A build or test that fails stops it with Bazel's own exit code (1 for a build error, 3 for a failing test), so an exit 1 means a difference only if the comparison lines (`determinism: run 1 vs run 2: …`) were printed. Every run keeps the repository cache (downloads, pinned by hash) and Bazel 9's repo contents cache (the extracted external repositories, which each output base links to), so no run is a build from nothing; `--repo_contents_cache=` would add about 3 GB of disk per output base. At `3112a02`: 11 / 11 in both comparisons, 49, 49 and 167 s. Seeding `Math.random` from the clock instead turned it red, 10 / 11, naming portal-next's two fallback segment files.
 
 The progression: Chapter 3's Dockerfile, built twice with the cache pruned, 0 / 9 (T1); Bazel's images before Next's values were pinned, 7 / 9; after, 11 / 11 in every run since.
 
@@ -184,7 +184,7 @@ The images are linux arm64, and they build on **macOS arm64 only**:
 - `next build` runs on the host, and the image tree swaps the host's `sharp` binaries by their darwin arm64 names;
 - `next build` runs without a sandbox, which here means the macOS host's file system.
 
-`tools/defs.bzl`'s `MACOS_ARM64` constraint (`@platforms//os:macos`, `@platforms//cpu:aarch64`) is the `exec_compatible_with` of `:dist`, both `:next_build` targets and `//tools:shellcheck_test`, so on another host they find no execution platform: `bazel test //...` stops during analysis instead of running a wrong binary. `infra/up.sh` checks `uname -sm` for `Darwin arm64` before anything else. The shell scripts assume `shasum`, `perl` and bash; `tools/image-layer.sh` reads modes with Perl's `lstat` rather than BSD `stat`.
+`tools/defs.bzl`'s `MACOS_ARM64` constraint (`@platforms//os:macos`, `@platforms//cpu:aarch64`) is the `exec_compatible_with` of `:dist`, both `:next_build` targets and `//tools:shellcheck_test`, so on another host they find no execution platform: `bazel test //...` stops during analysis instead of running a wrong binary. `infra/up.sh` checks `uname -sm` for `Darwin arm64` before anything else. Chapter 3 built every image inside Docker and checked no host, so any arm64 host with Docker, a Linux one included, could build them; on such a Linux host Chapter 4 stops at that check. The shell scripts assume `shasum`, `perl` and bash; `tools/image-layer.sh` reads modes with Perl's `lstat` rather than BSD `stat`.
 
 ## Deployment flow
 
@@ -199,13 +199,13 @@ The images are linux arm64, and they build on **macOS arm64 only**:
 7. The manifests: image tags `chapter-4`, and the Knative revision `api-edge-r4` (Knative needs a new revision name for a new template; the name is fixed because the ingress routes to it).
 8. `Chapter 4 ready`.
 
-The final run at `3112a02` took 280 s over the running cluster. Step 6 sends all nine images, about 767 MB, from the host to Docker and again from Docker to kind, whatever changed: the layer cache shortens the build, not the load. Each reload of a changed image leaves its previous version untagged in Docker.
+The final run at `3112a02` took 280 s over the running cluster. Step 6 sends all nine images, about 767 MB, from the host to Docker and again from Docker to kind, whatever changed: the layer cache shortens the build, not the load. Chapter 3 built the images inside Docker and sent each once, from Docker to kind; building on the host added the first transfer. Each reload of a changed image leaves its previous version untagged in Docker.
 
 ## What changed in the images
 
 Compared with Chapter 3's images file by file (type, mode, owner, content or link target; image configuration). Each is described with its condition in [PDR-004 §5.4](../chapters/04-build.md#54-what-changed-in-the-images); in short:
 
-- every file in the layers Bazel writes is dated 2000-01-01 and owned by root;
+- every file in the layers Bazel writes is dated 2000-01-01; owners are Chapter 3's;
 - `node_modules` files are 0644 where Bun had written 0666 (2,948 in each Node service image, 1,411 in each Next image), and some Next files 0664 → 0644; `/app/services/Dockerfile` is gone;
 - the Next images' build ID and keys are fixed for the same inputs and secret, and change with `pnpm-lock.yaml` or `MODULE.bazel`; some Turbopack chunk names carry `.aspect_rules_js`; four license and readme files from the linux `sharp` packages are added; api-edge's `server.js` records `experimental.cpus` 9 instead of 5;
 - button-worker has a dpkg `status` file equal to Chapter 3's but no `info/*` files, triggers or logs, no `libssl3` in `ld.so.cache`, and workerd 0755 instead of 0777;
@@ -234,7 +234,7 @@ kubectl --context kind-shipping-a-button -n acme get pods -l serving.knative.dev
 1. **The Docker layer cache does not exist** (C-16). The advice is read as image layers built by Bazel.
 2. **Determinism is one machine's, with its secret** (D3). Not measured across machines; see [Determinism](#determinism).
 3. **No determinism run starts from nothing.** The repository cache and the repo contents cache are kept.
-4. **`next build` is unsandboxed.** It sees only its declared inputs in the output tree, not the rest of the host's file system.
+4. **`next build` is unsandboxed.** It builds in a directory of its declared inputs, so it no longer sees the output base, but it can still read the rest of the host's file system.
 5. **The determinism and stale-input checks are manual.** Neither is an `up.sh` gate.
 6. **The preview keys are pinned through a Next-internal cache file**, and `Math.random` is seeded for the whole build process.
 7. **`up.sh` sends all nine images twice on every run**, about 767 MB, and leaves replaced images untagged in Docker.

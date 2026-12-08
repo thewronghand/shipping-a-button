@@ -706,9 +706,8 @@ pub async fn upstream(base: &str, path: &str) -> Result<Bytes> {
         Ok(Ok(collected)) => collected.to_bytes(),
     };
     if !(200..=299).contains(&status) {
-        // String.prototype.trim also removes U+FEFF.
         let detail = text(&body);
-        let detail = detail.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+        let detail = crate::validation::js_trim(&detail);
         return Err(Error::http(
             upstream_status(status),
             format!("Upstream {status}: {detail}"),

@@ -8,6 +8,18 @@ use crate::error::{Error, Result};
 /// points) must be safe integers, so the Rust port keeps the same bound.
 pub const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
+/// JavaScript's WhiteSpace and LineTerminator characters, which `trim()`
+/// and `Number()` strip. Unicode's White_Space differs: it has U+0085 (NEL),
+/// which JavaScript keeps, and lacks U+FEFF, which JavaScript strips.
+pub fn is_js_whitespace(c: char) -> bool {
+    c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}')
+}
+
+/// `String.prototype.trim()`.
+pub fn js_trim(text: &str) -> &str {
+    text.trim_matches(is_js_whitespace)
+}
+
 pub fn object(value: &Value) -> Result<&Map<String, Value>> {
     value
         .as_object()
@@ -107,6 +119,14 @@ pub fn identifier<'a>(value: Option<&'a Value>, pattern: Pattern) -> Result<&'a 
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn trim_strips_javascript_whitespace_only() {
+        // `"\u0085x\u0085".trim()` keeps NEL; `"\ufeff x\u2028".trim()` is "x".
+        assert_eq!(js_trim("\u{85}x\u{85}"), "\u{85}x\u{85}");
+        assert_eq!(js_trim("\u{feff} x\u{2028}\u{3000}"), "x");
+        assert!(!is_js_whitespace('\u{85}') && is_js_whitespace('\u{feff}') && is_js_whitespace('\u{a0}'));
+    }
 
     #[test]
     fn patterns_match_whole_ascii_strings() {

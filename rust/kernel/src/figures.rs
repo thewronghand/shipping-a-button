@@ -195,7 +195,7 @@ pub fn csv_rows(text: &str, columns: &[&str]) -> Result<Vec<Vec<String>>> {
 /// empty is 0, decimal, exponent and 0x/0o/0b integer literals. Anything else
 /// is NaN, which `integer` refuses like an infinity or a fraction.
 fn js_number(text: &str) -> f64 {
-    let trimmed = text.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    let trimmed = crate::validation::js_trim(text);
     if trimmed.is_empty() {
         return 0.0;
     }
@@ -439,6 +439,13 @@ impl Figures {
 mod tests {
     use super::*;
     use crate::json::stringify;
+
+    #[test]
+    fn numbers_trim_as_javascript_does() {
+        // `Number("\u00855")` is NaN; `Number(" 5\ufeff")` is 5.
+        assert!(js_number("\u{85}5").is_nan());
+        assert_eq!(js_number(" 5\u{feff}"), 5.0);
+    }
 
     fn transaction(date: &str, status: Status, amount: i64) -> Transaction {
         Transaction {

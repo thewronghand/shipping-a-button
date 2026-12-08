@@ -242,6 +242,23 @@ crate.annotation(
     crate = "vello_shaders",
     repositories = ["crates_desktop"],
 )
+
+# stylo's build script runs Python ($PYTHON3, else `python3` on PATH, the
+# host's). Give it rules_python's interpreter instead, the CPython 3.11 build
+# rules_python 1.7.0 (in the graph through other modules) already defines.
+# The repository is named canonically: crate_universe writes these labels
+# into @crates_desktop, which cannot see the root module's apparent names.
+crate.annotation(
+    build_script_env = {
+        "PYTHON3": "$(execpath @@rules_python++python+python_3_11_aarch64-apple-darwin//:bin/python3)",
+    },
+    build_script_tools = [
+        "@@rules_python++python+python_3_11_aarch64-apple-darwin//:bin/python3",
+        "@@rules_python++python+python_3_11_aarch64-apple-darwin//:files",
+    ],
+    crate = "stylo",
+    repositories = ["crates_desktop"],
+)
 use_repo(crate, "crates_desktop")
 
 # The images' bases: the digests Chapters 1-3 pinned in their Dockerfile, as

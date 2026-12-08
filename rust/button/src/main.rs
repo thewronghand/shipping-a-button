@@ -37,10 +37,9 @@ async fn main() {
     });
     let publish: Publish = {
         let events = Arc::clone(&events);
-        Arc::new(move |event| {
+        Arc::new(move |event, key| {
             let events = Arc::clone(&events);
             Box::pin(async move {
-                let key = event.merchant_id.clone();
                 events
                     .publish(topics::PRESSED, &Event::ButtonPressed(event), Some(&key))
                     .await

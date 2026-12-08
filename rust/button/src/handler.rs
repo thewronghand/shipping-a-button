@@ -13,8 +13,8 @@ use bytes::Bytes;
 
 /// The statement bytes of a merchant and period.
 pub type Statement = Arc<dyn Fn(String, String) -> BoxFuture<Result<Bytes>> + Send + Sync>;
-/// Publishes one press.
-pub type Publish = Arc<dyn Fn(ButtonPressed) -> BoxFuture<Result<()>> + Send + Sync>;
+/// Publishes one press under its Kafka key.
+pub type Publish = Arc<dyn Fn(ButtonPressed, String) -> BoxFuture<Result<()>> + Send + Sync>;
 
 /// `/^\/m\/(M\d{3})\/(\d{4}-\d{2})\.csv$/` (`\d` without the `u` flag is an
 /// ASCII digit).
@@ -48,13 +48,11 @@ pub fn button_handler(statement: Statement, publish: Publish) -> Handler {
                 .await;
             if written {
                 let event_id = uuid::Uuid::new_v4().to_string();
-                publish(ButtonPressed::new(
-                    event_id,
-                    merchant_id,
-                    period,
-                    iso_timestamp_now(),
-                ))
-                .await?;
+                let event = ButtonPressed::new(event_id, merchant_id, period, iso_timestamp_now());
+                // Keyed by merchant, as main.ts published it
+                // (`events.publish(topics.pressed, event, event.merchant_id)`).
+                let key = event.merchant_id.clone();
+                publish(event, key).await?;
             }
             Ok(())
         }
@@ -106,7 +104,7 @@ mod tests {
     // press; long queries count".
     #[tokio::test]
     async fn only_a_written_canonical_get_publishes_a_press() {
-        let events = Arc::new(Mutex::new(Vec::<ButtonPressed>::new()));
+        let events = Arc::new(Mutex::new(Vec::<(ButtonPressed, String)>::new()));
         let started = Arc::new(Notify::new());
         let release = Arc::new(Mutex::new(None::<oneshot::Sender<()>>));
         let statement: Statement = {
@@ -129,8 +127,8 @@ mod tests {
         };
         let publish: Publish = {
             let events = Arc::clone(&events);
-            Arc::new(move |event| {
-                events.lock().unwrap().push(event);
+            Arc::new(move |event, key| {
+                events.lock().unwrap().push((event, key));
                 Box::pin(async { Ok(()) })
             })
         };
@@ -192,8 +190,13 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(20)).await;
         let events = events.lock().unwrap().clone();
         assert_eq!(events.len(), 2);
-        assert!(events.iter().all(|event| event.merchant_id == "M001"));
-        let ids: HashSet<&str> = events.iter().map(|event| event.event_id.as_str()).collect();
+        assert!(events
+            .iter()
+            .all(|(event, key)| event.merchant_id == "M001" && key == "M001"));
+        let ids: HashSet<&str> = events
+            .iter()
+            .map(|(event, _)| event.event_id.as_str())
+            .collect();
         assert_eq!(ids.len(), 2);
         servers.close().await;
     }

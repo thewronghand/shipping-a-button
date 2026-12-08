@@ -142,6 +142,18 @@ test("the worker forwards a statement under any Host workerd accepts", async () 
   assert.deepEqual(seen.map(({ url }) => url), hosts.map(() => "/m/M001/2026-07.csv?q=1"));
 });
 
+// What threw in the TypeScript rejects here too, and workerd answers its own
+// 500: here `new URL(request.url)` for a Host workerd passed on but cannot
+// parse back.
+test("an exception is workerd's own 500 and reaches nothing", async () => {
+  seen = [];
+  for (const host of ["999.1.1.1", "x:99999", "%zz"]) {
+    const raw = await exchange(ports.http, request("GET", "/m/M001/2026-07.csv", [], "", host));
+    assert.equal(raw, ["HTTP/1.1 500 Internal Server Error", "Connection: close", "Content-Length: 21", "", "Internal Server Error"].join("\r\n"), host);
+  }
+  assert.deepEqual(seen, []);
+});
+
 test("the worker streams a body of unknown length through as it comes", async () => {
   const raw = await exchange(ports.http, request("GET", "/m/M005/2026-07.csv"));
   assert.equal(raw, response("200 OK", ["Transfer-Encoding: chunked", "Date: <date>", "Content-Type: text/csv; charset=utf-8"], "4\r\na,b\n\r\n4\r\n1,2\n\r\n0\r\n\r\n"));

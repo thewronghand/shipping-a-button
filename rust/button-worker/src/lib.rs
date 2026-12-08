@@ -12,7 +12,7 @@
 use wasm_bindgen::prelude::wasm_bindgen;
 use wasm_bindgen::{JsCast, JsValue};
 use worker::wasm_bindgen_futures::JsFuture;
-use worker::{event, worker_sys, Context, Env};
+use worker::{worker_sys, Env};
 
 /// button's data port inside the mesh. The Host names button so the outbound
 /// sidecar routes the request over mTLS.
@@ -111,13 +111,18 @@ async fn handle(request: web_sys::Request, env: &Env) -> Result<web_sys::Respons
     web_sys::Response::new_with_opt_readable_stream_and_init(response.body().as_ref(), &init)
 }
 
-/// The statement Worker's fetch handler (config.capnp's statementWorker).
-/// Every answer the TypeScript gave is an `Ok` here; an `Err` is what threw
-/// there, at the same JavaScript calls: `new URL(request.url)` and the
-/// Headers, Request and Response constructors. That is a 500.
-#[event(fetch)]
-async fn fetch(request: web_sys::Request, env: Env, _ctx: Context) -> worker::Result<web_sys::Response> {
-    handle(request, &env).await.map_err(worker::Error::from)
+/// The statement Worker's fetch handler (config.capnp's statementWorker),
+/// which js/shim.js calls. Every answer the TypeScript gave is an `Ok` here;
+/// an `Err` is what threw there, at the same JavaScript calls:
+/// `new URL(request.url)` and the Headers, Request and Response
+/// constructors. It rejects the call as the exception did, and workerd
+/// answers its own 500 (`Internal Server Error`). workers-rs's
+/// `#[event(fetch)]` would answer one of its own instead, with the body
+/// `INTERNAL SERVER ERROR`. (The futures crate is worker's, as the macro
+/// names it.)
+#[wasm_bindgen(wasm_bindgen_futures = worker::wasm_bindgen_futures)]
+pub async fn fetch(request: web_sys::Request, env: Env, _ctx: worker_sys::Context) -> Result<web_sys::Response, JsValue> {
+    handle(request, &env).await
 }
 
 /// The probe Worker on 8081 (config.capnp's probeWorker), mirroring the

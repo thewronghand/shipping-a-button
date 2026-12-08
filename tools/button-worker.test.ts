@@ -11,6 +11,7 @@ import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { createServer } from "node:http";
 import type { IncomingHttpHeaders } from "node:http";
+import { existsSync } from "node:fs";
 import { connect } from "node:net";
 import type { Readable } from "node:stream";
 import { after, before, test } from "node:test";
@@ -18,6 +19,8 @@ import { fileURLToPath } from "node:url";
 
 const dist = fileURLToPath(new URL("../rust/button-worker/dist/", import.meta.url));
 const workerd = fileURLToPath(new URL("../services/node_modules/.aspect_rules_js/@cloudflare+workerd-darwin-arm64@1.20261202.1/node_modules/@cloudflare/workerd-darwin-arm64/bin/workerd", import.meta.url));
+// Both come from Bazel (//tools:button_worker_test); elsewhere every test skips.
+const skip = !(existsSync(dist) && existsSync(workerd)) && "not under Bazel";
 
 const csv = "date,amount\n2026-07-01,100\n";
 const disposition = 'attachment; filename="acme-statement-M001-2026-07.csv"';
@@ -54,6 +57,7 @@ let worker: ChildProcess | undefined;
 const ports = { http: 0, probes: 0 };
 
 before(async () => {
+  if (skip) return;
   await new Promise<void>((resolve) => button.listen(0, "127.0.0.1", resolve));
   const address = button.address();
   assert.ok(address !== null && typeof address === "object");
@@ -67,6 +71,7 @@ before(async () => {
   const control = worker.stdio[3] as Readable;
   let text = "";
   await new Promise<void>((resolve, reject) => {
+    worker?.on("error", reject);
     worker?.on("exit", (code) => reject(new Error(`workerd exited with ${code}`)));
     control.on("data", (chunk: Buffer) => {
       text += chunk.toString();
@@ -80,6 +85,7 @@ before(async () => {
 });
 
 after(() => {
+  if (skip) return;
   worker?.removeAllListeners("exit");
   worker?.kill("SIGKILL");
   button.closeAllConnections();
@@ -103,7 +109,7 @@ const request = (method: string, path: string, headers: string[] = [], body = ""
 const response = (status: string, headers: string[], body: string): string => [`HTTP/1.1 ${status}`, ...headers, "Connection: close", "", body].join("\r\n");
 const plain = (status: string, body: string): string => response(status, [`Content-Length: ${body.length}`, "Content-Type: text/plain"], body);
 
-test("the worker forwards only method, path and query to button and passes the CSV envelope through", async () => {
+test("the worker forwards only method, path and query to button and passes the CSV envelope through", { skip }, async () => {
   seen = [];
   const raw = await exchange(ports.http, request("GET", "/m/M001/2026-07.csv?q=xyz", ["Accept-Encoding: gzip", "X-Client: 1", "Cookie: s=1"]));
   assert.equal(raw, response("200 OK", [`Content-Length: ${csv.length}`, "Date: <date>", "Content-Type: text/csv; charset=utf-8", `Content-Disposition: ${disposition}`], csv));
@@ -111,7 +117,7 @@ test("the worker forwards only method, path and query to button and passes the C
   assert.deepEqual(seen, [{ method: "GET", url: "/m/M001/2026-07.csv?q=xyz", headers: { host: "button.acme.svc.cluster.local:8080" }, body: "" }]);
 });
 
-test("the worker leaves method and error decisions to button and rejects non-statement paths itself", async () => {
+test("the worker leaves method and error decisions to button and rejects non-statement paths itself", { skip }, async () => {
   seen = [];
   assert.equal(await exchange(ports.http, request("PUT", "/m/M003/2026-07.csv")), response("405 Method Not Allowed", ["Content-Length: 9", "Date: <date>", "Content-Type: text/plain"], "GET only\n"));
   for (const path of ["/healthz", "/m/M001/2026-07.html", "/m/m001/2026-07.csv", "/api/periods.json"]) {
@@ -132,7 +138,7 @@ test("the worker leaves method and error decisions to button and rejects non-sta
 // The path and query are read with workerd's own URL parser, as the
 // TypeScript read them: these Hosts are not valid IDNA labels, which the url
 // crate's parser refused (a 500 without a press).
-test("the worker forwards a statement under any Host workerd accepts", async () => {
+test("the worker forwards a statement under any Host workerd accepts", { skip }, async () => {
   seen = [];
   const hosts = ["xn--a", "XN--A", "xn--a.com", "xn--zz", "xn--abc-", "xn--ab-1a", "a.xn--b", "xn--"];
   for (const host of hosts) {
@@ -145,7 +151,7 @@ test("the worker forwards a statement under any Host workerd accepts", async () 
 // What threw in the TypeScript rejects here too, and workerd answers its own
 // 500: here `new URL(request.url)` for a Host workerd passed on but cannot
 // parse back.
-test("an exception is workerd's own 500 and reaches nothing", async () => {
+test("an exception is workerd's own 500 and reaches nothing", { skip }, async () => {
   seen = [];
   for (const host of ["999.1.1.1", "x:99999", "%zz"]) {
     const raw = await exchange(ports.http, request("GET", "/m/M001/2026-07.csv", [], "", host));
@@ -154,12 +160,12 @@ test("an exception is workerd's own 500 and reaches nothing", async () => {
   assert.deepEqual(seen, []);
 });
 
-test("the worker streams a body of unknown length through as it comes", async () => {
+test("the worker streams a body of unknown length through as it comes", { skip }, async () => {
   const raw = await exchange(ports.http, request("GET", "/m/M005/2026-07.csv"));
   assert.equal(raw, response("200 OK", ["Transfer-Encoding: chunked", "Date: <date>", "Content-Type: text/csv; charset=utf-8"], "4\r\na,b\n\r\n4\r\n1,2\n\r\n0\r\n\r\n"));
 });
 
-test("the probe worker answers GET /healthz and /readyz only", async () => {
+test("the probe worker answers GET /healthz and /readyz only", { skip }, async () => {
   const text = (status: string, body: string): string => response(status, [`Content-Length: ${body.length}`, "Content-Type: text/plain"], body);
   for (const path of ["/healthz", "/readyz", "/healthz?x=1"]) {
     assert.equal(await exchange(ports.probes, request("GET", path)), text("200 OK", "ok\n"), path);
@@ -170,7 +176,7 @@ test("the probe worker answers GET /healthz and /readyz only", async () => {
 });
 
 // Last: it takes button away.
-test("the worker answers 502 when button cannot be reached", async () => {
+test("the worker answers 502 when button cannot be reached", { skip }, async () => {
   button.closeAllConnections();
   await new Promise<void>((resolve) => button.close(() => resolve()));
   assert.equal(await exchange(ports.http, request("GET", "/m/M001/2026-07.csv")), plain("502 Bad Gateway", "bad gateway\n"));

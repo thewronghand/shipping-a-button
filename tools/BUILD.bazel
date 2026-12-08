@@ -106,11 +106,18 @@ node_tests(
 
 # Chapter 5 (S-06): the contract golden files against the TypeScript kernel;
 # //rust/kernel:contract_test checks the same files against the Rust one.
+# markup.json comes from the React design system (react-dom/server, the .tsx
+# transpiled by the workspace's TypeScript) over Chapter 0's figures;
+# //rust/portal-leptos:unit_test checks it against Leptos.
 node_tests(
     name = "contract_test",
     srcs = ["contract.test.ts"],
     data = [
         ":srcs",
+        "//:baseline_fixtures",
+        "//services:node_modules/typescript",
+        "//services/design-system:node_modules/react-dom",
+        "//services/design-system:pkg",
         "//services/kernel:pkg",
         "//services/portal-next:lib",
         "//testdata/contract:files",

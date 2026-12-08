@@ -8,7 +8,9 @@
 // producer's code and the kernel's publishEvent. The others are produced only
 // by the Rust services now, whose tests pin these bytes and keys (rust/ingest,
 // rust/button, rust/interactions); they stay here as the literals the
-// TypeScript producers published before Chapter 5.
+// TypeScript producers published before Chapter 5. markup.json is the markup
+// contract between the React design system and rust/portal-leptos
+// (tools/markup-golden.ts).
 // Usage: node tools/contract-golden.ts [directory]   (default testdata/contract)
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -18,6 +20,7 @@ import { decodeEvent, feeFor, Figures, inputCounts, settlementDate, statementCsv
 import type { BeaconEvent, ButtonPressed, Counter, EdgeEvent, Event, NodeEvent, Topic, Transaction, TransactionEvent } from "../services/kernel/src/index.ts";
 import { publishEvent, topicConfiguration } from "../services/kernel/src/kafka.ts";
 import { beaconEvent } from "../services/portal-next/src/front.ts";
+import { markupGolden } from "./markup-golden.ts";
 
 // JSON for people to read: two-space indentation, money as exact integers.
 const raw = (JSON as typeof JSON & { rawJSON(text: string): unknown }).rawJSON;
@@ -204,6 +207,7 @@ export async function goldenFiles(): Promise<Map<string, string>> {
     topics: Object.values(topics).map((topic) => ({ topic, configuration: topicConfiguration(topic) })),
     input_counts: inputCounts,
   }));
+  files.set("markup.json", pretty(markupGolden()));
   return files;
 }
 

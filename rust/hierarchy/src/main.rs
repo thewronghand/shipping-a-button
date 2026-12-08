@@ -124,7 +124,7 @@ async fn main() {
         })
     };
     let cleanup = {
-        let projection = Arc::clone(&projection);
+        let (projection, graphs) = (Arc::clone(&projection), Arc::clone(&graphs));
         async move {
             // Stop the projection first, so an apply cut short by the abort
             // below does not count as a failed application.
@@ -151,6 +151,7 @@ async fn main() {
                     }
                 }
             }
+            graphs.close().await;
         }
     };
     let handler = handler(move |request, response| {

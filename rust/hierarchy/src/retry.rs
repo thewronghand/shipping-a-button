@@ -16,6 +16,9 @@ pub type Wait = Arc<dyn Fn(u64, Option<Abort>) -> BoxFuture<Result<()>> + Send +
 #[derive(Clone, Default)]
 pub struct StoreRetry {
     pub signal: Option<Abort>,
+    /// KafkaJS's `heartbeat` kept the consumer group session alive during
+    /// long retries. librdkafka sends heartbeats on its own thread, so the
+    /// service leaves this empty; only tests fill it.
     pub heartbeat: Option<Heartbeat>,
     pub wait: Option<Wait>,
 }

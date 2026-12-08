@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use acme_kernel::events::{input_count, topics, Event};
@@ -70,11 +71,16 @@ pub trait GraphDriver: Send + Sync + 'static {
         query: &str,
         parameters: Parameters,
     ) -> impl Future<Output = Result<Vec<Record>>> + Send;
+    /// `driver.close()`.
+    fn close(&self) -> impl Future<Output = ()> + Send {
+        async {}
+    }
 }
 
 /// The real Neo4j driver.
 pub struct Neo4j {
-    graph: neo4rs::Graph,
+    /// None once closed.
+    graph: Mutex<Option<neo4rs::Graph>>,
     timeout: Duration,
 }
 
@@ -103,17 +109,27 @@ impl Neo4j {
             .map_err(neo4j_error)?;
         let graph = neo4rs::Graph::connect(config).await.map_err(neo4j_error)?;
         Ok(Self {
-            graph,
+            graph: Mutex::new(Some(graph)),
             timeout: CONNECTION_TIMEOUT,
         })
     }
 
+    fn graph(&self) -> Option<neo4rs::Graph> {
+        self.graph
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     async fn query(&self, query: &str, parameters: Parameters) -> Result<Vec<Record>> {
+        let graph = self
+            .graph()
+            .ok_or_else(|| Error::new("Pool is closed, it is no more able to serve requests."))?;
         let mut statement = neo4rs::query(query);
         for (key, value) in parameters {
             statement = statement.param(key, bolt(value));
         }
-        let mut rows = self.graph.execute(statement).await.map_err(neo4j_error)?;
+        let mut rows = graph.execute(statement).await.map_err(neo4j_error)?;
         let mut records = Vec::new();
         while let Some(row) = rows.next().await.map_err(neo4j_error)? {
             let values: HashMap<String, neo4rs::BoltType> = row.to().map_err(neo4j_error)?;
@@ -164,6 +180,15 @@ impl GraphDriver for Neo4j {
                     self.timeout.as_millis()
                 )))
             })
+    }
+
+    /// Drops the pool: its idle connections close now, a query in progress
+    /// keeps its own until it ends (neo4rs has no `close`).
+    async fn close(&self) {
+        self.graph
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
     }
 }
 
@@ -323,6 +348,11 @@ impl<D: GraphDriver> Graphs<D> {
             dgraph,
             client: Client::builder(TokioExecutor::new()).build_http(),
         }
+    }
+
+    /// `graphs.close()`: the Neo4j driver's.
+    pub async fn close(&self) {
+        self.driver.close().await;
     }
 
     /// A POST to Dgraph within 10 s: a non-2xx answer, a body that is not a
@@ -856,6 +886,18 @@ mod tests {
         assert_eq!(
             failed.unwrap_err().to_string(),
             "Failed to establish connection in 300ms"
+        );
+        // `graphs.close()` at shutdown: the pool is gone.
+        let graphs = Graphs::new(neo4j, "http://127.0.0.1:9".to_owned());
+        graphs.close().await;
+        assert_eq!(
+            graphs
+                .driver
+                .execute_query("RETURN 1", Vec::new())
+                .await
+                .unwrap_err()
+                .to_string(),
+            "Pool is closed, it is no more able to serve requests."
         );
     }
 

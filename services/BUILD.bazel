@@ -1,0 +1,70 @@
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@npm//:defs.bzl", "npm_link_all_packages")
+load("@npm//services:eslint/package_json.bzl", eslint_bin = "bin")
+load("@npm//services:typescript/package_json.bzl", typescript_bin = "bin")
+
+exports_files([
+    "package.json",
+    "pnpm-workspace.yaml",
+    "pnpm-lock.yaml",
+    "patches/kafkajs@2.2.4.patch",
+])
+
+npm_link_all_packages(name = "node_modules")
+
+# Workspaces with a BUILD file, each exposing :srcs (all its sources) and
+# :node_modules.
+WORKSPACES = [
+    "api-edge",
+    "button",
+    "button-worker",
+    "counter",
+    "design-system",
+    "hierarchy",
+    "ingest",
+    "interactions",
+    "kernel",
+    "portal-next",
+    "settlement",
+]
+
+js_library(
+    name = "eslint_config",
+    srcs = ["eslint.config.js"],
+    visibility = ["//tools:__pkg__"],
+)
+
+# `bun run lint`: run from the repository root over services/ and tools/.
+eslint_bin.eslint_test(
+    name = "lint",
+    args = [
+        "--config",
+        "services/eslint.config.js",
+        "--max-warnings",
+        "0",
+        "services",
+        "tools",
+    ],
+    data = [
+        "eslint.config.js",
+        ":node_modules/typescript-eslint",
+        "//tools:srcs",
+    ] + ["//services/%s:srcs" % w for w in WORKSPACES],
+)
+
+# The first step of `bun run typecheck` (tsc --noEmit over services/tsconfig.json:
+# every */src and tools/). The Next apps' and the design system's own
+# projects stay in the Bun gate until their build targets exist (Chapter 4 T3).
+typescript_bin.tsc_test(
+    name = "typecheck",
+    args = [
+        "--noEmit",
+        "-p",
+        "services/tsconfig.json",
+    ],
+    data = [
+        "tsconfig.json",
+        ":node_modules/@types/node",
+        "//tools:srcs",
+    ] + ["//services/%s:srcs" % w for w in WORKSPACES] + ["//services/%s:node_modules" % w for w in WORKSPACES],
+)

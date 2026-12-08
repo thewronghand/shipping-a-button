@@ -1,0 +1,38 @@
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@npm//:defs.bzl", "npm_link_all_packages")
+load("//tools:defs.bzl", "LINTABLE", "LOCAL_OUTPUTS", "node_tests")
+
+npm_link_all_packages(name = "node_modules")
+
+# Everything lint and typecheck read in this workspace.
+js_library(
+    name = "srcs",
+    srcs = glob(LINTABLE, allow_empty = True, exclude = LOCAL_OUTPUTS) + ["package.json"],
+    visibility = ["//services:__subpackages__"],
+)
+
+# Linked into portal-next as @acme/design-system. The Storybook build is
+# Chapter 4 T3's.
+js_library(
+    name = "pkg",
+    srcs = ["package.json"] + glob(
+        [
+            "components/**",
+            "src/**/*.ts",
+            "styles/**",
+        ],
+        exclude = ["src/**/*.test.ts"],
+    ),
+    deps = [
+        ":node_modules/@types/react",
+        ":node_modules/@webgpu/types",
+        ":node_modules/react",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+node_tests(
+    name = "test",
+    srcs = glob(["src/*.test.ts"]),
+    data = [":pkg"],
+)

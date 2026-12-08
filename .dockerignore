@@ -13,3 +13,9 @@ services/*/tsconfig.tsbuildinfo
 services/button-worker/dist
 
 **/storybook-static
+
+# Chapter 4 Bazel and pnpm files: Bazel inputs, not image contents
+**/BUILD.bazel
+services/pnpm-lock.yaml
+services/pnpm-workspace.yaml
+services/patches

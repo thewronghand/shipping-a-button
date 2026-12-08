@@ -1,0 +1,32 @@
+load("@aspect_rules_js//js:defs.bzl", "js_binary", "js_library")
+load("//tools:defs.bzl", "LINTABLE", "node_tests")
+
+exports_files(["defs.bzl"])
+
+js_binary(
+    name = "baseline_fixtures",
+    entry_point = "baseline-fixtures.ts",
+    visibility = ["//:__pkg__"],
+)
+
+# Everything lint and typecheck read in tools/.
+js_library(
+    name = "srcs",
+    srcs = glob(LINTABLE, allow_empty = True) + ["package.json"],
+    visibility = ["//services:__subpackages__"],
+)
+
+node_tests(
+    name = "test",
+    srcs = glob(["*.test.ts"]),
+    data = [
+        ":srcs",
+        "//:baseline_fixtures",
+        "//:baseline_script",
+        "//:infra",
+        # lint-gate.test.ts runs the lint gate itself.
+        "//services:eslint_config",
+        "//services:node_modules/eslint",
+        "//services:node_modules/typescript-eslint",
+    ],
+)

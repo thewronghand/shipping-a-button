@@ -1,0 +1,40 @@
+"""Chapter 4 (S-05): the repository as one Bazel workspace."""
+
+module(name = "shipping_a_button")
+
+bazel_dep(name = "aspect_rules_js", version = "3.6.1")
+bazel_dep(name = "bazel_lib", version = "3.9.0")
+bazel_dep(name = "rules_nodejs", version = "6.7.7")
+
+# The same Node as the images and services/package.json's engines.
+node = use_extension("@rules_nodejs//nodejs:extensions.bzl", "node")
+node.toolchain(node_version = "24.11.1")
+
+# rules_js reads pnpm-lock.yaml, not bun.lock: tools/pnpm-lock.sh derives one
+# from the other and infra/up.sh checks they agree.
+npm = use_extension("@aspect_rules_js//npm:extensions.bzl", "npm")
+npm.npm_translate_lock(
+    name = "npm",
+    data = [
+        "//services:package.json",
+        "//services:pnpm-workspace.yaml",
+        "//services:patches/kafkajs@2.2.4.patch",
+        "//services/api-edge:package.json",
+        "//services/button:package.json",
+        "//services/button-worker:package.json",
+        "//services/counter:package.json",
+        "//services/design-system:package.json",
+        "//services/hierarchy:package.json",
+        "//services/ingest:package.json",
+        "//services/interactions:package.json",
+        "//services/kernel:package.json",
+        "//services/portal-next:package.json",
+        "//services/settlement:package.json",
+    ],
+    # pnpm-lock.yaml does not record bins. tools/lint-gate.test.ts runs
+    # services/node_modules/.bin/eslint, as `bun run lint` does.
+    bins = {"eslint": ["eslint=./bin/eslint.js"]},
+    pnpm_lock = "//services:pnpm-lock.yaml",
+    verify_node_modules_ignored = "//:.bazelignore",
+)
+use_repo(npm, "npm")

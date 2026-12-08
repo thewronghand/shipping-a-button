@@ -1,0 +1,30 @@
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@npm//:defs.bzl", "npm_link_all_packages")
+load("//tools:defs.bzl", "LINTABLE", "LOCAL_OUTPUTS", "node_tests")
+
+npm_link_all_packages(name = "node_modules")
+
+# Everything lint and typecheck read in this workspace.
+js_library(
+    name = "srcs",
+    srcs = glob(LINTABLE, allow_empty = True, exclude = LOCAL_OUTPUTS) + ["package.json"],
+    visibility = ["//services:__subpackages__"],
+)
+
+# The front server's sources. The Next build is Chapter 4 T3's.
+js_library(
+    name = "lib",
+    srcs = ["package.json"] + glob(["src/**/*.ts"], exclude = ["src/**/*.test.ts"]),
+    deps = [":node_modules/@acme/kernel"],
+)
+
+node_tests(
+    name = "test",
+    srcs = glob(["src/*.test.ts"]),
+    data = [
+        ":lib",
+        # edge-imports.test.ts walks the route handlers' imports into the kernel.
+        ":srcs",
+        "//services/kernel:srcs",
+    ],
+)

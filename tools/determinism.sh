@@ -64,7 +64,8 @@ run() {
   # second build starts from nothing and the disk holds one at a time.
   bazel --output_base="$base" clean --expunge 2>/dev/null
   bazel --output_base="$base" shutdown 2>/dev/null || true
-  rmdir "$base" 2>/dev/null || true
+  rm -f "$base/lock"
+  rmdir "$base"
 }
 
 run 1

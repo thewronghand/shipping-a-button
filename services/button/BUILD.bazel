@@ -1,0 +1,39 @@
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@npm//:defs.bzl", "npm_link_all_packages")
+load("//tools:defs.bzl", "IMAGE_EXCLUDE", "LINTABLE", "LOCAL_OUTPUTS", "node_tests")
+load("//tools:image.bzl", "node_service_image")
+
+npm_link_all_packages(name = "node_modules")
+
+# Everything lint and typecheck read in this workspace.
+js_library(
+    name = "srcs",
+    srcs = glob(LINTABLE, allow_empty = True, exclude = LOCAL_OUTPUTS) + ["package.json"],
+    visibility = ["//services:__subpackages__"],
+)
+
+js_library(
+    name = "lib",
+    srcs = ["package.json"] + glob(["src/**/*.ts"], exclude = ["src/**/*.test.ts"]),
+    deps = [
+        ":node_modules/@acme/kernel",
+    ],
+    # Its npm dependencies go in the images (//services:runtime_node_modules_layer).
+    visibility = ["//services:__pkg__"],
+)
+
+node_tests(
+    name = "test",
+    srcs = glob(["src/*.test.ts"]),
+    data = [":lib"],
+)
+
+# This workspace's files in the Node images (//services:runtime_sources_layer).
+filegroup(
+    name = "image_srcs",
+    srcs = glob(["**"], exclude = IMAGE_EXCLUDE),
+    visibility = ["//services:__pkg__"],
+)
+
+# acme/button:chapter-4 (:image, loaded by :image_load).
+node_service_image(service = "button")

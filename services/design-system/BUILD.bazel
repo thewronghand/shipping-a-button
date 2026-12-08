@@ -1,0 +1,113 @@
+load("@aspect_rules_js//js:defs.bzl", "js_library", "js_run_binary")
+load("@npm//:defs.bzl", "npm_link_all_packages")
+load("@npm//services:typescript/package_json.bzl", typescript_bin = "bin")
+load("@npm//services/design-system:storybook/package_json.bzl", storybook_bin = "bin")
+load("//tools:defs.bzl", "FINDER_FILES", "IMAGE_EXCLUDE", "LINTABLE", "LOCAL_OUTPUTS", "node_tests")
+
+npm_link_all_packages(name = "node_modules")
+
+# Everything lint and typecheck read in this workspace.
+js_library(
+    name = "srcs",
+    srcs = glob(LINTABLE, allow_empty = True, exclude = LOCAL_OUTPUTS) + ["package.json"],
+    visibility = ["//services:__subpackages__"],
+)
+
+# Linked into portal-next as @acme/design-system.
+js_library(
+    name = "pkg",
+    srcs = ["package.json"] + glob(
+        [
+            "components/**",
+            "src/**/*.ts",
+            "styles/**",
+        ],
+        exclude = ["src/**/*.test.ts"] + FINDER_FILES,
+    ),
+    deps = [
+        ":node_modules/@types/react",
+        ":node_modules/@webgpu/types",
+        ":node_modules/react",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+node_tests(
+    name = "test",
+    srcs = glob(["src/*.test.ts"]),
+    data = [":pkg"],
+)
+
+storybook_bin.storybook_binary(name = "storybook_js_binary")
+
+# `bun run --cwd design-system storybook:build`: the static Storybook, built
+# as an up.sh gate and never deployed (Chapter 3).
+js_run_binary(
+    name = "storybook_static",
+    srcs = [
+        "package.json",
+        "tsconfig.json",
+        ":node_modules/@storybook/nextjs-vite",
+        ":node_modules/@types/react",
+        ":node_modules/@webgpu/types",
+        ":node_modules/next",
+        ":node_modules/react",
+        ":node_modules/react-dom",
+        ":node_modules/storybook",
+        ":node_modules/vite",
+        "//services:node_modules/@storybook/nextjs-vite",
+    ] + glob([
+        ".storybook/**",
+        "components/**",
+        "src/**/*.ts",
+        "stories/**",
+        "styles/**",
+    ], exclude = ["src/**/*.test.ts"] + FINDER_FILES),
+    args = [
+        "build",
+        "-o",
+        "storybook-static",
+        "--quiet",
+    ],
+    chdir = package_name(),
+    env = {
+        "STORYBOOK_DISABLE_TELEMETRY": "1",
+        # The CLI reads and writes ~/.storybook/settings.json on every run;
+        # this keeps it inside the action's working directory.
+        "HOME": ".",
+    },
+    mnemonic = "StorybookBuild",
+    out_dirs = ["storybook-static"],
+    progress_message = "storybook build %{label}",
+    tool = ":storybook_js_binary",
+)
+
+# `tsc --noEmit -p design-system` of `bun run typecheck`: the components,
+# stories and Storybook config.
+typescript_bin.tsc_test(
+    name = "typecheck",
+    args = [
+        "--noEmit",
+        "-p",
+        "services/design-system/tsconfig.json",
+    ],
+    data = [
+        "tsconfig.json",
+        ":srcs",
+        ":node_modules/@storybook/nextjs-vite",
+        ":node_modules/@types/react",
+        ":node_modules/@webgpu/types",
+        ":node_modules/next",
+        ":node_modules/react",
+        ":node_modules/react-dom",
+        ":node_modules/storybook",
+        ":node_modules/vite",
+    ],
+)
+
+# This workspace's files in the Node images (//services:runtime_sources_layer).
+filegroup(
+    name = "image_srcs",
+    srcs = glob(["**"], exclude = IMAGE_EXCLUDE),
+    visibility = ["//services:__pkg__"],
+)

@@ -1,0 +1,72 @@
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@npm//:defs.bzl", "npm_link_all_packages")
+load("@npm//services:typescript/package_json.bzl", typescript_bin = "bin")
+load("//tools:defs.bzl", "IMAGE_EXCLUDE", "LINTABLE", "LOCAL_OUTPUTS", "node_tests")
+load("//tools:image.bzl", "next_app_image")
+load("//tools:next_app.bzl", "next_app")
+
+npm_link_all_packages(name = "node_modules")
+
+# Everything lint and typecheck read in this workspace.
+js_library(
+    name = "srcs",
+    srcs = glob(LINTABLE, allow_empty = True, exclude = LOCAL_OUTPUTS) + ["package.json"],
+    visibility = ["//services:__subpackages__"],
+)
+
+# The front server's sources.
+js_library(
+    name = "lib",
+    srcs = ["package.json"] + glob(["src/**/*.ts"], exclude = ["src/**/*.test.ts"]),
+    deps = [":node_modules/@acme/kernel"],
+)
+
+next_app(
+    app = "api-edge",
+    deps = [":node_modules/@acme/kernel"],
+)
+
+node_tests(
+    name = "test",
+    srcs = glob(["src/*.test.ts"]),
+    data = [
+        ":lib",
+        # edge-imports.test.ts walks the route handlers' imports into the kernel.
+        ":srcs",
+        "//services/kernel:srcs",
+    ],
+)
+
+# `tsc --noEmit -p api-edge` of `bun run typecheck`. Its tsconfig includes the
+# next-env.d.ts and .next/types that next build writes.
+typescript_bin.tsc_test(
+    name = "typecheck",
+    args = [
+        "--noEmit",
+        "-p",
+        "services/api-edge/tsconfig.json",
+    ],
+    data = [
+        "tsconfig.json",
+        ":next_build",
+        ":srcs",
+        ":node_modules/@types/react",
+        ":node_modules/@types/react-dom",
+        ":node_modules/next",
+        ":node_modules/react",
+        ":node_modules/react-dom",
+        ":node_modules/@acme/kernel",
+        "//services:node_modules/@types/node",
+    ],
+)
+
+# This workspace's files in the Node images (//services:runtime_sources_layer).
+filegroup(
+    name = "image_srcs",
+    srcs = glob(["**"], exclude = IMAGE_EXCLUDE),
+    visibility = ["//services:__pkg__"],
+)
+
+# acme/api-edge:chapter-4 (:image, loaded by :image_load): :app_tree as a
+# node_modules layer and an application layer.
+next_app_image(app = "api-edge")

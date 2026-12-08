@@ -1,0 +1,167 @@
+"""Chapter 4 (S-05): the repository as one Bazel workspace."""
+
+module(name = "shipping_a_button")
+
+bazel_dep(name = "aspect_rules_js", version = "3.6.1")
+bazel_dep(name = "bazel_lib", version = "3.9.0")
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_nodejs", version = "6.7.7")
+bazel_dep(name = "rules_oci", version = "2.3.5")
+bazel_dep(name = "rules_rust", version = "0.75.0")
+bazel_dep(name = "tar.bzl", version = "0.10.4")
+
+# A recursive readdir of runfiles fails under rules_js's fs patch (see the
+# patch); portal-next's next-render test does one.
+single_version_override(
+    module_name = "aspect_rules_js",
+    patch_strip = 1,
+    patches = ["//tools:aspect_rules_js-recursive-readdir.patch"],
+)
+
+# The same Node as the images and services/package.json's engines.
+node = use_extension("@rules_nodejs//nodejs:extensions.bzl", "node")
+node.toolchain(node_version = "24.11.1")
+
+# infra/envoy:http1_guard_yaml runs its script with this Node in a genrule.
+use_repo(node, "nodejs_toolchains")
+
+# This machine's secret for next build's preview and server actions keys,
+# outside the repository (tools/next_build_secret.bzl).
+next_build_secret = use_repo_rule("//tools:next_build_secret.bzl", "next_build_secret")
+
+next_build_secret(name = "next_build_secret")
+
+# rules_js reads pnpm-lock.yaml, not bun.lock: tools/pnpm-lock.sh derives one
+# from the other and infra/up.sh checks they agree.
+npm = use_extension("@aspect_rules_js//npm:extensions.bzl", "npm")
+npm.npm_translate_lock(
+    name = "npm",
+    data = [
+        "//services:package.json",
+        "//services:pnpm-workspace.yaml",
+        "//services:patches/kafkajs@2.2.4.patch",
+        "//services/api-edge:package.json",
+        "//services/button:package.json",
+        "//services/button-worker:package.json",
+        "//services/counter:package.json",
+        "//services/design-system:package.json",
+        "//services/hierarchy:package.json",
+        "//services/ingest:package.json",
+        "//services/interactions:package.json",
+        "//services/kernel:package.json",
+        "//services/portal-next:package.json",
+        "//services/settlement:package.json",
+    ],
+    # pnpm-lock.yaml does not record bins. tools/lint-gate.test.ts runs
+    # services/node_modules/.bin/eslint, as `bun run lint` does.
+    bins = {"eslint": ["eslint=./bin/eslint.js"]},
+    pnpm_lock = "//services:pnpm-lock.yaml",
+    # Storybook imports its framework's preset from its own package, which
+    # finds it only in a hoisted node_modules (Bun's layout; pnpm's
+    # public-hoist-pattern). Linked at //services:node_modules.
+    public_hoist_packages = {"@storybook/nextjs-vite": ["services"]},
+    verify_node_modules_ignored = "//:.bazelignore",
+)
+
+# rules_js drops *.md and some config files from every package by default;
+# Bun installs packages whole, and the images carry what Bun installed.
+npm.npm_exclude_package_contents(
+    package = "*",
+    presets = [],
+)
+use_repo(npm, "npm")
+
+# button-worker's bundle is `bun build` (Chapter 2, docs/architecture/chapter-2.md
+# "Deterministic bundle"), the same Bun as Chapter 3's Dockerfile bun stage.
+# Only the build host's binary: Bazel runs on one macOS arm64 machine.
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+http_archive(
+    name = "bun_darwin_aarch64",
+    build_file_content = 'exports_files(["bun"])',
+    sha256 = "db17588a4aea8804856825d4bead3f05e1f37276ca606f37e369b4f72f35d3fb",
+    strip_prefix = "bun-darwin-aarch64",
+    urls = ["https://github.com/oven-sh/bun/releases/download/bun-v1.3.5/bun-darwin-aarch64.zip"],
+)
+
+# kafkajs as published, unpatched (the integrity both lockfiles record):
+# tools/kafkajs-patch.test.ts checks that pnpm's patches/kafkajs@2.2.4.patch
+# and Bun's postinstall (services/kernel/src/patch-kafkajs.ts) write the same
+# bytes into it.
+http_archive(
+    name = "kafkajs_2_2_4",
+    build_file_content = 'exports_files(["src/network/requestQueue/index.js"])',
+    integrity = "sha512-j/YeapB1vfPT2iOIUn/vxdyKEuhuY2PxMBvf5JWux6iSaukAccrMtXEY/Lb7OvavDhOWME589bpLrEdnVHjfjA==",
+    strip_prefix = "package",
+    urls = ["https://registry.npmjs.org/kafkajs/-/kafkajs-2.2.4.tgz"],
+)
+
+# shellcheck for //tools:shellcheck_test: the release binary for the build
+# host (macOS arm64), digest from the release's asset metadata.
+http_archive(
+    name = "shellcheck_darwin_aarch64",
+    build_file_content = 'exports_files(["shellcheck"])',
+    sha256 = "c014f7e5f766d68c9ce6f2cd322f8c2b7e531dc7ad7f008b30ec76b6d606a307",
+    strip_prefix = "shellcheck-v0.12.0",
+    urls = ["https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.darwin.aarch64.tar.gz"],
+)
+
+# infra/envoy/http1-guard.rs (Chapter 1's Wasm network guard). Bazel downloads
+# this pinned Rust, not the host's rustup: the same 1.96.0 Chapters 1-3 used.
+rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
+rust.toolchain(
+    edition = "2021",
+    extra_target_triples = ["wasm32-unknown-unknown"],
+    versions = ["1.96.0"],
+)
+use_repo(rust, "rust_toolchains")
+
+register_toolchains("@rust_toolchains//:all")
+
+# The images' bases: the digests Chapters 1-3 pinned in their Dockerfile, as
+# their linux/arm64 (v8) images.
+oci = use_extension("@rules_oci//oci:extensions.bzl", "oci")
+oci.pull(
+    name = "node_slim",
+    digest = "sha256:48abc13a19400ca3985071e287bd405a1d99306770eb81d61202fb6b65cf0b57",
+    image = "docker.io/library/node",
+    platforms = ["linux/arm64/v8"],
+)
+oci.pull(
+    name = "debian_slim",
+    digest = "sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e",
+    image = "docker.io/library/debian",
+    platforms = ["linux/arm64/v8"],
+)
+use_repo(oci, "debian_slim", "debian_slim_linux_arm64_v8", "node_slim", "node_slim_linux_arm64_v8")
+
+# button-worker's CA bundle and its openssl/libssl3 dependencies: the
+# bookworm-security versions Chapter 3 installed with apt on 2026-12-04,
+# fetched from Debian's dated snapshot (which keeps superseded security
+# versions) and checked against the archive's Packages index digests. The
+# image gets their contents without running apt or dpkg.
+http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+
+http_file(
+    name = "deb_ca_certificates",
+    downloaded_file_path = "ca-certificates_20250419~deb12u2_all.deb",
+    sha256 = "b9f76b5271a7ac373fd5e7e1b5b826a71ddd702b42a0d104955ecb1acfffc94b",
+    urls = ["https://snapshot.debian.org/archive/debian-security/20261204T000000Z/pool/updates/main/c/ca-certificates/ca-certificates_20250419~deb12u2_all.deb"],
+)
+
+http_file(
+    name = "deb_libssl3",
+    downloaded_file_path = "libssl3_3.0.22-1~deb12u2_arm64.deb",
+    sha256 = "3d04ecd8d0f57fed50d205abaeedfcc84c1960073ea085719c00add44b0ccd7f",
+    urls = ["https://snapshot.debian.org/archive/debian-security/20261204T000000Z/pool/updates/main/o/openssl/libssl3_3.0.22-1~deb12u2_arm64.deb"],
+)
+
+http_file(
+    name = "deb_openssl",
+    downloaded_file_path = "openssl_3.0.22-1~deb12u2_arm64.deb",
+    sha256 = "416af916dd59f08e996ec887acf3d267039169ef40ee4d38b44829b5ec3e92a4",
+    urls = ["https://snapshot.debian.org/archive/debian-security/20261204T000000Z/pool/updates/main/o/openssl/openssl_3.0.22-1~deb12u2_arm64.deb"],
+)
+
+tar_toolchains = use_extension("@tar.bzl//tar:extensions.bzl", "toolchains")
+use_repo(tar_toolchains, "bsd_tar_toolchains")

@@ -1,0 +1,39 @@
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@npm//:defs.bzl", "npm_link_all_packages")
+load("//tools:defs.bzl", "IMAGE_EXCLUDE", "LINTABLE", "LOCAL_OUTPUTS", "node_tests")
+
+npm_link_all_packages(name = "node_modules")
+
+# Everything lint and typecheck read in this workspace.
+js_library(
+    name = "srcs",
+    srcs = glob(LINTABLE, allow_empty = True, exclude = LOCAL_OUTPUTS) + ["package.json"],
+    visibility = ["//services:__subpackages__"],
+)
+
+# Linked into the other workspaces as @acme/kernel.
+js_library(
+    name = "pkg",
+    srcs = ["package.json"] + glob(["src/**/*.ts"], exclude = ["src/**/*.test.ts"]),
+    deps = [
+        ":node_modules/kafkajs",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+node_tests(
+    name = "test",
+    srcs = glob(["src/*.test.ts"]),
+    data = [
+        ":pkg",
+        "//:baseline_fixtures",
+        "//:golden",
+    ],
+)
+
+# This workspace's files in the Node images (//services:runtime_sources_layer).
+filegroup(
+    name = "image_srcs",
+    srcs = glob(["**"], exclude = IMAGE_EXCLUDE),
+    visibility = ["//services:__pkg__"],
+)

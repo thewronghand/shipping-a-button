@@ -4,7 +4,10 @@ import type { StorybookConfig } from "@storybook/nextjs-vite";
 const config: StorybookConfig = {
   framework: { name: "@storybook/nextjs-vite", options: {} },
   stories: ["../stories/*.stories.tsx"],
-  core: { disableTelemetry: true },
+  // project.json is telemetry metadata: the build time and, from the user's
+  // ~/.storybook/settings.json, when they first ran Storybook. Without it the
+  // static build is the same for the same sources (Chapter 4, S-05).
+  core: { disableTelemetry: true, disableProjectJson: true },
 };
 
 export default config;

@@ -1,0 +1,140 @@
+load("@aspect_rules_js//js:defs.bzl", "js_binary", "js_library")
+load("@bazel_lib//lib:copy_file.bzl", "copy_file")
+load("//tools:defs.bzl", "LINTABLE", "MACOS_ARM64", "node_tests")
+
+exports_files(["defs.bzl"])
+
+js_binary(
+    name = "baseline_fixtures",
+    entry_point = "baseline-fixtures.ts",
+    visibility = ["//:__pkg__"],
+)
+
+# Everything lint and typecheck read in tools/.
+js_library(
+    name = "srcs",
+    srcs = glob(LINTABLE, allow_empty = True) + ["package.json"],
+    visibility = ["//services:__subpackages__"],
+)
+
+# Tests with data of their own are below.
+OWN_DATA_TESTS = [
+    "kafkajs-patch.test.ts",
+    "lockfiles.test.ts",
+    "next-build-keys.test.ts",
+    "shellcheck.test.ts",
+]
+
+node_tests(
+    name = "test",
+    srcs = glob(["*.test.ts"], exclude = OWN_DATA_TESTS),
+    data = [
+        ":srcs",
+        "//:baseline_fixtures",
+        "//:baseline_script",
+        "//:infra",
+        # lint-gate.test.ts runs the lint gate itself.
+        "//services:eslint_config",
+        "//services:node_modules/eslint",
+        "//services:node_modules/typescript-eslint",
+    ],
+)
+
+exports_files(["next-app-tree.sh"])
+
+exports_files(
+    ["http1-guard-yaml.ts"],
+    visibility = ["//infra/envoy:__pkg__"],
+)
+
+exports_files(
+    [
+        "ca-certificates.ts",
+        "dpkg-status.ts",
+    ],
+    visibility = ["//services/button-worker:__pkg__"],
+)
+
+exports_files(["image-layer.sh"])
+
+# next build's preload (tools/next_app.bzl), copied to the output tree next to
+# the Next workspaces' build directories.
+js_library(
+    name = "next_build_pins",
+    srcs = ["next-build-pins.ts"],
+    visibility = ["//services:__subpackages__"],
+)
+
+exports_files(
+    [
+        "next-build.sh",
+        "next-build-inputs.sh",
+        "next-build-keys.ts",
+        "next-build-pins.ts",
+        "next_app.bzl",
+    ],
+    visibility = ["//services:__subpackages__"],
+)
+
+node_tests(
+    name = "next_build_keys_test",
+    srcs = ["next-build-keys.test.ts"],
+    data = [
+        "//services/%s:%s" % (app, target)
+        for app in ["api-edge", "portal-next"]
+        for target in ["next_build", "next_build_inputs", "next_build_keys"]
+    ],
+)
+
+# kafkajs's request queue as published (MODULE.bazel), in the output tree as
+# rules_js requires of test data.
+copy_file(
+    name = "kafkajs_published_request_queue",
+    src = "@kafkajs_2_2_4//:src/network/requestQueue/index.js",
+    out = "kafkajs-2.2.4-request-queue.js",
+)
+
+node_tests(
+    name = "kafkajs_patch_test",
+    srcs = ["kafkajs-patch.test.ts"],
+    data = [
+        ":kafkajs_published_request_queue",
+        "//services/kernel:pkg",
+    ],
+)
+
+node_tests(
+    name = "lockfiles_test",
+    srcs = ["lockfiles.test.ts"],
+    data = [
+        ":srcs",
+        "//services:lockfiles",
+    ],
+)
+
+# shellcheck (MODULE.bazel) over the repository's shell scripts.
+copy_file(
+    name = "shellcheck_bin",
+    src = "@shellcheck_darwin_aarch64//:shellcheck",
+    out = "shellcheck-bin",
+    is_executable = True,
+)
+
+js_library(
+    name = "shell_scripts",
+    srcs = glob([
+        "*.sh",
+        "load/*.sh",
+    ]),
+)
+
+node_tests(
+    name = "shellcheck_test",
+    srcs = ["shellcheck.test.ts"],
+    data = [
+        ":shell_scripts",
+        ":shellcheck_bin",
+        "//:infra_scripts",
+    ],
+    exec_compatible_with = MACOS_ARM64,
+)

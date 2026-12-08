@@ -6,7 +6,7 @@
 | Requirement | FR-5: an API serving FR-1 to FR-4 |
 | Implementation | `services/api-edge` (Chapter 2 onwards) |
 | Reference implementation | `baseline/button.pl` (Chapter 0, frozen) |
-| Status | Describes the code as of Chapter 3 |
+| Status | Describes the code as of Chapter 4 |
 
 The API is read-only, unauthenticated and small. It has five routes. Its figures are identical in every chapter (P-5); only the machinery behind them changes.
 
@@ -16,9 +16,11 @@ The API is read-only, unauthenticated and small. It has five routes. Its figures
 |---|---|---|
 | 0 | `http://127.0.0.1:8097` | `perl baseline/button.pl serve`, from files written by `build` |
 | 2 | `http://127.0.0.1:8098` | Istio ingress gateway, route prefix `/api/` → `api-edge` (Deployment) |
-| 3 onwards | `http://127.0.0.1:8098` | Istio ingress gateway, route prefix `/api/` → Knative activator → `queue-proxy` → `api-edge` (Knative Service, revision `api-edge-r3`, scales to zero) |
+| 3 onwards | `http://127.0.0.1:8098` | Istio ingress gateway, route prefix `/api/` → Knative activator → `queue-proxy` → `api-edge` (Knative Service, revision `api-edge-r3` in Chapter 3 and `api-edge-r4` from Chapter 4, scales to zero) |
 
 From Chapter 3 (S-03, serverless), `api-edge` runs as a Knative Service (`infra/k8s/45-api-edge.yaml`). The ingress sends every `/api/` request to the revision's public Service, whose endpoints are always Knative's activator (`target-burst-capacity: -1`); the activator starts a Pod if there is none (a cold start adds several seconds to that request), then proxies to the Pod's `queue-proxy` on port 8012, which forwards to `api-edge`. The ingress removes Knative's probe headers (`K-Network-Probe`, `K-Network-Hash`, `K-Kubelet-Probe`) and `User-Agent` first, so a client cannot get a Knative probe reply instead of the API's.
+
+Chapter 4 (S-05) changed how the `api-edge` image is built (by Bazel, from the same sources), not what it serves. Its revision is renamed `api-edge-r4` because Knative needs a new name when the template changes, here the image tag. Every request and response below is as in Chapter 3; Chapter 4's parity run passed all 256 cases ([PDR-004](chapters/04-build.md)).
 
 From Chapter 2, `api-edge` is a Next.js 16.5.0 app whose route handlers run with `runtime = 'edge'` (C-02). A Node front server in the same process checks method and path before Next sees the request, and buffers the response so that it is framed with `Content-Length` (see `services/api-edge/src/front.ts`). The handlers read from three internal services: `hierarchy` (merchants), `settlement` (periods and figures) and `counter` (presses).
 

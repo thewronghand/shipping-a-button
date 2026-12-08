@@ -1,0 +1,25 @@
+rules_js 3.6.1's fs patch resolves the Dirents of a recursive readdir against
+the top directory instead of each entry's parentPath, so a nested symlinked
+file (every runfile) fails with ENOENT. portal-next's staticAssets reads
+.next/static that way (next-render.test.ts).
+
+--- a/js/private/node-bootstrap/fs.cjs
++++ b/js/private/node-bootstrap/fs.cjs
+@@ -562,7 +562,7 @@
+             return v;
+         }
+         const entryName = typeof v.name === 'string' ? v.name : v.name.toString();
+-        const f = path.resolve(p, entryName);
++        const f = path.resolve(v.parentPath || p, entryName);
+         return new Promise(function handleDirentExecutor(resolve, reject) {
+             return guardedReadLink(f, handleDirentReadLinkCb);
+             function handleDirentReadLinkCb(str) {
+@@ -589,7 +589,7 @@
+     function handleDirentSync(p, v) {
+         if (v && v.isSymbolicLink) {
+             if (v.isSymbolicLink()) {
+-                const f = path.resolve(p, v.name);
++                const f = path.resolve(v.parentPath || p, v.name);
+                 if (f == guardedReadLinkSync(f)) {
+                     // There are no hops so we should hide the fact that the file is a symlink
+                     v.isSymbolicLink = () => false;

@@ -1,0 +1,138 @@
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@npm//:defs.bzl", "npm_link_all_packages")
+load("@npm//services:eslint/package_json.bzl", eslint_bin = "bin")
+load("@npm//services:typescript/package_json.bzl", typescript_bin = "bin")
+load("//tools:image.bzl", "image_layer")
+
+exports_files([
+    "package.json",
+    "pnpm-workspace.yaml",
+    "pnpm-lock.yaml",
+    "patches/kafkajs@2.2.4.patch",
+    # Bun reads the nearest tsconfig when bundling button-worker.
+    "tsconfig.json",
+])
+
+npm_link_all_packages(name = "node_modules")
+
+# Workspaces with a BUILD file, each exposing :srcs (all its sources) and
+# :node_modules.
+WORKSPACES = [
+    "api-edge",
+    "button",
+    "button-worker",
+    "counter",
+    "design-system",
+    "hierarchy",
+    "ingest",
+    "interactions",
+    "kernel",
+    "portal-next",
+    "settlement",
+]
+
+# The workspaces' root package.json. next build finds the repository root by
+# its `workspaces` field (as in Chapter 3's image, where it sat beside them).
+js_library(
+    name = "workspace_root",
+    srcs = ["package.json"],
+    visibility = ["//services:__subpackages__"],
+)
+
+# What tools/lockfiles.test.ts compares.
+js_library(
+    name = "lockfiles",
+    srcs = [
+        "bun.lock",
+        "package.json",
+        "pnpm-lock.yaml",
+        "pnpm-workspace.yaml",
+    ],
+    visibility = ["//tools:__pkg__"],
+)
+
+js_library(
+    name = "eslint_config",
+    srcs = ["eslint.config.js"],
+    visibility = ["//tools:__pkg__"],
+)
+
+# `bun run lint`: run from the repository root over services/ and tools/.
+eslint_bin.eslint_test(
+    name = "lint",
+    args = [
+        "--config",
+        "services/eslint.config.js",
+        "--max-warnings",
+        "0",
+        "services",
+        "tools",
+    ],
+    data = [
+        "eslint.config.js",
+        ":node_modules/typescript-eslint",
+        "//tools:srcs",
+    ] + ["//services/%s:srcs" % w for w in WORKSPACES],
+)
+
+# The first step of `bun run typecheck` (tsc --noEmit over services/tsconfig.json:
+# every */src and tools/). The Next apps' and the design system's own
+# projects are //services/{portal-next,api-edge,design-system}:typecheck.
+typescript_bin.tsc_test(
+    name = "typecheck",
+    args = [
+        "--noEmit",
+        "-p",
+        "services/tsconfig.json",
+    ],
+    data = [
+        "tsconfig.json",
+        ":node_modules/@types/node",
+        "//tools:srcs",
+    ] + ["//services/%s:srcs" % w for w in WORKSPACES] + ["//services/%s:node_modules" % w for w in WORKSPACES],
+)
+
+# >>> Chapter 4 (S-05): the layers every plain Node service image shares,
+# as Chapter 3's runtime stage made them.
+
+# The workspaces whose production dependencies Chapter 3's filtered
+# `bun install --production` put in the plain Node services' images.
+NODE_SERVICES = [
+    "button",
+    "counter",
+    "hierarchy",
+    "ingest",
+    "interactions",
+    "kernel",
+    "settlement",
+]
+
+# /app/services/node_modules: those dependencies hoisted (Bun's layout; one
+# version of each) and a link to each of those workspaces. kafkajs comes
+# patched by rules_js (patches/), as the postinstall patched Chapter 3's.
+image_layer(
+    name = "runtime_node_modules_layer",
+    links = {"/app/services/node_modules/@acme/" + w: "../../" + w for w in NODE_SERVICES},
+    npm = ["//services/%s:%s" % (w, "pkg" if w == "kernel" else "lib") for w in NODE_SERVICES],
+    npm_dest = "/app/services/node_modules",
+    visibility = ["//services:__subpackages__"],
+)
+
+# /app/services: every workspace's sources (Chapter 3 copied them all into
+# each image), without tests, build files and local outputs.
+image_layer(
+    name = "runtime_sources_layer",
+    files = glob(
+        ["*"],
+        exclude = [
+            ".DS_Store",
+            "BUILD.bazel",
+            "pnpm-lock.yaml",
+            "pnpm-workspace.yaml",
+        ],
+    ) + ["//services/%s:image_srcs" % w for w in WORKSPACES],
+    files_dest = "/app/services",
+    files_strip = "services/",
+    visibility = ["//services:__subpackages__"],
+)
+# <<< Chapter 4

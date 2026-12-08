@@ -75,9 +75,14 @@ pub trait GraphDriver: Send + Sync + 'static {
 /// The real Neo4j driver.
 pub struct Neo4j {
     graph: neo4rs::Graph,
+    timeout: Duration,
 }
 
-// neo4j-driver `connectionTimeout`.
+// neo4j-driver `connectionTimeout`: it fails a connection not established
+// within 10 s, so a black-holed Neo4j cannot hold an operation (and with it
+// the shutdown) past its 20 s deadline. neo4rs opens its pooled connections
+// without a timeout, so each operation is bounded by it instead; unlike
+// neo4j-driver, that also fails a query stalled on an open connection.
 const CONNECTION_TIMEOUT: Duration = Duration::from_millis(10_000);
 
 fn neo4j_error(error: impl fmt::Display) -> Error {
@@ -97,7 +102,29 @@ impl Neo4j {
             .build()
             .map_err(neo4j_error)?;
         let graph = neo4rs::Graph::connect(config).await.map_err(neo4j_error)?;
-        Ok(Self { graph })
+        Ok(Self {
+            graph,
+            timeout: CONNECTION_TIMEOUT,
+        })
+    }
+
+    async fn query(&self, query: &str, parameters: Parameters) -> Result<Vec<Record>> {
+        let mut statement = neo4rs::query(query);
+        for (key, value) in parameters {
+            statement = statement.param(key, bolt(value));
+        }
+        let mut rows = self.graph.execute(statement).await.map_err(neo4j_error)?;
+        let mut records = Vec::new();
+        while let Some(row) = rows.next().await.map_err(neo4j_error)? {
+            let values: HashMap<String, neo4rs::BoltType> = row.to().map_err(neo4j_error)?;
+            records.push(
+                values
+                    .into_iter()
+                    .map(|(key, value)| (key, cell(value)))
+                    .collect(),
+            );
+        }
+        Ok(records)
     }
 }
 
@@ -123,39 +150,20 @@ fn cell(value: neo4rs::BoltType) -> Cell {
 impl GraphDriver for Neo4j {
     /// `driver.verifyConnectivity()`: a round trip on a pooled connection.
     async fn verify_connectivity(&self) -> Result<()> {
-        match tokio::time::timeout(
-            CONNECTION_TIMEOUT,
-            self.execute_query("RETURN 1", Vec::new()),
-        )
-        .await
-        {
-            Ok(result) => result.map(|_| ()),
-            Err(_) => Err(Error::new(format!(
-                "Failed to establish connection in {}ms",
-                CONNECTION_TIMEOUT.as_millis()
-            ))),
-        }
+        self.execute_query("RETURN 1", Vec::new()).await.map(|_| ())
     }
 
     /// `driver.executeQuery(query, parameters)`: an auto-committed query,
-    /// read to the end.
+    /// read to the end, within `CONNECTION_TIMEOUT`.
     async fn execute_query(&self, query: &str, parameters: Parameters) -> Result<Vec<Record>> {
-        let mut statement = neo4rs::query(query);
-        for (key, value) in parameters {
-            statement = statement.param(key, bolt(value));
-        }
-        let mut rows = self.graph.execute(statement).await.map_err(neo4j_error)?;
-        let mut records = Vec::new();
-        while let Some(row) = rows.next().await.map_err(neo4j_error)? {
-            let values: HashMap<String, neo4rs::BoltType> = row.to().map_err(neo4j_error)?;
-            records.push(
-                values
-                    .into_iter()
-                    .map(|(key, value)| (key, cell(value)))
-                    .collect(),
-            );
-        }
-        Ok(records)
+        tokio::time::timeout(self.timeout, self.query(query, parameters))
+            .await
+            .unwrap_or_else(|_| {
+                Err(Error::new(format!(
+                    "Failed to establish connection in {}ms",
+                    self.timeout.as_millis()
+                )))
+            })
     }
 }
 
@@ -827,6 +835,28 @@ mod tests {
             }
             Ok(Vec::new())
         }
+    }
+
+    // A Neo4j that accepts the connection and never answers (black-holed
+    // after the TCP handshake) fails the operation within the timeout
+    // instead of holding it, as neo4j-driver's `connectionTimeout` does.
+    #[tokio::test]
+    async fn a_silent_neo4j_fails_within_the_connection_timeout() {
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("bolt://{}", silent.local_addr().unwrap());
+        let mut neo4j = Neo4j::connect(&url).await.unwrap();
+        assert_eq!(neo4j.timeout, CONNECTION_TIMEOUT);
+        neo4j.timeout = Duration::from_millis(300);
+        let failed = tokio::time::timeout(
+            Duration::from_secs(5),
+            neo4j.execute_query("MATCH (n:Acme) RETURN n.id AS id", Vec::new()),
+        )
+        .await
+        .expect("the operation is bounded");
+        assert_eq!(
+            failed.unwrap_err().to_string(),
+            "Failed to establish connection in 300ms"
+        );
     }
 
     // graphs.test.ts "graph initialization and a half-applied event retry

@@ -36,7 +36,7 @@ use crate::save::{Outcome, Seam, SAVE_PATH_ENV};
 const DEADLINE: Duration = Duration::from_secs(30);
 
 /// Polls the document, applying the Dioxus work it has, until `done` holds.
-async fn run_until(doc: &mut DioxusDocument, done: impl Fn() -> bool, what: &str) -> Result<(), String> {
+pub(crate) async fn run_until(doc: &mut DioxusDocument, done: impl Fn() -> bool, what: &str) -> Result<(), String> {
     let deadline = Instant::now() + DEADLINE;
     while !done() {
         let remaining = deadline
@@ -57,7 +57,7 @@ async fn run_until(doc: &mut DioxusDocument, done: impl Fn() -> bool, what: &str
 }
 
 /// Clicks the element `selector` selects at its centre, as the window does.
-fn click(doc: &mut DioxusDocument, selector: &str) -> Result<(), String> {
+pub(crate) fn click(doc: &mut DioxusDocument, selector: &str) -> Result<(), String> {
     let id = doc
         .query_selector(selector)
         .map_err(|error| format!("{selector}: {error:?}"))?
@@ -88,11 +88,25 @@ fn click(doc: &mut DioxusDocument, selector: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The app's document as the window builds it, without a window.
+pub(crate) fn document(props: AppProps) -> DioxusDocument {
+    DioxusDocument::new(
+        VirtualDom::new_with_props(App, props),
+        DocumentConfig {
+            viewport: Some(Viewport::new(1024, 768, 1.0, ColorScheme::Light)),
+            ..Default::default()
+        },
+    )
+}
+
 /// Dumps the screen at `route`, after a press when `press` is set. Exit 0
 /// when the screen loaded (and the press saved or was cancelled), 1 when it
 /// failed or did not finish in time.
 pub fn run(route: Route, press: bool) -> ExitCode {
-    if press && Seam::from_env() == Seam::Dialog {
+    // The seam is read here and nowhere else: only a headless press may
+    // stand in for the dialog.
+    let seam = if press { Seam::from_env() } else { Seam::Dialog };
+    if press && seam == Seam::Dialog {
         eprintln!("dashboard: --press needs {SAVE_PATH_ENV} (a path, or empty to cancel): a headless run has no window for the dialog");
         return ExitCode::from(2);
     }
@@ -117,14 +131,9 @@ pub fn run(route: Route, press: bool) -> ExitCode {
         api,
         probe: probe.clone(),
         follow_refresh: false,
+        seam,
     };
-    let mut doc = DioxusDocument::new(
-        VirtualDom::new_with_props(App, props),
-        DocumentConfig {
-            viewport: Some(Viewport::new(1024, 768, 1.0, ColorScheme::Light)),
-            ..Default::default()
-        },
-    );
+    let mut doc = document(props);
     doc.initial_build();
     let path = route.path();
     if let Err(error) = runtime.block_on(run_until(&mut doc, || probe.state().screen.is_some(), &path)) {

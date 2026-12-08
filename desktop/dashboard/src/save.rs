@@ -4,7 +4,9 @@
 //! the response has started would already have been counted.
 //!
 //! The test seam, the only one: `ACME_DESKTOP_SAVE_PATH` stands in for the
-//! dialog's answer.
+//! dialog's answer, in the headless `--dump-html PATH --press` mode only
+//! (main.rs reads it there and passes it to the app as a prop). The window
+//! always opens the real dialog, whatever the environment holds.
 //! - unset: the real dialog (rfd's `AsyncFileDialog`, a sheet on the window).
 //! - an absolute path: the dialog answered with that path.
 //! - empty: the dialog was cancelled.
@@ -15,6 +17,10 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 
 pub const SAVE_PATH_ENV: &str = "ACME_DESKTOP_SAVE_PATH";
+
+/// Held by the tests that set `SAVE_PATH_ENV`, which the process shares.
+#[cfg(test)]
+pub static SEAM_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// What stands in for the dialog's answer.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -147,9 +147,10 @@ impl Navigator {
 
 /// `start`: the first screen. `follow_refresh`: follow the merchant screen's
 /// meta refresh, as a browser does (the window); the headless dump leaves it
-/// unfollowed, as tools/parity.ts reads the web page.
+/// unfollowed, as tools/parity.ts reads the web page. `seam`: what answers
+/// the save dialog (save.rs); the window passes `Seam::Dialog`, the real one.
 #[component]
-pub fn App(start: Route, api: Api, probe: Probe, follow_refresh: bool) -> Element {
+pub fn App(start: Route, api: Api, probe: Probe, follow_refresh: bool, seam: Seam) -> Element {
     let route = use_signal(|| start.clone());
     let status = use_signal(|| None::<Outcome>);
     let navigator = Navigator { route, status };
@@ -175,10 +176,11 @@ pub fn App(start: Route, api: Api, probe: Probe, follow_refresh: bool) -> Elemen
     let press = move |merchant: String, period: String| {
         let api = api.clone();
         let probe = press_probe.clone();
+        let seam = seam.clone();
         let mut status = status;
         spawn(async move {
             let file_name = format!("acme-statement-{merchant}-{period}.csv");
-            let outcome = save::press(Seam::from_env().choose(file_name), || api.statement(&merchant, &period)).await;
+            let outcome = save::press(seam.choose(file_name), || api.statement(&merchant, &period)).await;
             probe.press(outcome.clone());
             status.set(Some(outcome));
         });
@@ -448,5 +450,128 @@ fn period_screen(
         }
         h2 { "Daily breakdown" }
         {data_table(&daily_columns, daily_rows, navigator)}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::headless::{click, document, run_until};
+    use crate::save::{SAVE_PATH_ENV, SEAM_ENV_LOCK};
+    use dioxus_native::DioxusDocument;
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+    use tokio::runtime::Runtime;
+    use tokio::sync::watch;
+
+    /// A response of the stand-in ingress for `path`: FR-5's JSON for one
+    /// fictional merchant with two periods, and the button's route.
+    fn answer(path: &str) -> Option<(&'static str, &'static str)> {
+        const JSON: &str = "application/json";
+        Some(match path {
+            "/api/merchants.json" => (
+                JSON,
+                r#"[{"merchant_id":"M001","merchant_name":"Test Merchant","agency_name":"Test Agency","distributor_name":"Test Distributor"}]"#,
+            ),
+            "/api/periods.json" => (JSON, r#"{"periods":["2026-07","2026-08"]}"#),
+            "/api/m/M001/2026-07/summary.json" | "/api/m/M001/2026-08/summary.json" => {
+                (JSON, r#"{"transactions":1,"amount":10000,"fee":330,"payout":9670}"#)
+            }
+            "/api/m/M001/2026-07/daily.json" | "/api/m/M001/2026-08/daily.json" => (JSON, "[]"),
+            "/api/counter.json" => (JSON, r#"{"total":0,"by_merchant":{},"counted_at":"2026-12-09T00:00:00Z"}"#),
+            "/m/M001/2026-07.csv" => ("text/csv; charset=utf-8", "a,b\n1,2\n"),
+            _ => return None,
+        })
+    }
+
+    /// The stand-in ingress on 127.0.0.1: its origin and the paths it was
+    /// asked for. A statement is answered only once `open` holds true.
+    async fn ingress(open: watch::Receiver<bool>) -> (String, Arc<Mutex<Vec<String>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else { return };
+                let log = log.clone();
+                let mut open = open.clone();
+                tokio::spawn(async move {
+                    let mut head = Vec::new();
+                    let mut buffer = [0u8; 1024];
+                    while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                        match socket.read(&mut buffer).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(read) => head.extend_from_slice(&buffer[..read]),
+                        }
+                    }
+                    let head = String::from_utf8_lossy(&head).into_owned();
+                    let path = head.split(' ').nth(1).unwrap_or_default().to_owned();
+                    log.lock().unwrap().push(path.clone());
+                    if path.ends_with(".csv") {
+                        let _ = open.wait_for(|open| *open).await;
+                    }
+                    let response = match answer(&path) {
+                        Some((kind, body)) => format!(
+                            "HTTP/1.1 200 OK\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                            body.len()
+                        ),
+                        None => "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_owned(),
+                    };
+                    let _ = socket.write_all(response.as_bytes()).await;
+                    let _ = socket.shutdown().await;
+                });
+            }
+        });
+        (origin, seen)
+    }
+
+    fn scratch_dir(name: &str) -> PathBuf {
+        let base = std::env::var_os("TEST_TMPDIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+        let directory = base.join(format!("acme-app-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        directory
+    }
+
+    /// M001's 2026-07 screen, loaded and laid out, with `seam` as its prop.
+    fn period_screen(runtime: &Runtime, origin: &str, probe: &Probe, seam: Seam) -> DioxusDocument {
+        let mut doc = document(AppProps {
+            start: Route::parse("/m/M001/2026-07.html").unwrap(),
+            api: Api::new(origin).unwrap(),
+            probe: probe.clone(),
+            follow_refresh: false,
+            seam,
+        });
+        doc.initial_build();
+        runtime
+            .block_on(run_until(&mut doc, || probe.state().screen.is_some(), "screen"))
+            .unwrap();
+        assert_eq!(probe.state().screen, Some(Ok(())));
+        doc.resolve(0.0);
+        doc
+    }
+
+    #[test]
+    fn a_press_answers_with_the_seam_prop_not_the_environment() {
+        let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        let _entered = runtime.enter();
+        let (_open, gate) = watch::channel(true);
+        let (origin, seen) = runtime.block_on(ingress(gate));
+        let leftover = scratch_dir("seam").join("leftover.csv");
+        // The window's case: a path left in the environment, the prop says
+        // the dialog was cancelled. The prop decides.
+        let _env = SEAM_ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        std::env::set_var(SAVE_PATH_ENV, &leftover);
+        let probe = Probe::default();
+        let mut doc = period_screen(&runtime, &origin, &probe, Seam::Cancel);
+        click(&mut doc, "a.button").unwrap();
+        let pressed = runtime.block_on(run_until(&mut doc, || probe.state().press.is_some(), "press"));
+        std::env::remove_var(SAVE_PATH_ENV);
+        pressed.unwrap();
+        assert_eq!(probe.state().press, Some(Outcome::Cancelled));
+        assert!(!leftover.exists());
+        assert!(!seen.lock().unwrap().iter().any(|path| path.ends_with(".csv")), "{seen:?}");
     }
 }

@@ -655,7 +655,7 @@
           "FILE:@@//rust/button-worker/wasm-bindgen-cli/Cargo.toml 4c84bbbaa3be113bda671e4c48d88017e15b2ff3f9bc16109f3d76d3fc672d91",
           "FILE:@@//desktop/Cargo.lock 1c6152ef89a66c1be6c237b6151740bc5a8491ea5a7557ae3acf8c895fa86892",
           "FILE:@@//desktop/Cargo.toml 607b642371586dc83cdf94fbd3a685419efb8c2885cc8bf5668106d241c2d775",
-          "FILE:@@//desktop/dashboard/Cargo.toml cb2ed618dbfa900c273eb63a7080b548f5a0b018ca0499eb8556fb9f6d1048e8"
+          "FILE:@@//desktop/dashboard/Cargo.toml ce84cf1be7547822d62b9510d779282a13050a52c95aea5f1deaff5178629e69"
         ],
         "generatedRepoSpecs": {
           "crates": {

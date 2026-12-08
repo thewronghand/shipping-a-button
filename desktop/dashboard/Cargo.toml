@@ -19,9 +19,17 @@ dioxus = { version = "=0.7.10", default-features = false, features = ["macro", "
 # parsed documents this app does not use, and accesskit, the clipboard and
 # SVG are not used either. `hot-reload` stays on only because 0.7.10 does not
 # compile without it: config.rs calls dioxus_cli_config::app_title()
-# unconditionally, and that dependency comes with `hot-reload` alone. It
-# brings dioxus-devtools, which connects to a dev server only when
-# DIOXUS_DEVSERVER_IP is set, and only in builds with debug assertions.
+# unconditionally, and that dependency comes with `hot-reload` alone.
+# What it leaves in the binary depends on debug assertions, which Bazel's
+# default compilation mode (fastbuild) keeps on: there the app links
+# dioxus-devtools and its WebSocket client and, at launch, connects to a
+# Dioxus dev server if DIOXUS_DEVSERVER_IP/DIOXUS_DEVSERVER_PORT name one, and
+# dioxus_cli_config reads DIOXUS_* settings from the environment. With
+# `-c opt` (no debug assertions) all of it is compiled out: `strings` finds
+# DIOXUS_DEVSERVER_IP, DIOXUS_DEVSERVER_PORT, DIOXUS_APP_TITLE,
+# dioxus_devtools and tungstenite in the fastbuild binary and none of them in
+# the opt one (Chapter 5 T7). So the app is built for use with `-c opt`
+# (BUILD.bazel); the tests and tools/desktop-check.ts use the default build.
 dioxus-native = { version = "=0.7.10", default-features = false, features = ["system-fonts", "hot-reload"] }
 # The headless dump (headless.rs, html.rs): dioxus-native's own versions.
 blitz-dom = { version = "=0.2.4", default-features = false }

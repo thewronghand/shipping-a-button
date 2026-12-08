@@ -11,7 +11,10 @@ STYLES = [
 ]
 
 # The desktop client (D6), for the build host only: macOS on arm64.
-# `bazel run //desktop/dashboard -- /m/M001/2026-07.html` opens a window.
+# `bazel run -c opt //desktop/dashboard -- /m/M001/2026-07.html` opens a
+# window. Build it for use with `-c opt`: the default fastbuild keeps debug
+# assertions on, and with them the dev-server client the forced `hot-reload`
+# feature brings (Cargo.toml).
 rust_binary(
     name = "dashboard",
     srcs = glob(["src/**/*.rs"]),

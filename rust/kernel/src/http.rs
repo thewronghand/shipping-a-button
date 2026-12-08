@@ -1,0 +1,1146 @@
+//! Port of `services/kernel/src/http.ts` and `errors.ts` on hyper 1. The
+//! services keep Node's `http` behaviour; each place it is matched (or where
+//! hyper differs) carries a "Node:" comment.
+
+use std::future::Future;
+use std::net::SocketAddr;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use bytes::Bytes;
+use http_body_util::{BodyExt, Empty, Full};
+use hyper::body::Incoming;
+use hyper::header::{HeaderName, HeaderValue, CONNECTION, CONTENT_LENGTH, CONTENT_TYPE};
+use hyper::{Method, StatusCode};
+use hyper_util::client::legacy::connect::HttpConnector;
+use hyper_util::client::legacy::Client;
+use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use serde_json::{Map, Value};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{oneshot, watch};
+use tokio::task::JoinHandle;
+use tokio::time::Instant;
+
+use crate::error::{Error, Result};
+use crate::json::{parse_json_as, stringify};
+use crate::time::iso_timestamp_now;
+use crate::validation::object;
+
+pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
+
+/// `errorBody(status)`: the only body a public error carries.
+pub fn error_body(status: u16) -> &'static str {
+    match status {
+        400 => "bad request",
+        404 => "not found",
+        405 => "GET only",
+        408 => "request timeout",
+        413 => "request too large",
+        500 => "internal error",
+        502 => "bad gateway",
+        503 => "unavailable",
+        _ => "request failed",
+    }
+}
+
+/// `upstreamStatus(status)`: as Chapter 1's kernel `upstream()` mapped them.
+pub fn upstream_status(status: u16) -> u16 {
+    match status {
+        404 => 404,
+        503 => 503,
+        _ => 502,
+    }
+}
+
+/// `utcTimestamp()`: `YYYY-MM-DD HH:MM:SS UTC`.
+pub fn utc_timestamp() -> String {
+    let iso = iso_timestamp_now();
+    format!("{} UTC", iso[..19].replacen('T', " ", 1))
+}
+
+const APPLICATION_MAX_HEADER_SIZE: usize = 32_768;
+const APPLICATION_TIMEOUT: Duration = Duration::from_millis(5_000);
+// Node's defaults for the probe server: `maxHeaderSize` 16 KiB and a 60 s
+// `headersTimeout`.
+const PROBE_MAX_HEADER_SIZE: usize = 16_384;
+const PROBE_HEADERS_TIMEOUT: Duration = Duration::from_millis(60_000);
+const BODY_LIMIT: usize = 4_096;
+const UPSTREAM_TIMEOUT: Duration = Duration::from_millis(10_000);
+
+/// An incoming request (`IncomingMessage`).
+pub struct Request {
+    parts: hyper::http::request::Parts,
+    body: Option<Incoming>,
+    // Node `requestTimeout`: the whole request, body included, within 5 s.
+    deadline: Instant,
+}
+
+impl Request {
+    pub fn method(&self) -> &Method {
+        &self.parts.method
+    }
+
+    pub fn headers(&self) -> &hyper::HeaderMap {
+        &self.parts.headers
+    }
+
+    /// `requestPath(request)`: the request target up to its first `?`.
+    /// Node's `request.url` is the raw target; hyper's `Uri` prints the
+    /// same text for the origin-form targets clients send.
+    pub fn path(&self) -> String {
+        let target = self.parts.uri.to_string();
+        target.split('?').next().unwrap_or_default().to_owned()
+    }
+
+    /// `readJson(request)`: at most 4096 body bytes, then `JSON.parse` of
+    /// their UTF-8 text, which must be an object.
+    pub async fn read_json(&mut self) -> Result<Map<String, Value>> {
+        let mut body = self
+            .body
+            .take()
+            .ok_or_else(|| Error::new("Request body already read"))?;
+        let mut bytes = Vec::new();
+        loop {
+            let frame = match tokio::time::timeout_at(self.deadline, body.frame()).await {
+                // Node answered a request that outlived `requestTimeout` with 408.
+                Err(_) => return Err(Error::http(408, "request timeout")),
+                Ok(None) => break,
+                Ok(Some(frame)) => frame.map_err(|_| Error::http(400, "invalid JSON object"))?,
+            };
+            if let Ok(data) = frame.into_data() {
+                if bytes.len() + data.len() > BODY_LIMIT {
+                    return Err(Error::http(413, "beacon too large"));
+                }
+                bytes.extend_from_slice(&data);
+            }
+        }
+        // Buffer.toString("utf8") replaces invalid sequences.
+        let parsed: Value = serde_json::from_str(&String::from_utf8_lossy(&bytes))
+            .map_err(|_| Error::http(400, "invalid JSON object"))?;
+        object(&parsed)
+            .cloned()
+            .map_err(|_| Error::http(400, "invalid JSON object"))
+    }
+}
+
+type Reply = hyper::Response<Full<Bytes>>;
+
+struct ResponseState {
+    sender: Mutex<Option<oneshot::Sender<Reply>>>,
+    finished: watch::Receiver<Option<bool>>,
+}
+
+/// The response of one request (`ServerResponse`). Cloning shares it.
+#[derive(Clone)]
+pub struct Response {
+    state: Arc<ResponseState>,
+}
+
+fn reply(status: u16, body: Bytes, content_type: &str, extra: &[(&str, &str)]) -> Result<Reply> {
+    let mut response = hyper::Response::new(Full::new(body.clone()));
+    *response.status_mut() =
+        StatusCode::from_u16(status).map_err(|error| Error::new(error.to_string()))?;
+    let headers = response.headers_mut();
+    let value =
+        |text: &str| HeaderValue::from_str(text).map_err(|error| Error::new(error.to_string()));
+    // Node writes headers in the order given, then Date; hyper appends Date
+    // last too and, with title-case headers on, spells names as Node did.
+    headers.insert(CONTENT_TYPE, value(content_type)?);
+    // Node: an explicit Content-Length (hyper drops it on 204, Node sent it).
+    headers.insert(CONTENT_LENGTH, HeaderValue::from(body.len()));
+    headers.insert(CONNECTION, HeaderValue::from_static("close"));
+    for (name, text) in extra {
+        let name = HeaderName::from_bytes(name.as_bytes())
+            .map_err(|error| Error::new(error.to_string()))?;
+        headers.insert(name, value(text)?);
+    }
+    Ok(response)
+}
+
+impl Response {
+    /// Whether the response head has been handed over (`headersSent`).
+    pub fn headers_sent(&self) -> bool {
+        lock(&self.state.sender).is_none()
+    }
+
+    /// `writeResponse(response, status, body, contentType, extra)`: true once
+    /// every byte went to the OS (Node's `finish`), false if the connection
+    /// failed first or a response was already written.
+    pub async fn write(
+        &self,
+        status: u16,
+        body: impl Into<Bytes>,
+        content_type: &str,
+        extra: &[(&str, &str)],
+    ) -> bool {
+        let Some(sender) = lock(&self.state.sender).take() else {
+            return false;
+        };
+        let Ok(response) = reply(status, body.into(), content_type, extra) else {
+            return false;
+        };
+        if sender.send(response).is_err() {
+            return false;
+        }
+        let mut finished = self.state.finished.clone();
+        let written = finished
+            .wait_for(Option::is_some)
+            .await
+            .map(|done| done.unwrap_or(false));
+        written.unwrap_or(false)
+    }
+}
+
+/// `json(response, value, status)`.
+pub async fn json<T: Serialize + ?Sized>(response: &Response, value: &T, status: u16) -> bool {
+    response
+        .write(
+            status,
+            stringify(value) + "\n",
+            "application/json; charset=utf-8",
+            &[],
+        )
+        .await
+}
+
+/// `requireGet(request)`. Node does not treat HEAD as GET, so neither does this.
+pub fn require_get(request: &Request) -> Result<()> {
+    if request.method() != Method::GET {
+        return Err(Error::http(405, "GET only"));
+    }
+    Ok(())
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+pub type Handler = Arc<dyn Fn(Request, Response) -> BoxFuture<Result<()>> + Send + Sync>;
+pub type Ready = Arc<dyn Fn() -> BoxFuture<bool> + Send + Sync>;
+pub type CheckMethod = Arc<dyn Fn(&Request) -> Result<()> + Send + Sync>;
+
+pub fn handler<F, Fut>(function: F) -> Handler
+where
+    F: Fn(Request, Response) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result<()>> + Send + 'static,
+{
+    Arc::new(move |request, response| Box::pin(function(request, response)))
+}
+
+/// A synchronous readiness check (`() => boolean`).
+pub fn ready_now<F: Fn() -> bool + Send + Sync + 'static>(check: F) -> Ready {
+    let check = Arc::new(check);
+    Arc::new(move || {
+        let check = Arc::clone(&check);
+        Box::pin(async move { check() })
+    })
+}
+
+pub fn require_get_method() -> CheckMethod {
+    Arc::new(require_get)
+}
+
+/// `cachedReadiness(check, ttlMs)`: concurrent callers share one check, and
+/// a result lasts `ttl`; a failed check counts as not ready.
+pub fn cached_readiness<F, Fut>(check: F, ttl: Duration) -> Ready
+where
+    F: Fn() -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result<bool>> + Send + 'static,
+{
+    let check = Arc::new(check);
+    let cache = Arc::new(tokio::sync::Mutex::new((None::<Instant>, false)));
+    Arc::new(move || {
+        let (check, cache) = (Arc::clone(&check), Arc::clone(&cache));
+        Box::pin(async move {
+            // Waiting on the lock is waiting on the pending check.
+            let mut cache = cache.lock().await;
+            if cache.0.is_some_and(|expires| Instant::now() < expires) {
+                return cache.1;
+            }
+            let ok = check().await.unwrap_or(false);
+            *cache = (Some(Instant::now() + ttl), ok);
+            ok
+        })
+    })
+}
+
+/// A count of running tasks that can be awaited to reach zero.
+#[derive(Clone)]
+struct Tracker {
+    count: Arc<watch::Sender<usize>>,
+}
+
+struct Tracked {
+    count: Arc<watch::Sender<usize>>,
+}
+
+impl Drop for Tracked {
+    fn drop(&mut self) {
+        self.count.send_modify(|count| *count -= 1);
+    }
+}
+
+impl Tracker {
+    fn new() -> Self {
+        Self {
+            count: Arc::new(watch::channel(0).0),
+        }
+    }
+
+    fn enter(&self) -> Tracked {
+        self.count.send_modify(|count| *count += 1);
+        Tracked {
+            count: Arc::clone(&self.count),
+        }
+    }
+
+    async fn idle(&self) {
+        let _ = self.count.subscribe().wait_for(|count| *count == 0).await;
+    }
+}
+
+struct Application {
+    handler: Handler,
+    ready: Ready,
+    check_method: CheckMethod,
+    handlers: Tracker,
+}
+
+impl Application {
+    async fn run(&self, request: Request, response: Response) {
+        let result = async {
+            (self.check_method)(&request)?;
+            let path = request.path();
+            if path == "/healthz" || path == "/readyz" {
+                require_get(&request)?;
+                return Err(Error::http(404, "not found"));
+            }
+            if !(self.ready)().await {
+                return Err(Error::http(503, "replaying or unavailable"));
+            }
+            (self.handler)(request, response.clone()).await
+        }
+        .await;
+        if let Err(error) = result {
+            let status = error.status().unwrap_or(500);
+            // Details go to the log; the body is generic.
+            println!("{error}");
+            if !response.headers_sent() {
+                response
+                    .write(
+                        status,
+                        format!("{}\n", error_body(status)),
+                        "text/plain",
+                        &[],
+                    )
+                    .await;
+            }
+        }
+    }
+}
+
+/// Node `maxHeaderSize`: the request line and header lines together. Node
+/// answered a larger head with a bare 431 and closed; so does this (hyper
+/// adds Content-Length: 0 and Date).
+fn oversized(parts: &hyper::http::request::Parts, limit: usize) -> Option<Result<Reply>> {
+    let line =
+        parts.method.as_str().len() + 1 + parts.uri.to_string().len() + " HTTP/1.1\r\n".len();
+    let headers: usize = parts
+        .headers
+        .iter()
+        .map(|(name, value)| name.as_str().len() + 2 + value.len() + 2)
+        .sum();
+    (line + headers + 2 > limit).then(|| {
+        let mut response = hyper::Response::new(Full::new(Bytes::new()));
+        *response.status_mut() = StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE;
+        response
+            .headers_mut()
+            .insert(CONNECTION, HeaderValue::from_static("close"));
+        Ok(response)
+    })
+}
+
+fn builder(
+    max_header_size: usize,
+    headers_timeout: Duration,
+) -> hyper::server::conn::http1::Builder {
+    let mut builder = hyper::server::conn::http1::Builder::new();
+    builder
+        // Node: every response says `Connection: close`, and only a
+        // connection's first request may act (a pipeline after it is not
+        // dispatched; Node dispatched it but the kernel ignored it).
+        .keep_alive(false)
+        .title_case_headers(true)
+        // A backstop only: hyper's head buffer may grow past this in one
+        // read, so `oversized` applies Node's `maxHeaderSize` exactly.
+        .max_buf_size(max_header_size)
+        // Node's `maxHeadersCount` (2000); Node dropped headers beyond it,
+        // hyper refuses the request.
+        .max_headers(2_000)
+        // Node `headersTimeout`. Node then wrote a bare 408 before closing;
+        // hyper closes without one.
+        .header_read_timeout(headers_timeout)
+        .timer(TokioTimer::new());
+    builder
+}
+
+/// The two listening servers of `httpServers(handler, ready, checkMethod)`.
+pub struct HttpServers {
+    pub application: SocketAddr,
+    pub probes: SocketAddr,
+    closing: watch::Sender<bool>,
+    connections: Tracker,
+    handlers: Tracker,
+    accepting: Vec<JoinHandle<()>>,
+}
+
+async fn serve_connection<S>(
+    stream: TcpStream,
+    builder: hyper::server::conn::http1::Builder,
+    service: S,
+    mut closing: watch::Receiver<bool>,
+) -> bool
+where
+    S: hyper::service::Service<hyper::Request<Incoming>, Response = Reply> + Send,
+    S::Future: Send + 'static,
+    S::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    let connection = builder.serve_connection(TokioIo::new(stream), service);
+    tokio::pin!(connection);
+    tokio::select! {
+        result = connection.as_mut() => return result.is_ok(),
+        _ = closing.wait_for(|closing| *closing) => {}
+    }
+    // Node `server.close()`: idle connections end now, a request in
+    // progress finishes.
+    connection.as_mut().graceful_shutdown();
+    connection.await.is_ok()
+}
+
+impl HttpServers {
+    pub async fn bind(
+        application: SocketAddr,
+        probes: SocketAddr,
+        handler: Handler,
+        ready: Ready,
+        check_method: CheckMethod,
+    ) -> Result<Self> {
+        let io = |error: std::io::Error| Error::new(error.to_string());
+        let (application_listener, probe_listener) = (
+            TcpListener::bind(application).await.map_err(io)?,
+            TcpListener::bind(probes).await.map_err(io)?,
+        );
+        let (closing, _) = watch::channel(false);
+        let (connections, handlers) = (Tracker::new(), Tracker::new());
+        let app = Arc::new(Application {
+            handler,
+            ready: Arc::clone(&ready),
+            check_method,
+            handlers: handlers.clone(),
+        });
+        let mut servers = Self {
+            application: application_listener.local_addr().map_err(io)?,
+            probes: probe_listener.local_addr().map_err(io)?,
+            closing,
+            connections,
+            handlers,
+            accepting: Vec::new(),
+        };
+        let accept = servers.accept(application_listener, move |stream, closing| {
+            let app = Arc::clone(&app);
+            async move {
+                let (finished, finished_receiver) = watch::channel(None);
+                let service =
+                    hyper::service::service_fn(move |request: hyper::Request<Incoming>| {
+                        let (parts, body) = request.into_parts();
+                        let refused = oversized(&parts, APPLICATION_MAX_HEADER_SIZE);
+                        let receiver = refused.is_none().then(|| {
+                            let (sender, receiver) = oneshot::channel();
+                            let response = Response {
+                                state: Arc::new(ResponseState {
+                                    sender: Mutex::new(Some(sender)),
+                                    finished: finished_receiver.clone(),
+                                }),
+                            };
+                            let request = Request {
+                                parts,
+                                body: Some(body),
+                                deadline: Instant::now() + APPLICATION_TIMEOUT,
+                            };
+                            let (app, tracked) = (Arc::clone(&app), app.handlers.enter());
+                            tokio::spawn(async move {
+                                let _tracked = tracked;
+                                app.run(request, response).await;
+                            });
+                            receiver
+                        });
+                        async move {
+                            match (refused, receiver) {
+                                (Some(refused), _) => refused,
+                                (None, Some(receiver)) => receiver
+                                    .await
+                                    .map_err(|_| Error::new("Handler finished without a response")),
+                                (None, None) => Err(Error::new("unreachable")),
+                            }
+                        }
+                    });
+                let written = serve_connection(
+                    stream,
+                    builder(APPLICATION_MAX_HEADER_SIZE, APPLICATION_TIMEOUT),
+                    service,
+                    closing,
+                )
+                .await;
+                finished.send_replace(Some(written));
+            }
+        });
+        servers.accepting.push(accept);
+        let accept = servers.accept(probe_listener, move |stream, closing| {
+            let ready = Arc::clone(&ready);
+            async move {
+                let service =
+                    hyper::service::service_fn(move |request: hyper::Request<Incoming>| {
+                        let ready = Arc::clone(&ready);
+                        async move {
+                            let parts = request.into_parts().0;
+                            if let Some(refused) = oversized(&parts, PROBE_MAX_HEADER_SIZE) {
+                                return refused;
+                            }
+                            // Node's probe handler looked at the method first.
+                            if parts.method != Method::GET {
+                                return reply(
+                                    405,
+                                    Bytes::from_static(b"GET only\n"),
+                                    "text/plain",
+                                    &[],
+                                );
+                            }
+                            let path = Request {
+                                parts,
+                                body: None,
+                                deadline: Instant::now(),
+                            }
+                            .path();
+                            reply_probe(&path, ready).await
+                        }
+                    });
+                serve_connection(
+                    stream,
+                    builder(PROBE_MAX_HEADER_SIZE, PROBE_HEADERS_TIMEOUT),
+                    service,
+                    closing,
+                )
+                .await;
+            }
+        });
+        servers.accepting.push(accept);
+        Ok(servers)
+    }
+
+    fn accept<F, Fut>(&self, listener: TcpListener, connection: F) -> JoinHandle<()>
+    where
+        F: Fn(TcpStream, watch::Receiver<bool>) -> Fut + Send + 'static,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
+        let (mut closing, connections) = (self.closing.subscribe(), self.connections.clone());
+        tokio::spawn(async move {
+            loop {
+                let stream = tokio::select! {
+                    _ = closing.wait_for(|closing| *closing) => return,
+                    accepted = listener.accept() => match accepted {
+                        Ok((stream, _)) => stream,
+                        Err(error) => { println!("accept failed {error}"); continue; }
+                    },
+                };
+                let tracked = connections.enter();
+                let work = connection(stream, closing.clone());
+                tokio::spawn(async move {
+                    let _tracked = tracked;
+                    work.await;
+                });
+            }
+        })
+    }
+
+    /// `server.close()` on both servers: stop listening and wait for every
+    /// connection to end.
+    pub async fn close(&mut self) {
+        self.closing.send_replace(true);
+        for accepting in self.accepting.drain(..) {
+            let _ = accepting.await;
+        }
+        self.connections.idle().await;
+    }
+
+    /// `drain()`: wait for every admitted handler, including work it does
+    /// after answering.
+    pub async fn drain(&self) {
+        self.handlers.idle().await;
+    }
+}
+
+async fn reply_probe(path: &str, ready: Ready) -> Result<Reply> {
+    let (status, body) = if path != "/healthz" && path != "/readyz" {
+        (404, "not found\n")
+    } else if path == "/healthz" || ready().await {
+        (200, "ok\n")
+    } else {
+        (503, "unavailable\n")
+    };
+    reply(
+        status,
+        Bytes::from_static(body.as_bytes()),
+        "text/plain",
+        &[],
+    )
+}
+
+/// The shutdown sequence of `serve()`: cancel publications, close both
+/// servers, drain handlers, then clean up.
+pub async fn shutdown<C: Future<Output = ()>>(
+    servers: &mut HttpServers,
+    begin_shutdown: impl FnOnce(),
+    cleanup: C,
+) {
+    begin_shutdown();
+    servers.close().await;
+    servers.drain().await;
+    cleanup.await;
+}
+
+fn port(name: &str, default: u16) -> Result<u16> {
+    match std::env::var(name) {
+        Err(_) => Ok(default),
+        Ok(text) => text
+            .parse()
+            .map_err(|_| Error::new(format!("Invalid {name}: {text}"))),
+    }
+}
+
+/// `serve(handler, ready, cleanup, checkMethod, beginShutdown)`: listen on
+/// `PORT` (8080) and `PROBE_PORT` (8081); on SIGINT or SIGTERM shut down
+/// within 20 s and exit 0, or exit 1.
+pub async fn serve<C>(
+    handler: Handler,
+    ready: Ready,
+    cleanup: C,
+    check_method: CheckMethod,
+    begin_shutdown: impl FnOnce(),
+) -> !
+where
+    C: Future<Output = ()>,
+{
+    let bound = async {
+        let application = SocketAddr::from(([0, 0, 0, 0], port("PORT", 8080)?));
+        let probes = SocketAddr::from(([0, 0, 0, 0], port("PROBE_PORT", 8081)?));
+        HttpServers::bind(application, probes, handler, ready, check_method).await
+    }
+    .await;
+    let mut servers = match bound {
+        Ok(servers) => servers,
+        Err(error) => {
+            println!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let signalled = async {
+        use tokio::signal::unix::{signal, SignalKind};
+        let (mut interrupt, mut terminate) = (
+            signal(SignalKind::interrupt())?,
+            signal(SignalKind::terminate())?,
+        );
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
+        }
+        Ok::<(), std::io::Error>(())
+    }
+    .await;
+    if let Err(error) = signalled {
+        println!("{error}");
+        std::process::exit(1);
+    }
+    match tokio::time::timeout(
+        Duration::from_millis(20_000),
+        shutdown(&mut servers, begin_shutdown, cleanup),
+    )
+    .await
+    {
+        Ok(()) => std::process::exit(0),
+        Err(_) => std::process::exit(1),
+    }
+}
+
+fn client() -> &'static Client<HttpConnector, Empty<Bytes>> {
+    static CLIENT: OnceLock<Client<HttpConnector, Empty<Bytes>>> = OnceLock::new();
+    CLIENT.get_or_init(|| Client::builder(TokioExecutor::new()).build_http())
+}
+
+// `response.text()`: UTF-8 with replacement, a leading BOM removed.
+fn text(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned()
+}
+
+/// `upstream(base, path)`: a GET within 10 s, body included. A failed
+/// connection is 502; a non-2xx answer maps through `upstreamStatus` with
+/// the answer's trimmed text in the (logged) message.
+pub async fn upstream(base: &str, path: &str) -> Result<Bytes> {
+    let deadline = Instant::now() + UPSTREAM_TIMEOUT;
+    let unavailable = || Error::http(502, format!("Unavailable upstream: {base}"));
+    let uri: hyper::Uri = format!("{base}{path}").parse().map_err(|_| unavailable())?;
+    // Node's fetch followed redirects; the internal services never send one.
+    let response = match tokio::time::timeout_at(deadline, client().get(uri)).await {
+        Ok(Ok(response)) => response,
+        _ => return Err(unavailable()),
+    };
+    let status = response.status().as_u16();
+    let body = match tokio::time::timeout_at(deadline, response.into_body().collect()).await {
+        Err(_) => return Err(Error::new("The operation was aborted due to timeout")),
+        Ok(Err(error)) => return Err(Error::new(error.to_string())),
+        Ok(Ok(collected)) => collected.to_bytes(),
+    };
+    if !(200..=299).contains(&status) {
+        // String.prototype.trim also removes U+FEFF.
+        let detail = text(&body);
+        let detail = detail.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+        return Err(Error::http(
+            upstream_status(status),
+            format!("Upstream {status}: {detail}"),
+        ));
+    }
+    Ok(body)
+}
+
+/// `getJson(base, path)`: `parseJson` of the upstream text.
+pub async fn get_json<T: DeserializeOwned>(base: &str, path: &str) -> Result<T> {
+    parse_json_as(&text(&upstream(base, path).await?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use crate::events::{topics, ButtonPressed, Event};
+    use crate::kafka::{EventPublications, EventSender, Log};
+
+    const ANY: &str = "127.0.0.1:0";
+
+    async fn servers(handler: Handler, ready: Ready) -> HttpServers {
+        HttpServers::bind(
+            ANY.parse().unwrap(),
+            ANY.parse().unwrap(),
+            handler,
+            ready,
+            require_get_method(),
+        )
+        .await
+        .unwrap()
+    }
+
+    // A raw HTTP/1.1 exchange: the request bytes, then everything until the
+    // server closes (a reset after a refused oversized head included).
+    async fn exchange(address: SocketAddr, request: &str) -> String {
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        let _ = stream.write_all(request.as_bytes()).await;
+        let mut reply = Vec::new();
+        let _ = tokio::time::timeout(Duration::from_secs(2), stream.read_to_end(&mut reply))
+            .await
+            .expect("connection closes");
+        String::from_utf8(reply).unwrap()
+    }
+
+    async fn status(address: SocketAddr, method: &str, path: &str) -> u16 {
+        let reply = exchange(
+            address,
+            &format!("{method} {path} HTTP/1.1\r\nHost: test\r\n\r\n"),
+        )
+        .await;
+        reply[9..12].parse().unwrap()
+    }
+
+    fn body(reply: &str) -> &str {
+        reply
+            .split_once("\r\n\r\n")
+            .map(|(_, body)| body)
+            .unwrap_or_default()
+    }
+
+    fn answering(body: &'static str) -> Handler {
+        handler(move |_request, response| async move {
+            response.write(200, body, "text/plain", &[]).await;
+            Ok(())
+        })
+    }
+
+    // http.test.ts "health probes use a separate port and never become public
+    // routes, including during replay".
+    #[tokio::test]
+    async fn health_probes_use_a_separate_port() {
+        let ready = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&ready);
+        let mut servers = servers(
+            answering("data"),
+            ready_now(move || flag.load(Ordering::SeqCst)),
+        )
+        .await;
+        for path in ["/healthz", "/readyz"] {
+            assert_eq!(status(servers.application, "GET", path).await, 404);
+        }
+        assert_eq!(status(servers.probes, "GET", "/healthz").await, 200);
+        assert_eq!(status(servers.probes, "GET", "/readyz").await, 503);
+        ready.store(true, Ordering::SeqCst);
+        assert_eq!(status(servers.probes, "GET", "/readyz").await, 200);
+        assert_eq!(
+            status(servers.probes, "GET", "/internal/counter").await,
+            404
+        );
+        assert_eq!(status(servers.probes, "POST", "/healthz").await, 405);
+        servers.close().await;
+    }
+
+    // http.test.ts "cached readiness coalesces concurrent checks and retains a
+    // short result".
+    #[tokio::test]
+    async fn cached_readiness_coalesces_concurrent_checks() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&calls);
+        let check = cached_readiness(
+            move || {
+                let counted = Arc::clone(&counted);
+                async move {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    Ok(true)
+                }
+            },
+            Duration::from_millis(2_000),
+        );
+        let (a, b, c) = tokio::join!(check(), check(), check());
+        assert_eq!((a, b, c), (true, true, true));
+        assert!(check().await);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    // http.test.ts "unready application routes reject non-GET before
+    // consulting readiness".
+    #[tokio::test]
+    async fn unready_routes_reject_non_get_before_readiness() {
+        let checks = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&checks);
+        let mut servers = servers(
+            answering("data"),
+            ready_now(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                false
+            }),
+        )
+        .await;
+        for path in [
+            "/m/M001/2026-07.csv",
+            "/unknown",
+            "/healthz",
+            "/i/button-hovered",
+            "/i/unknown",
+        ] {
+            for method in ["POST", "HEAD", "PUT", "DELETE", "OPTIONS"] {
+                assert_eq!(
+                    status(servers.application, method, path).await,
+                    405,
+                    "{method} {path}"
+                );
+            }
+        }
+        assert_eq!(checks.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            status(servers.application, "GET", "/m/M001/2026-07.csv").await,
+            503
+        );
+        assert_eq!(checks.load(Ordering::SeqCst), 1);
+        servers.close().await;
+    }
+
+    // http.test.ts "upstream 503 stays 503 and carries its plain-text error body".
+    #[tokio::test]
+    async fn upstream_503_stays_503() {
+        let mut servers = servers(
+            handler(|_request, response| async move {
+                response
+                    .write(503, "no healthy upstream", "text/plain", &[])
+                    .await;
+                Ok(())
+            }),
+            ready_now(|| true),
+        )
+        .await;
+        let error = upstream(&format!("http://{}", servers.application), "/")
+            .await
+            .unwrap_err();
+        assert_eq!(error.status(), Some(503));
+        assert!(error.message().contains("no healthy upstream"), "{error}");
+        let unavailable = upstream("http://127.0.0.1:1", "/").await.unwrap_err();
+        assert_eq!(
+            (unavailable.status(), unavailable.message()),
+            (Some(502), "Unavailable upstream: http://127.0.0.1:1")
+        );
+        servers.close().await;
+    }
+
+    // http.test.ts "public errors use generic bodies while preserving internal
+    // details in logs" (the log is stdout; the bodies are checked here).
+    #[tokio::test]
+    async fn public_errors_use_generic_bodies() {
+        let errors = Arc::new(Mutex::new(vec![
+            Error::new("Graph disagreement: private projection JSON"),
+            Error::http(
+                502,
+                "Unavailable upstream: http://settlement.acme.svc.cluster.local:8080",
+            ),
+            Error::http(404, "Upstream 404: private graph contents"),
+        ]));
+        let mut servers = servers(
+            handler(move |_request, _response| {
+                let error = lock(&errors).pop().unwrap();
+                async move { Err(error) }
+            }),
+            ready_now(|| true),
+        )
+        .await;
+        for (expected, text) in [
+            (404, "not found\n"),
+            (502, "bad gateway\n"),
+            (500, "internal error\n"),
+        ] {
+            let reply = exchange(servers.application, "GET / HTTP/1.1\r\nHost: test\r\n\r\n").await;
+            assert!(
+                reply.starts_with(&format!("HTTP/1.1 {expected} ")),
+                "{reply}"
+            );
+            assert_eq!(body(&reply), text);
+        }
+        servers.close().await;
+    }
+
+    // http.test.ts "JSON HTTP round trips never round BigInt money through Number".
+    #[tokio::test]
+    async fn json_round_trips_keep_money_exact() {
+        let mut servers = servers(
+            handler(|_request, response| async move {
+                json(
+                    &response,
+                    &serde_json::json!({"amount": 9_007_199_254_740_993_i64, "transactions": 1}),
+                    200,
+                )
+                .await;
+                Ok(())
+            }),
+            ready_now(|| true),
+        )
+        .await;
+        let reply = exchange(servers.application, "GET / HTTP/1.1\r\nHost: test\r\n\r\n").await;
+        assert_eq!(
+            body(&reply),
+            "{\"amount\":9007199254740993,\"transactions\":1}\n"
+        );
+        let value: Value = get_json(&format!("http://{}", servers.application), "/")
+            .await
+            .unwrap();
+        assert_eq!(value["amount"].as_i64(), Some(9_007_199_254_740_993));
+        servers.close().await;
+    }
+
+    // http.test.ts "a pipelined connection invokes only one handler and
+    // forwarding overhead fits above 8192 bytes".
+    #[tokio::test]
+    async fn a_pipelined_connection_invokes_one_handler() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&calls);
+        let ready: Ready = Arc::new(|| {
+            Box::pin(async {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                true
+            })
+        });
+        let mut servers = servers(
+            handler(move |_request, response| {
+                counted.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    response.write(200, "CSV", "text/plain", &[]).await;
+                    Ok(())
+                }
+            }),
+            ready,
+        )
+        .await;
+        let request = format!(
+            "GET / HTTP/1.1\r\nHost: {}\r\nX-Pad: {}\r\n\r\n",
+            servers.application,
+            "x".repeat(8_500)
+        );
+        let reply = exchange(servers.application, &request.repeat(3)).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(reply.matches("HTTP/1.1 200").count(), 1);
+        assert!(reply.contains("Connection: close"), "{reply}");
+        assert!(reply.ends_with("CSV"));
+        servers.close().await;
+    }
+
+    #[tokio::test]
+    async fn responses_keep_the_node_head_and_limits() {
+        let mut servers = servers(answering("CSV"), ready_now(|| true)).await;
+        let reply = exchange(
+            servers.application,
+            "GET /x?y=1 HTTP/1.1\r\nHost: test\r\n\r\n",
+        )
+        .await;
+        let head = reply
+            .split("\r\n")
+            .map(|line| line.split(':').next().unwrap_or_default())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            head[..6],
+            [
+                "HTTP/1.1 200 OK",
+                "Content-Type",
+                "Content-Length",
+                "Connection",
+                "Date",
+                ""
+            ]
+        );
+        // Node: `maxHeaderSize: 32_768` answers a larger head with 431; a
+        // head of exactly 32768 bytes passes.
+        let head = |pad: usize| {
+            format!(
+                "GET / HTTP/1.1\r\nHost: test\r\nX-Pad: {}\r\n\r\n",
+                "x".repeat(pad)
+            )
+        };
+        let limit = 32_768 - head(0).len();
+        assert!(exchange(servers.application, &head(limit))
+            .await
+            .starts_with("HTTP/1.1 200 "));
+        let large = head(limit + 1);
+        let refused = exchange(servers.application, &large).await;
+        assert!(refused.starts_with("HTTP/1.1 431 "), "{refused:?}");
+        servers.close().await;
+    }
+
+    #[tokio::test]
+    async fn read_json_limits_and_validates_bodies() {
+        let mut servers = servers(
+            handler(|mut request, response| async move {
+                let input = request.read_json().await?;
+                response
+                    .write(200, stringify(&input), "application/json", &[])
+                    .await;
+                Ok(())
+            }),
+            ready_now(|| true),
+        )
+        .await;
+        let post = |payload: String| {
+            format!(
+                "GET / HTTP/1.1\r\nHost: test\r\nContent-Length: {}\r\n\r\n{payload}",
+                payload.len()
+            )
+        };
+        assert_eq!(
+            body(&exchange(servers.application, &post("{\"b\":1,\"a\":2}".to_owned())).await),
+            "{\"b\":1,\"a\":2}"
+        );
+        for (payload, expected) in [
+            ("[]".to_owned(), "HTTP/1.1 400 "),
+            ("{".to_owned(), "HTTP/1.1 400 "),
+            (format!("\"{}\"", "x".repeat(4_095)), "HTTP/1.1 413 "),
+        ] {
+            assert!(exchange(servers.application, &post(payload))
+                .await
+                .starts_with(expected));
+        }
+        servers.close().await;
+    }
+
+    struct Hung;
+
+    impl EventSender for Hung {
+        async fn send(&self, _topic: &str, _key: &str, _value: &str) -> Result<()> {
+            std::future::pending().await
+        }
+    }
+
+    // http.test.ts "SIGTERM begins publication cancellation before draining a
+    // handler that already answered 200", without a child process: the
+    // sequence `serve()` runs on a signal.
+    #[tokio::test]
+    async fn shutdown_cancels_publications_before_draining_an_answered_handler() {
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&lines);
+        let log: Log = Arc::new(move |line| lock(&sink).push(line));
+        let events = Arc::new(EventPublications::new(
+            Hung,
+            Box::new(|| Box::pin(async { Ok(()) })),
+            Duration::from_millis(30),
+            log,
+        ));
+        let publications = Arc::clone(&events);
+        let mut servers = servers(
+            handler(move |_request, response| {
+                let events = Arc::clone(&publications);
+                async move {
+                    response.write(200, "CSV", "text/plain", &[]).await;
+                    let event = Event::ButtonPressed(ButtonPressed::new(
+                        "lost-after-200".to_owned(),
+                        "M001".to_owned(),
+                        "2026-07".to_owned(),
+                        "2026-10-22T00:00:00.000Z".to_owned(),
+                    ));
+                    events.publish(topics::PRESSED, &event, None).await
+                }
+            }),
+            ready_now(|| true),
+        )
+        .await;
+        let reply = exchange(servers.application, "GET / HTTP/1.1\r\nHost: test\r\n\r\n").await;
+        assert!(reply.starts_with("HTTP/1.1 200 "));
+        assert_eq!(body(&reply), "CSV");
+        let closing = Arc::clone(&events);
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            shutdown(&mut servers, || events.begin_shutdown(), async move {
+                closing.close()
+            }),
+        )
+        .await
+        .expect("shutdown finishes");
+        let lines = lock(&lines);
+        assert!(
+            lines.iter().any(
+                |line| line.starts_with("Lost event acknowledgement at shutdown")
+                    && line.contains("lost-after-200")
+            ),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn error_bodies_and_upstream_statuses() {
+        assert_eq!(error_body(413), "request too large");
+        assert_eq!(error_body(418), "request failed");
+        assert_eq!(
+            [200, 404, 418, 503].map(upstream_status),
+            [502, 404, 502, 503]
+        );
+        let stamp = utc_timestamp();
+        assert_eq!(
+            (stamp.len(), &stamp[10..11], &stamp[19..]),
+            (23, " ", " UTC")
+        );
+    }
+}

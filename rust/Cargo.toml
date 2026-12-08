@@ -1,0 +1,29 @@
+# Chapter 5 (S-06): the server crates. This manifest and Cargo.lock are
+# authoritative (D5): crate_universe reads them as they are (MODULE.bazel),
+# and `cargo build` / `cargo test` work here for development.
+[workspace]
+resolver = "2"
+members = ["kernel", "probe"]
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.96"
+publish = false
+
+# Exact versions: a version moves only by editing this file.
+[workspace.dependencies]
+acme-kernel = { path = "kernel" }
+bytes = "=1.12.2"
+http-body-util = "=0.1.5"
+hyper = { version = "=1.13.1", features = ["client", "http1", "server"] }
+hyper-util = { version = "=0.1.21", features = ["client-legacy", "http1", "server", "tokio"] }
+neo4rs = "=0.8.0"
+# No default features: rdkafka-sys then needs no libz-sys; librdkafka comes
+# with its own zlib and zstd (MODULE.bazel).
+rdkafka = { version = "=0.40.0", default-features = false, features = ["tokio"] }
+serde = { version = "=1.0.229", features = ["derive"] }
+# Object members keep their insertion order, as in a JavaScript object.
+serde_json = { version = "=1.0.157", features = ["preserve_order"] }
+sha2 = "=0.10.9"
+tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+uuid = { version = "=1.29.3", features = ["v4"] }

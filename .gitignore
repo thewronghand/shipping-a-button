@@ -25,3 +25,6 @@ services/button-worker/dist/
 # Chapter 4 Bazel output links and machine-local settings
 /bazel-*
 .bazelrc.user
+
+# Chapter 5 Cargo builds
+/rust/target/

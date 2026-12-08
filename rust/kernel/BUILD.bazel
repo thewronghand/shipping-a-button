@@ -1,0 +1,20 @@
+load("@crates//:defs.bzl", "all_crate_deps")
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+exports_files(["Cargo.toml"])
+
+# acme-kernel: the port of services/kernel/src's server side.
+rust_library(
+    name = "acme_kernel",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "acme_kernel",
+    visibility = ["//visibility:public"],
+    deps = all_crate_deps(normal = True),
+)
+
+# The unit tests in src/ (the ported kernel tests among them).
+rust_test(
+    name = "unit_test",
+    crate = ":acme_kernel",
+    deps = all_crate_deps(normal_dev = True),
+)

@@ -1,0 +1,6 @@
+# Chapter 5 (S-06): the server Cargo workspace, read by crate_universe
+# (MODULE.bazel's crate.from_cargo).
+exports_files([
+    "Cargo.lock",
+    "Cargo.toml",
+])

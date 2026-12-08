@@ -108,15 +108,93 @@ http_archive(
 
 # infra/envoy/http1-guard.rs (Chapter 1's Wasm network guard). Bazel downloads
 # this pinned Rust, not the host's rustup: the same 1.96.0 Chapters 1-3 used.
+# Chapter 5 (S-06) adds linux arm64 for the Rust services' images.
 rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
 rust.toolchain(
     edition = "2021",
-    extra_target_triples = ["wasm32-unknown-unknown"],
+    extra_target_triples = [
+        "aarch64-unknown-linux-gnu",
+        "wasm32-unknown-unknown",
+    ],
     versions = ["1.96.0"],
 )
 use_repo(rust, "rust_toolchains")
 
 register_toolchains("@rust_toolchains//:all")
+
+# >>> Chapter 5 (S-06): the Rust services, cross-built on the macOS arm64 host
+# for the linux arm64 images.
+
+# A C toolchain for linux arm64 inside Bazel (zig 0.15.2): rustc links through
+# it, and librdkafka and the -sys crates compile with it. glibc 2.28 as the
+# floor; the images' debian:bookworm-slim has 2.36. The module registers its
+# toolchains only as a dev dependency, so the root registers the one it uses.
+bazel_dep(name = "hermetic_cc_toolchain", version = "4.3.0")
+bazel_dep(name = "rules_cc", version = "0.2.17")
+
+zig = use_extension("@hermetic_cc_toolchain//toolchain:ext.bzl", "toolchains")
+use_repo(zig, "zig_sdk")
+
+register_toolchains("@zig_sdk//toolchain:linux_arm64_gnu.2.28")
+
+# librdkafka for rdkafka (D3), built by Bazel from its sources. rdkafka-sys's
+# own build script runs mklove, which rejects zig's compiler and silently
+# builds for the host instead (Chapter 5 T1), so it is off (below) and
+# rdkafka-sys links this library. rdkafka 0.40 requires rdkafka-sys 4.11,
+# whose bindings are librdkafka 2.16.0; the registry has 2.15.0 at most. The
+# override takes 2.16.0's release sources with the registry's 2.15.0.bcr.1
+# build files and patches (third_party/librdkafka/): 2.16.0's sources list
+# the same files and its config.h template is the same as 2.15.0's.
+bazel_dep(name = "librdkafka", version = "2.15.0.bcr.1")
+archive_override(
+    module_name = "librdkafka",
+    integrity = "sha256-5rYd5h0ygoeaiOTuPZ9jSosFv3ipGY38JcSCDAye0jE=",
+    patch_strip = 0,
+    patches = [
+        "//third_party/librdkafka:overlay.patch",
+        "//third_party/librdkafka:src-cpp_rdkafkacpp_int.h.patch",
+        "//third_party/librdkafka:src_rd.h.patch",
+        "//third_party/librdkafka:src_tinycthread.h.patch",
+        "//third_party/librdkafka:tests_testcpp.h.patch",
+    ],
+    strip_prefix = "librdkafka-2.16.0",
+    urls = ["https://github.com/confluentinc/librdkafka/archive/refs/tags/v2.16.0.tar.gz"],
+)
+
+# The server crates: rust/Cargo.toml and rust/Cargo.lock are authoritative
+# (D5); crate_universe reads the lockfile as it is.
+crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
+crate.from_cargo(
+    name = "crates",
+    cargo_lockfile = "//rust:Cargo.lock",
+    manifests = [
+        "//rust:Cargo.toml",
+        "//rust/kernel:Cargo.toml",
+        "//rust/probe:Cargo.toml",
+    ],
+    supported_platform_triples = [
+        "aarch64-apple-darwin",
+        "aarch64-unknown-linux-gnu",
+    ],
+)
+
+# rdkafka-sys links //third_party/librdkafka:static, bundled into its rlib
+# (see that package for why) instead of running its build script.
+crate.annotation(
+    compile_data = ["@@//third_party/librdkafka:static"],
+    crate = "rdkafka-sys",
+    gen_build_script = "off",
+    repositories = ["crates"],
+    rustc_flags = [
+        "-Lnative=$(execpath @@//third_party/librdkafka:static)",
+        "-lstatic=rdkafka",
+        "-lstatic=lz4_hc",
+        "-lstatic=lz4",
+        "-lstatic=z",
+        "-lstatic=zstd",
+    ],
+)
+use_repo(crate, "crates")
 
 # The images' bases: the digests Chapters 1-3 pinned in their Dockerfile, as
 # their linux/arm64 (v8) images.

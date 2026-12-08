@@ -18,3 +18,15 @@ rust_test(
     crate = ":acme_kernel",
     deps = all_crate_deps(normal_dev = True),
 )
+
+# The seeded dataset against Chapter 0's outputs.
+rust_test(
+    name = "baseline_test",
+    srcs = ["tests/baseline.rs"],
+    data = [
+        "//:baseline_fixtures",
+        "//:golden",
+    ],
+    deps = [":acme_kernel"] + all_crate_deps(normal = True),
+)
+

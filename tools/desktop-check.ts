@@ -7,9 +7,10 @@
 //   summary fails here.
 // ② Presses through the test seam (ACME_DESKTOP_SAVE_PATH), one screen per
 //   distributor: the saved file is the golden statement byte for byte and the
-//   counter rises by exactly one for that merchant. A cancelled dialog shows
-//   no message and sends nothing: the press that follows it is the only one
-//   counted.
+//   counter rises by exactly one for that merchant; after them the directory
+//   holds exactly those statements (no temporary file is left). A cancelled
+//   dialog shows no message and sends nothing: the press that follows it is
+//   the only one counted.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -127,6 +128,10 @@ async function checkPresses({ binary, base }: Options): Promise<number> {
     await press("M002", "2026-07");
     await press("M008", "2026-08");
     await press("M016", "2026-09");
+    // Every save renamed its temporary file over its target: nothing else is
+    // in the directory, `.part` files included.
+    assert.deepEqual((await readdir(directory)).sort(), ["M002-2026-07.csv", "M008-2026-08.csv", "M016-2026-09.csv"], "the directory after three presses");
+    console.log("PASS ②: the directory holds the three statements and nothing else.");
 
     // Cancel, then press: only the press may count.
     const before = await counter(base);

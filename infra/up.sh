@@ -291,8 +291,11 @@ done
 # >>> counter transition (tools/up-transition.test.ts runs this block)
 # Chapter 5: portal-next reads the counter through portal-leptos and keeps
 # only counter's probe port. A portal-next of an earlier template may still
-# call counter's data port until it is gone: rollout status leaves those pods
-# terminating, not deleted. Tighten once they are.
+# call counter's data port while it runs. portal-next's Recreate strategy
+# (40-services.yaml) starts the new pod only once the old ones stopped
+# running, so after rollout status none should be left. The wait stays as a
+# defence: under a RollingUpdate strategy rollout status returns while old
+# pods are still terminating, and the policy must outlive them.
 terminating=$(k -n acme get pods -l app=portal-next -o 'jsonpath={range .items[?(@.metadata.deletionTimestamp)]}{.metadata.name}{"\n"}{end}')
 for pod in $terminating; do
   k -n acme wait --for=delete "pod/$pod" --timeout=300s

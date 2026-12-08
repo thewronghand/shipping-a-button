@@ -3,7 +3,7 @@
 | Document control | |
 |---|---|
 | Document ID | `SAB-CONTRIB-001` |
-| Status | In force from Chapter 3 |
+| Status | In force from Chapter 3; gates revised in Chapter 4 |
 | Applies to | Every change, however small, which is to say every change |
 
 S-04 requested that this programme be published "for transparency and community". It has been. This document governs the community.
@@ -41,24 +41,28 @@ A change that breaks any of the following SHALL NOT be merged, whatever else it 
 
 ## 4. Gates
 
-`./infra/up.sh` runs, in `services/`, and stops the bring-up on the first non-zero exit:
+From Chapter 4, `./infra/up.sh` runs these and stops the bring-up on the first non-zero exit:
 
 ```sh
-bun install --frozen-lockfile   # the lockfile is authoritative
-bun run test                    # node --test (see README C-02)
-bun run typecheck               # tsc for services, portal-next, api-edge and design-system
-bun run lint                    # ESLint: S-04 and S-03 rules only
+cd services
+bun install --frozen-lockfile   # bun.lock is authoritative
+../tools/pnpm-lock.sh check     # pnpm-lock.yaml (Bazel's) still derives from bun.lock and resolves the same (README C-02)
 bun audit                       # dependency CVE gate (C-06)
-bun run --cwd design-system storybook:build   # Storybook static build
+cd ..
+bazel test //...                # every build target and every test
 ```
 
-Run them before opening a pull request and judge them by exit code, not by the absence of output.
+Run them before opening a pull request and judge them by exit code, not by the absence of output. They need Bazel 9.3.3 and a macOS arm64 machine (README §11).
 
-`bun run lint` lints every TypeScript, TSX and JavaScript source file (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`) under `services/` and `tools/` with `services/eslint.config.js`; build output (`.next/`, `dist/`, `storybook-static/`) and `node_modules/` are excluded. It is not a style guide: it filters the ordinary spellings that break the two stakeholder rules above, and nothing else. `tools/lint-gate.test.ts` runs the same configuration on inline snippets, so removing a rule fails `bun run test` as well as weakening the gate.
+`bazel test //...` replaces Chapter 3's `bun run test`, `bun run typecheck`, `bun run lint` and Storybook build gates, on the graph the images are built from: the `node --test` files (one Bazel test per file; README C-02), `tsc` for services, portal-next, api-edge and design-system, the lint gate (`//services:lint`) and the Storybook static build. It also checks what Chapter 3's gates did not: that the committed HTTP/1 guard manifest matches the Wasm built from its source, server rendering against the real Next build, the two lockfiles and the two KafkaJS patches against each other, the Next keys, and the shell scripts (shellcheck). The `bun run` scripts still work on Bun's install and are useful while editing.
 
-No image builds Storybook, so the Storybook static build is a gate of its own: `glob` is overridden to 14.0.7, outside the `^13` range its only consumer declares, to clear advisories the audit gate found (GHSA-qxr8-q827-836c in `glob`, and two in the `minimatch` that `glob` 13 brings; see [SECURITY.md](SECURITY.md) §2.3), and the build proves the consumer still works with it.
+The lint gate lints every TypeScript, TSX and JavaScript source file (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`) under `services/` and `tools/` with `services/eslint.config.js`; build output (`.next/`, `dist/`, `storybook-static/`) and `node_modules/` are excluded. It is not a style guide: it filters the ordinary spellings that break the two stakeholder rules above, and nothing else. `tools/lint-gate.test.ts` runs the same configuration on inline snippets, so removing a rule fails the tests as well as weakening the gate.
 
-`bun audit` MUST report no vulnerabilities. Dependency policy, including the treatment of `random-auth-package`, is in [SECURITY.md](SECURITY.md). New dependencies MUST be added with `bun add` so that `bun.lock` records them, and MUST NOT be added to `trustedDependencies` merely to make an install script run.
+No image builds Storybook, so the Storybook static build is checked on its own (`//services/design-system:storybook_static`): `glob` is overridden to 14.0.7, outside the `^13` range its only consumer declares, to clear advisories the audit gate found (GHSA-qxr8-q827-836c in `glob`, and two in the `minimatch` that `glob` 13 brings; see [SECURITY.md](SECURITY.md) §2.3), and the build proves the consumer still works with it.
+
+`bun audit` MUST report no vulnerabilities. Dependency policy, including the treatment of `random-auth-package`, is in [SECURITY.md](SECURITY.md). New dependencies MUST be added with `bun add` so that `bun.lock` records them, and `tools/pnpm-lock.sh write` MUST then be run and its output committed with them, or `tools/pnpm-lock.sh check` fails. Overrides go in `services/package.json` only; `write` copies them to pnpm's settings. A dependency MUST NOT be added to `trustedDependencies`, or to `onlyBuiltDependencies` in `services/pnpm-workspace.yaml`, merely to make an install script run.
+
+A change to the build itself (a `BUILD.bazel` or `.bzl` file, `MODULE.bazel`, or a script under `tools/` that an image depends on) SHOULD also be checked with `tools/determinism.sh`, and a change to how Next is built with `tools/next-stale-inputs.sh`. Neither is an `up.sh` gate: each builds in a new, empty output base, which takes minutes (README §11 has their usage, exit codes and times).
 
 ## 5. Commits and pull requests
 

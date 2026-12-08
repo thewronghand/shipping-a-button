@@ -13,10 +13,11 @@ rust_image_binary(
     deps = ["//rust/kernel:acme_kernel"] + all_crate_deps(normal = True),
 )
 
-# The unit tests in src/.
+# The unit tests in src/; they pin the contract events ingest produces.
 rust_test(
     name = "unit_test",
     crate = ":ingest",
+    compile_data = ["//testdata/contract:sources"],
     deps = all_crate_deps(normal_dev = True),
 )
 

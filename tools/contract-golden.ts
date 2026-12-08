@@ -2,9 +2,13 @@
 // tools/contract.test.ts (TypeScript) and rust/kernel/tests/contract.rs
 // (Rust) both check, so the two kernels cannot drift. Everything here comes
 // from the TypeScript kernel: its serialiser, decoder, figures, error map and
-// topic settings. The events are built with the key order of the object each
-// producer publishes (the producer is named beside each), because that order
-// is what reaches Kafka; decodeEvent's own order is recorded as `decoded`.
+// topic settings. The event a producer publishes is what reaches Kafka, key
+// order included; decodeEvent's own order is recorded as `decoded`. The events
+// TypeScript still produces (portal-next's page beacons) come from that
+// producer's code and the kernel's publishEvent. The others are produced only
+// by the Rust services now, whose tests pin these bytes and keys (rust/ingest,
+// rust/button, rust/interactions); they stay here as the literals the
+// TypeScript producers published before Chapter 5.
 // Usage: node tools/contract-golden.ts [directory]   (default testdata/contract)
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -12,7 +16,8 @@ import { fileURLToPath } from "node:url";
 import { errorBody, upstreamStatus } from "../services/kernel/src/errors.ts";
 import { decodeEvent, feeFor, Figures, inputCounts, settlementDate, statementCsv, stringifyJson, summarize, topics } from "../services/kernel/src/index.ts";
 import type { BeaconEvent, ButtonPressed, Counter, EdgeEvent, Event, NodeEvent, Topic, Transaction, TransactionEvent } from "../services/kernel/src/index.ts";
-import { topicConfiguration } from "../services/kernel/src/kafka.ts";
+import { publishEvent, topicConfiguration } from "../services/kernel/src/kafka.ts";
+import { beaconEvent } from "../services/portal-next/src/front.ts";
 
 // JSON for people to read: two-space indentation, money as exact integers.
 const raw = (JSON as typeof JSON & { rawJSON(text: string): unknown }).rawJSON;
@@ -30,7 +35,8 @@ interface EventCase {
   producer: boolean;
 }
 
-// ingest (services/ingest/src/main.ts): its node, edge and transaction literals and keys.
+// Rust ingest (TypeScript's services/ingest before Chapter 5): its node, edge
+// and transaction literals and keys.
 const distributor: NodeEvent = { schema_version: 1, event_id: "node:D01", type: "DistributorRegistered", distributor_id: "D01", name: "Willow Distribution" };
 const agency: NodeEvent = { schema_version: 1, event_id: "node:A01", type: "AgencyRegistered", agency_id: "A01", name: "Willow Agency" };
 const merchant: NodeEvent = { schema_version: 1, event_id: "node:M001", type: "MerchantRegistered", merchant_id: "M001", name: "Cobalt Bicycles", fee_bp: 330 };
@@ -41,15 +47,31 @@ const merchantEdge: EdgeEvent = { schema_version: 1, event_id: "edge:A01:M001", 
 const transaction = (fields: Transaction): TransactionEvent => ({ ...fields, schema_version: 1, event_id: `transaction:${fields.tx_id}`, type: "TransactionRecorded" });
 const large = transaction({ tx_id: "T0000001", merchant_id: "M001", date: "2026-07-01", time: "00:00:00", method: "card", status: "approved", amount: 9_007_199_254_740_993n });
 const cancelled = transaction({ tx_id: "T0000002", merchant_id: "M001", date: "2026-07-31", time: "23:59:59", method: "easypay", status: "cancelled", amount: 0n });
-// button (services/button/src/handler.ts).
+// Rust button (TypeScript's services/button before Chapter 5).
 const pressed: ButtonPressed = { schema_version: 1, event_id: eventId, type: "ButtonPressed", merchant_id: "M001", period: "2026-07", occurred_at: occurredAt };
-// interactions (services/interactions/src/handler.ts) and portal-next
-// (services/portal-next/src/front.ts): `{ ..., occurred_at, ...context }`.
+// Rust interactions (TypeScript's services/interactions before Chapter 5):
+// `{ ..., occurred_at, ...context }`, as portal-next's beaconEvent.
 const beacon = (type: BeaconEvent["type"], context: { merchant_id?: string; period?: string }): BeaconEvent => ({ schema_version: 1, event_id: eventId, type, occurred_at: occurredAt, ...context });
 // ingest's node key rule.
 const nodeKey = (event: NodeEvent | EdgeEvent): string => "merchant_id" in event ? event.merchant_id : "child_id" in event ? event.child_id : event.event_id;
 
-const eventCases: EventCase[] = [
+// portal-next's page beacons (services/portal-next/src/front.ts), keyed as
+// portalFront publishes them, through the kernel's publishEvent.
+async function pageBeacon(name: string, type: "PageViewed" | "PeriodSelected", context: { merchant_id?: string; period?: string }): Promise<EventCase> {
+  const topic = type === "PageViewed" ? topics["page-viewed"] : topics["period-selected"];
+  const event = beaconEvent(type, context, eventId, occurredAt);
+  const sent: { key: string; value: string }[] = [];
+  await publishEvent({
+    send: async ({ messages }) => {
+      for (const { key, value } of messages) sent.push({ key: String(key), value: String(value) });
+      return [];
+    },
+  }, topic, event, context.merchant_id);
+  if (sent.length !== 1 || sent[0].value !== stringifyJson(event)) throw new Error(`${name}: unexpected publication`);
+  return { name, topic, key: sent[0].key, event, producer: true };
+}
+
+const eventCases = async (): Promise<EventCase[]> => [
   { name: "DistributorRegistered", topic: topics.nodes, key: nodeKey(distributor), event: distributor, producer: true },
   { name: "AgencyRegistered", topic: topics.nodes, key: nodeKey(agency), event: agency, producer: true },
   { name: "MerchantRegistered", topic: topics.nodes, key: nodeKey(merchant), event: merchant, producer: true },
@@ -61,9 +83,9 @@ const eventCases: EventCase[] = [
   // kernel/src/json.test.ts's wire: decodeEvent's key order, as a consumer may meet it.
   { name: "TransactionRecorded-decoded-order", topic: topics.transactions, key: large.merchant_id, event: decodeEvent(topics.transactions, stringifyJson(large)), producer: false },
   { name: "ButtonPressed", topic: topics.pressed, key: pressed.merchant_id, event: pressed, producer: true },
-  { name: "PageViewed-index", topic: topics["page-viewed"], key: eventId, event: beacon("PageViewed", {}), producer: true },
-  { name: "PageViewed-merchant", topic: topics["page-viewed"], key: "M001", event: beacon("PageViewed", { merchant_id: "M001" }), producer: true },
-  { name: "PeriodSelected", topic: topics["period-selected"], key: "M001", event: beacon("PeriodSelected", { merchant_id: "M001", period: "2026-07" }), producer: true },
+  await pageBeacon("PageViewed-index", "PageViewed", {}),
+  await pageBeacon("PageViewed-merchant", "PageViewed", { merchant_id: "M001" }),
+  await pageBeacon("PeriodSelected", "PeriodSelected", { merchant_id: "M001", period: "2026-07" }),
   { name: "ButtonHovered", topic: topics["button-hovered"], key: "M001", event: beacon("ButtonHovered", { merchant_id: "M001", period: "2026-07" }), producer: true },
   { name: "ButtonHovered-empty", topic: topics["button-hovered"], key: eventId, event: beacon("ButtonHovered", {}), producer: true },
   { name: "ButtonHovered-period", topic: topics["button-hovered"], key: eventId, event: beacon("ButtonHovered", { period: "2026-07" }), producer: true },
@@ -129,7 +151,7 @@ function figuresGolden(): unknown {
     if ("register" in step) figures.registerMerchant(step.register.merchant_id, step.register.fee_bp);
     else figures.record(step.record);
   }
-  // settlement's bodies (services/settlement/src/main.ts, kernel json(): + "\n").
+  // settlement's bodies (the kernel's json(): + "\n"; Rust settlement now).
   const statements = ["M001", "M002"].flatMap((merchant_id) => figures.periods().map((period) => {
     const days = figures.days(merchant_id, period);
     return {
@@ -139,7 +161,7 @@ function figuresGolden(): unknown {
       statement: statementCsv(days),
     };
   }));
-  // counter's body (services/counter/src/projection.ts's increments).
+  // counter's body (its projection's increments; Rust counter now).
   const presses = ["M002", "M001", "M002", "M010"];
   const counter: Counter = { total: 0, by_merchant: {} };
   for (const merchant_id of presses) {
@@ -158,9 +180,9 @@ function figuresGolden(): unknown {
   };
 }
 
-export function goldenFiles(): Map<string, string> {
+export async function goldenFiles(): Promise<Map<string, string>> {
   const files = new Map<string, string>();
-  const events = eventCases.map(({ name, topic, key, event, producer }) => {
+  const events = (await eventCases()).map(({ name, topic, key, event, producer }) => {
     const file = `events/${name}.json`;
     // The Kafka message value, byte for byte (no trailing newline).
     files.set(file, stringifyJson(event));
@@ -188,9 +210,10 @@ export function goldenFiles(): Map<string, string> {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const directory = process.argv[2] ?? fileURLToPath(new URL("../testdata/contract/", import.meta.url));
   rmSync(join(directory, "events"), { recursive: true, force: true });
-  for (const [file, content] of goldenFiles()) {
+  const files = await goldenFiles();
+  for (const [file, content] of files) {
     mkdirSync(dirname(join(directory, file)), { recursive: true });
     writeFileSync(join(directory, file), content);
   }
-  console.log(`wrote ${goldenFiles().size} files to ${directory}`);
+  console.log(`wrote ${files.size} files to ${directory}`);
 }

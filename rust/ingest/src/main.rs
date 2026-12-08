@@ -46,6 +46,14 @@ fn key(event: &Event) -> &str {
     }
 }
 
+/// A ledger row's event.
+fn transaction_event(transaction: &acme_kernel::figures::Transaction) -> Event {
+    Event::TransactionRecorded(TransactionRecorded::new(
+        format!("transaction:{}", transaction.tx_id),
+        transaction.clone(),
+    ))
+}
+
 /// The node and edge events of the merchant list, in ingest's order.
 fn hierarchy_events(merchants: &[acme_kernel::figures::Merchant]) -> (Vec<Event>, Vec<Event>) {
     let (mut nodes, mut edges) = (Vec::new(), Vec::new());
@@ -226,15 +234,7 @@ async fn run() -> Result<()> {
     // Convert only a batch at a time to stay inside the Job's memory limit.
     if count_of(topics::TRANSACTIONS) == 0 {
         for batch in transactions.chunks(BATCH) {
-            let events: Vec<Event> = batch
-                .iter()
-                .map(|transaction| {
-                    Event::TransactionRecorded(TransactionRecorded::new(
-                        format!("transaction:{}", transaction.tx_id),
-                        transaction.clone(),
-                    ))
-                })
-                .collect();
+            let events: Vec<Event> = batch.iter().map(transaction_event).collect();
             publish(
                 &admin,
                 &producer,
@@ -280,6 +280,89 @@ mod tests {
             distributor_id: distributor_id.to_owned(),
             distributor_name: format!("Distributor {distributor_id}"),
             fee_bp: 330,
+        }
+    }
+
+    // testdata/contract/: ingest is the only producer of these events since
+    // Chapter 5, so its bytes and keys are pinned here.
+    #[test]
+    fn events_are_written_as_the_contract_pins_them() {
+        let contract: serde_json::Value =
+            serde_json::from_str(include_str!("../../../testdata/contract/events.json")).unwrap();
+        let pinned_key = |file: &str| {
+            contract
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["file"] == file)
+                .and_then(|entry| entry["key"].as_str())
+                .unwrap_or_else(|| panic!("{file} is not in events.json"))
+                .to_owned()
+        };
+        let escaping =
+            include_str!("../../../testdata/contract/events/MerchantRegistered-escaping.json");
+        let escaped_name: serde_json::Value = serde_json::from_str(escaping).unwrap();
+        let named = |merchant_id: &str, merchant_name: &str, fee_bp: u64| Merchant {
+            merchant_id: merchant_id.to_owned(),
+            merchant_name: merchant_name.to_owned(),
+            agency_id: "A01".to_owned(),
+            agency_name: "Willow Agency".to_owned(),
+            distributor_id: "D01".to_owned(),
+            distributor_name: "Willow Distribution".to_owned(),
+            fee_bp,
+        };
+        let (nodes, edges) = hierarchy_events(&[named("M001", "Cobalt Bicycles", 330)]);
+        let (escaped, _) =
+            hierarchy_events(&[named("M002", escaped_name["name"].as_str().unwrap(), 0)]);
+        let ledger = |wire: &str| {
+            transaction_event(
+                &serde_json::from_str::<acme_kernel::figures::Transaction>(wire).unwrap(),
+            )
+        };
+        let large = include_str!("../../../testdata/contract/events/TransactionRecorded.json");
+        let cancelled =
+            include_str!("../../../testdata/contract/events/TransactionRecorded-cancelled.json");
+        let cases = [
+            (
+                &nodes[0],
+                "DistributorRegistered",
+                include_str!("../../../testdata/contract/events/DistributorRegistered.json"),
+            ),
+            (
+                &nodes[1],
+                "AgencyRegistered",
+                include_str!("../../../testdata/contract/events/AgencyRegistered.json"),
+            ),
+            (
+                &nodes[2],
+                "MerchantRegistered",
+                include_str!("../../../testdata/contract/events/MerchantRegistered.json"),
+            ),
+            (&escaped[2], "MerchantRegistered-escaping", escaping),
+            (
+                &edges[0],
+                "EdgeAdded-agency",
+                include_str!("../../../testdata/contract/events/EdgeAdded-agency.json"),
+            ),
+            (
+                &edges[1],
+                "EdgeAdded-merchant",
+                include_str!("../../../testdata/contract/events/EdgeAdded-merchant.json"),
+            ),
+            (&ledger(large), "TransactionRecorded", large),
+            (
+                &ledger(cancelled),
+                "TransactionRecorded-cancelled",
+                cancelled,
+            ),
+        ];
+        for (event, name, wire) in cases {
+            assert_eq!(stringify(event), wire, "{name}");
+            assert_eq!(
+                key(event),
+                pinned_key(&format!("events/{name}.json")),
+                "{name}"
+            );
         }
     }
 

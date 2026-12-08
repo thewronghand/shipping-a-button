@@ -19,6 +19,8 @@ js_library(
     name = "lib",
     srcs = ["package.json"] + glob(["src/**/*.ts"], exclude = ["src/**/*.test.ts"]),
     deps = [":node_modules/@acme/kernel"],
+    # tools/contract-golden.ts builds the page beacons with front.ts.
+    visibility = ["//tools:__pkg__"],
 )
 
 next_app(

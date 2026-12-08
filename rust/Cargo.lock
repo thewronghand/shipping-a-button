@@ -8,6 +8,7 @@ version = "0.1.0"
 dependencies = [
  "acme-kernel",
  "bytes",
+ "serde_json",
  "tokio",
  "uuid",
 ]
@@ -40,6 +41,7 @@ version = "0.1.0"
 dependencies = [
  "acme-kernel",
  "rdkafka",
+ "serde_json",
  "sha2",
  "tokio",
 ]
@@ -49,6 +51,7 @@ name = "acme-interactions"
 version = "0.1.0"
 dependencies = [
  "acme-kernel",
+ "serde_json",
  "tokio",
  "uuid",
 ]

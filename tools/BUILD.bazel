@@ -112,6 +112,7 @@ node_tests(
     data = [
         ":srcs",
         "//services/kernel:pkg",
+        "//services/portal-next:lib",
         "//testdata/contract:files",
     ],
 )

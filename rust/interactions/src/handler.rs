@@ -290,4 +290,59 @@ mod tests {
         );
         servers.close().await;
     }
+
+    /// testdata/contract/events.json's key for `file`.
+    fn pinned_key(file: &str) -> String {
+        let contract: serde_json::Value =
+            serde_json::from_str(include_str!("../../../testdata/contract/events.json")).unwrap();
+        contract
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["file"] == file)
+            .and_then(|entry| entry["key"].as_str())
+            .unwrap_or_else(|| panic!("{file} is not in events.json"))
+            .to_owned()
+    }
+
+    // testdata/contract/events/ButtonHovered*.json: interactions is the only
+    // producer since Chapter 5, so the bytes and keys are pinned here. The
+    // handler passes the merchant as the key; the kernel's publish_event uses
+    // the event ID without one.
+    #[test]
+    fn hovers_are_written_as_the_contract_pins_them() {
+        let cases = [
+            (
+                "ButtonHovered",
+                Some("M001"),
+                Some("2026-07"),
+                include_str!("../../../testdata/contract/events/ButtonHovered.json"),
+            ),
+            (
+                "ButtonHovered-empty",
+                None,
+                None,
+                include_str!("../../../testdata/contract/events/ButtonHovered-empty.json"),
+            ),
+            (
+                "ButtonHovered-period",
+                None,
+                Some("2026-07"),
+                include_str!("../../../testdata/contract/events/ButtonHovered-period.json"),
+            ),
+        ];
+        for (name, merchant_id, period, wire) in cases {
+            let event = BeaconEvent::new(
+                BeaconType::ButtonHovered,
+                "00000000-0000-4000-8000-000000000001".to_owned(),
+                "2026-10-21T00:00:00.000Z".to_owned(),
+                merchant_id.map(str::to_owned),
+                period.map(str::to_owned),
+            );
+            let event = Event::Beacon(event);
+            let key = merchant_id.unwrap_or(event.event_id());
+            assert_eq!(pinned_key(&format!("events/{name}.json")), key, "{name}");
+            assert_eq!(acme_kernel::json::stringify(&event), wire, "{name}");
+        }
+    }
 }

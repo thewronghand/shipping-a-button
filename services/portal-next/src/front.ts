@@ -70,13 +70,16 @@ export function portalFront(
     }
 
     if (!await stream(request, response, render, data, origins, target)) return;
-    const event = (type: BeaconEvent["type"]): BeaconEvent => ({
-      schema_version: 1, event_id: randomUUID(), type, occurred_at: new Date().toISOString(), ...context,
-    });
-    await publish(topics["page-viewed"], event("PageViewed"), context.merchant_id);
+    await publish(topics["page-viewed"], beaconEvent("PageViewed", context), context.merchant_id);
     // A successful period GET is the server-observable selection (Chapter 1).
-    if (context.period !== undefined) await publish(topics["period-selected"], event("PeriodSelected"), context.merchant_id);
+    if (context.period !== undefined) await publish(topics["period-selected"], beaconEvent("PeriodSelected", context), context.merchant_id);
   };
+}
+
+// The beacon a served page publishes. tools/contract-golden.ts writes the
+// contract golden files from it with a fixed ID and time.
+export function beaconEvent(type: BeaconEvent["type"], context: Context, event_id = randomUUID(), occurred_at = new Date().toISOString()): BeaconEvent {
+  return { schema_version: 1, event_id, type, occurred_at, ...context };
 }
 
 // Hands an admitted request to Next under an internal path and resolves true

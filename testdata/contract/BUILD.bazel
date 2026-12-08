@@ -12,3 +12,15 @@ js_library(
         "//tools:__pkg__",
     ],
 )
+
+# The same files as sources, for the Rust producers' tests that include_str!
+# them (rust/ingest, rust/button, rust/interactions).
+filegroup(
+    name = "sources",
+    srcs = glob(["**/*.json"]),
+    visibility = [
+        "//rust/button:__pkg__",
+        "//rust/ingest:__pkg__",
+        "//rust/interactions:__pkg__",
+    ],
+)

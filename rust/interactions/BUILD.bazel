@@ -16,6 +16,7 @@ rust_image_binary(
 rust_test(
     name = "unit_test",
     crate = ":interactions",
+    compile_data = ["//testdata/contract:sources"],
     deps = all_crate_deps(normal_dev = True),
 )
 

@@ -209,4 +209,36 @@ mod tests {
             assert_eq!(csv_route(path), None, "{path}");
         }
     }
+
+    /// testdata/contract/events.json's key for `file`.
+    fn pinned_key(file: &str) -> String {
+        let contract: serde_json::Value =
+            serde_json::from_str(include_str!("../../../testdata/contract/events.json")).unwrap();
+        contract
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["file"] == file)
+            .and_then(|entry| entry["key"].as_str())
+            .unwrap_or_else(|| panic!("{file} is not in events.json"))
+            .to_owned()
+    }
+
+    // testdata/contract/events/ButtonPressed.json: button is the only producer
+    // since Chapter 5, so its bytes and key are pinned here. The handler builds
+    // the press with ButtonPressed::new; main.rs keys it by its merchant.
+    #[test]
+    fn presses_are_written_as_the_contract_pins_them() {
+        let press = ButtonPressed::new(
+            "00000000-0000-4000-8000-000000000001".to_owned(),
+            "M001".to_owned(),
+            "2026-07".to_owned(),
+            "2026-10-21T00:00:00.000Z".to_owned(),
+        );
+        assert_eq!(pinned_key("events/ButtonPressed.json"), press.merchant_id);
+        assert_eq!(
+            acme_kernel::json::stringify(&acme_kernel::events::Event::ButtonPressed(press)),
+            include_str!("../../../testdata/contract/events/ButtonPressed.json")
+        );
+    }
 }

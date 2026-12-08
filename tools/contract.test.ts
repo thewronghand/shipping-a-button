@@ -14,8 +14,8 @@ const directory = new URL("../testdata/contract/", import.meta.url);
 const committed = (): string[] => readdirSync(directory, { recursive: true, encoding: "utf8" })
   .filter((path) => path.endsWith(".json")).sort();
 
-test("the committed golden files are the TypeScript kernel's output", () => {
-  const expected = goldenFiles();
+test("the committed golden files are the TypeScript kernel's output", async () => {
+  const expected = await goldenFiles();
   assert.deepEqual(committed(), [...expected.keys()].sort());
   for (const [file, content] of expected) assert.equal(readFileSync(new URL(file, directory), "utf8"), content, file);
 });

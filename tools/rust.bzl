@@ -53,3 +53,27 @@ def rust_image_binary(name, rustc_flags = [], **kwargs):
         rustc_flags = rustc_flags + IMAGE_RUSTC_FLAGS,
         **kwargs
     )
+
+def _linux_arm64_release_transition_impl(_settings, _attr):
+    return {
+        "//command_line_option:compilation_mode": "opt",
+        "//command_line_option:platforms": str(Label("//platforms:linux_arm64")),
+    }
+
+_linux_arm64_release_transition = transition(
+    implementation = _linux_arm64_release_transition_impl,
+    inputs = [],
+    outputs = [
+        "//command_line_option:compilation_mode",
+        "//command_line_option:platforms",
+    ],
+)
+
+def _linux_arm64_release_impl(ctx):
+    return [DefaultInfo(files = depset(ctx.files.srcs))]
+
+linux_arm64_release = rule(
+    implementation = _linux_arm64_release_impl,
+    doc = "Its sources built for //platforms:linux_arm64 in `opt` mode (a release build: every crate at opt-level 3, the C libraries at -O2), as a server binary ships.",
+    attrs = {"srcs": attr.label_list(cfg = _linux_arm64_release_transition)},
+)

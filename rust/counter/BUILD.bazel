@@ -1,0 +1,23 @@
+load("@crates//:defs.bzl", "all_crate_deps")
+load("@rules_rust//rust:defs.bzl", "rust_test")
+load("//tools:image.bzl", "rust_service_image")
+load("//tools:rust.bzl", "rust_image_binary")
+
+exports_files(["Cargo.toml"])
+
+# counter: the press counter projection (port of services/counter).
+rust_image_binary(
+    name = "counter",
+    srcs = glob(["src/**/*.rs"]),
+    deps = ["//rust/kernel:acme_kernel"] + all_crate_deps(normal = True),
+)
+
+# The unit tests in src/ (the ported TypeScript tests among them).
+rust_test(
+    name = "unit_test",
+    crate = ":counter",
+    deps = all_crate_deps(normal_dev = True),
+)
+
+# acme/counter:<TAG> (:image, loaded by :image_load).
+rust_service_image(service = "counter")

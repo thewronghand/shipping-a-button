@@ -1,0 +1,17 @@
+# button: the statement download that counts a press (port of services/button).
+[package]
+name = "acme-button"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "button"
+path = "src/main.rs"
+
+[dependencies]
+acme-kernel.workspace = true
+bytes.workspace = true
+tokio.workspace = true
+uuid.workspace = true

@@ -3,6 +3,57 @@
 version = 4
 
 [[package]]
+name = "acme-button"
+version = "0.1.0"
+dependencies = [
+ "acme-kernel",
+ "bytes",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "acme-counter"
+version = "0.1.0"
+dependencies = [
+ "acme-kernel",
+ "tokio",
+]
+
+[[package]]
+name = "acme-hierarchy"
+version = "0.1.0"
+dependencies = [
+ "acme-kernel",
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "neo4rs",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "acme-ingest"
+version = "0.1.0"
+dependencies = [
+ "acme-kernel",
+ "rdkafka",
+ "sha2",
+ "tokio",
+]
+
+[[package]]
+name = "acme-interactions"
+version = "0.1.0"
+dependencies = [
+ "acme-kernel",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "acme-kernel"
 version = "0.1.0"
 dependencies = [
@@ -24,6 +75,15 @@ version = "0.1.0"
 dependencies = [
  "acme-kernel",
  "neo4rs",
+ "tokio",
+]
+
+[[package]]
+name = "acme-settlement"
+version = "0.1.0"
+dependencies = [
+ "acme-kernel",
+ "serde_json",
  "tokio",
 ]
 

@@ -8,6 +8,7 @@ workerd) apart from the application's own files.
 
 load("@aspect_rules_js//js:providers.bzl", "JsInfo")
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load")
+load("//tools:rust.bzl", "linux_arm64_release")
 
 _TAR_TOOLCHAIN = "@tar.bzl//tar/toolchain:type"
 _ZSTD_TOOLCHAIN = "@bazel_lib//lib:zstd_toolchain_type"
@@ -137,6 +138,38 @@ def acme_image(name, image, layers, **kwargs):
         visibility = ["//visibility:public"],
     )
 
+
+def rust_service_image(service, extra_layers = []):
+    """A Rust service's image (Chapter 5, S-06): the pinned Debian base and the binary.
+
+    The binary links its crates and C libraries (librdkafka, ring) statically
+    and takes glibc from the base, so there is no dependency layer to split
+    off: one layer holds the stripped linux arm64 release binary.
+
+    Args:
+        service: the binary target in this package, and the image's name.
+        extra_layers: layers above the binary's (ingest's data).
+    """
+    linux_arm64_release(
+        name = service + "_linux_arm64",
+        srcs = [":" + service],
+    )
+    binary = "/usr/local/bin/" + service
+    image_layer(
+        name = "app_layer",
+        attrs = {binary: "0755 0 0"},
+        file_map = {":" + service + "_linux_arm64": binary},
+    )
+    acme_image(
+        name = "image",
+        image = service,
+        base = "@debian_slim_linux_arm64_v8",
+        layers = [":app_layer"] + extra_layers,
+        # Unprivileged, as the Node images' `node` user was.
+        user = "65532:65532",
+        exposed_ports = ["8080/tcp", "8081/tcp"],
+        cmd = [binary],
+    )
 
 def node_service_image(service, extra_layers = []):
     """A Node service's image, as Chapter 3's runtime stage built it.

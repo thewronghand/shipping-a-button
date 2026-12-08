@@ -38,12 +38,18 @@ output_files(
     name = "baseline_data",
     paths = ["baseline/data"],
     target = ":baseline_fixtures",
-    visibility = ["//services/ingest:__pkg__"],
+    visibility = [
+        "//rust/ingest:__pkg__",
+        "//services/ingest:__pkg__",
+    ],
 )
 
 exports_files(
     ["golden/data.sha256"],
-    visibility = ["//services/ingest:__pkg__"],
+    visibility = [
+        "//rust/ingest:__pkg__",
+        "//services/ingest:__pkg__",
+    ],
 )
 
 js_library(

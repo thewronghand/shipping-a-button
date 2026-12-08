@@ -3,7 +3,16 @@
 # and `cargo build` / `cargo test` work here for development.
 [workspace]
 resolver = "2"
-members = ["kernel", "probe"]
+members = [
+    "button",
+    "counter",
+    "hierarchy",
+    "ingest",
+    "interactions",
+    "kernel",
+    "probe",
+    "settlement",
+]
 
 [workspace.package]
 edition = "2021"

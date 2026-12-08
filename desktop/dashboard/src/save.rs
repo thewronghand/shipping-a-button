@@ -5,9 +5,10 @@
 //!
 //! The test seam, the only one: `ACME_DESKTOP_SAVE_PATH` stands in for the
 //! dialog's answer, in the headless `--dump-html PATH --press` mode only
-//! (main.rs reads it there and passes it to the app as a prop). The window
+//! (headless.rs reads it there and passes it to the app as a prop). The window
 //! always opens the real dialog, whatever the environment holds.
-//! - unset: the real dialog (rfd's `AsyncFileDialog`, a sheet on the window).
+//! - unset: refused before anything is drawn (exit status 2): a headless run
+//!   has no window for the real dialog to attach to.
 //! - an absolute path: the dialog answered with that path.
 //! - empty: the dialog was cancelled.
 //! - anything else (a relative path): refused, shown as the press's error.

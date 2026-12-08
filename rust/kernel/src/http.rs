@@ -344,18 +344,21 @@ impl Application {
     }
 }
 
-/// Node `maxHeaderSize`: the request line and header lines together. Node
-/// answered a larger head with a bare 431 and closed; so does this (hyper
-/// adds Content-Length: 0 and Date).
+/// Node `maxHeaderSize`, counted as Node counts it: the bytes of the request
+/// target and of each header name and value, not the method, the version,
+/// ": " or line ends (llhttp's spans, summed by node_http_parser). A count of
+/// `limit` or more is refused with a bare 431, and the connection closes
+/// (hyper adds Content-Length: 0 and Date). hyper drops a value's trailing
+/// spaces and tabs, which Node counts, so a head padded that way near the
+/// limit may pass here where Node refused it.
 fn oversized(parts: &hyper::http::request::Parts, limit: usize) -> Option<Result<Reply>> {
-    let line =
-        parts.method.as_str().len() + 1 + parts.uri.to_string().len() + " HTTP/1.1\r\n".len();
-    let headers: usize = parts
-        .headers
-        .iter()
-        .map(|(name, value)| name.as_str().len() + 2 + value.len() + 2)
-        .sum();
-    (line + headers + 2 > limit).then(|| {
+    let counted = parts.uri.to_string().len()
+        + parts
+            .headers
+            .iter()
+            .map(|(name, value)| name.as_str().len() + value.len())
+            .sum::<usize>();
+    (counted >= limit).then(|| {
         let mut response = hyper::Response::new(Full::new(Bytes::new()));
         *response.status_mut() = StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE;
         response
@@ -376,9 +379,11 @@ fn builder(
         // dispatched; Node dispatched it but the kernel ignored it).
         .keep_alive(false)
         .title_case_headers(true)
-        // A backstop only: hyper's head buffer may grow past this in one
-        // read, so `oversized` applies Node's `maxHeaderSize` exactly.
-        .max_buf_size(max_header_size)
+        // A backstop only: `oversized` applies Node's `maxHeaderSize`. Node
+        // does not count ": " and line ends (4 bytes for each of up to 2000
+        // header lines) or a value's leading spaces, so the raw head may be
+        // longer than the limit; twice the limit leaves room for that.
+        .max_buf_size(2 * max_header_size)
         // Node's `maxHeadersCount` (2000); Node dropped headers beyond it,
         // hyper refuses the request.
         .max_headers(2_000)
@@ -1013,21 +1018,32 @@ mod tests {
                 ""
             ]
         );
-        // Node: `maxHeaderSize: 32_768` answers a larger head with 431; a
-        // head of exactly 32768 bytes passes.
-        let head = |pad: usize| {
+        // Node 24.11.1 with `maxHeaderSize: 32_768`, measured: these heads
+        // pass with the largest pad below and get 431 with one byte more.
+        // Node counts the target, names and values only, so the raw heads
+        // (32,792 and 32,832 bytes) exceed the limit.
+        let one_pad = |pad: usize| {
             format!(
                 "GET / HTTP/1.1\r\nHost: test\r\nX-Pad: {}\r\n\r\n",
                 "x".repeat(pad)
             )
         };
-        let limit = 32_768 - head(0).len();
-        assert!(exchange(servers.application, &head(limit))
-            .await
-            .starts_with("HTTP/1.1 200 "));
-        let large = head(limit + 1);
-        let refused = exchange(servers.application, &large).await;
-        assert!(refused.starts_with("HTTP/1.1 431 "), "{refused:?}");
+        let ten_headers = |pad: usize| {
+            let headers: String = (0..10).map(|i| format!("X-H{i}: v\r\n")).collect();
+            format!(
+                "GET / HTTP/1.1\r\nHost: test\r\n{headers}X-Pad: {}\r\n\r\n",
+                "x".repeat(pad)
+            )
+        };
+        for (head, largest) in [(&one_pad as &dyn Fn(usize) -> String, 32_753), (&ten_headers, 32_703)] {
+            let passing = head(largest);
+            assert!(passing.len() > 32_768);
+            assert!(exchange(servers.application, &passing)
+                .await
+                .starts_with("HTTP/1.1 200 "));
+            let refused = exchange(servers.application, &head(largest + 1)).await;
+            assert!(refused.starts_with("HTTP/1.1 431 "), "{refused:?}");
+        }
         servers.close().await;
     }
 

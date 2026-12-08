@@ -13,7 +13,9 @@
 //! - anything else (a relative path): refused, shown as the press's error.
 
 use std::ffi::OsString;
+use std::fs::{File, OpenOptions};
 use std::future::Future;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 pub const SAVE_PATH_ENV: &str = "ACME_DESKTOP_SAVE_PATH";
@@ -99,10 +101,14 @@ impl Outcome {
     }
 }
 
-/// A press: first the path (`choose`, the dialog), then, only for a chosen
-/// path, the statement (`download`, the button's route) and its bytes
-/// written there. `download` is not called before `choose` has answered, and
-/// not at all when it answers with a cancel or an error.
+/// A press: first the path (`choose`, the dialog); then, only for a chosen
+/// path, a temporary file next to it, so that a directory that cannot take
+/// the statement fails the press before anything is requested; then the
+/// statement (`download`, the button's route), written to the temporary file
+/// once it has all arrived and renamed over the path. `download` is not
+/// called before `choose` has answered, and not at all when it answers with
+/// a cancel or an error or the temporary file cannot be created. Any failure
+/// removes the temporary file and leaves what was at the path untouched.
 pub async fn press<C, D, F>(choose: C, download: D) -> Outcome
 where
     C: Future<Output = Result<Option<PathBuf>, String>>,
@@ -114,11 +120,15 @@ where
         Ok(None) => return Outcome::Cancelled,
         Err(error) => return Outcome::Failed(error),
     };
+    let partial = match Partial::create(&path) {
+        Ok(partial) => partial,
+        Err(error) => return Outcome::Failed(format!("could not write {}: {error}", path.display())),
+    };
     let bytes = match download().await {
         Ok(bytes) => bytes,
         Err(error) => return Outcome::Failed(error),
     };
-    match write(&path, &bytes) {
+    match partial.commit(&bytes) {
         Ok(()) => Outcome::Saved {
             path,
             bytes: bytes.len(),
@@ -127,8 +137,71 @@ where
     }
 }
 
-fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    std::fs::write(path, bytes)
+/// A statement on its way to `target`: a new file in the target's directory
+/// (a rename within one directory replaces the target in one step), removed
+/// when dropped before `commit` has renamed it.
+struct Partial {
+    file: Option<File>,
+    path: PathBuf,
+    target: PathBuf,
+    committed: bool,
+}
+
+impl Partial {
+    /// Creates `.<target name>.<pid>-<n>.part` next to `target`; never an
+    /// existing file.
+    fn create(target: &Path) -> io::Result<Partial> {
+        let name = target
+            .file_name()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a file path"))?;
+        let directory = target.parent().unwrap_or(Path::new("/"));
+        for attempt in 0..100u32 {
+            let mut file_name = OsString::from(".");
+            file_name.push(name);
+            file_name.push(format!(".{}-{attempt}.part", std::process::id()));
+            let path = directory.join(file_name);
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(file) => {
+                    return Ok(Partial {
+                        file: Some(file),
+                        path,
+                        target: target.to_path_buf(),
+                        committed: false,
+                    })
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(io::Error::new(io::ErrorKind::AlreadyExists, "no free temporary file name"))
+    }
+
+    fn commit(self, bytes: &[u8]) -> io::Result<()> {
+        self.commit_with(bytes, |file, bytes| file.write_all(bytes))
+    }
+
+    /// `commit` with `write` putting the bytes into the temporary file (a
+    /// test makes it fail halfway).
+    fn commit_with(mut self, bytes: &[u8], write: impl FnOnce(&mut File, &[u8]) -> io::Result<()>) -> io::Result<()> {
+        let mut file = self
+            .file
+            .take()
+            .ok_or_else(|| io::Error::other("the temporary file is closed"))?;
+        write(&mut file, bytes)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&self.path, &self.target)?;
+        self.committed = true;
+        Ok(())
+    }
+}
+
+impl Drop for Partial {
+    fn drop(&mut self) {
+        if !self.committed {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -242,20 +315,76 @@ mod tests {
 
     const CSV_RESPONSE: &[u8] = b"HTTP/1.1 200 OK\r\ncontent-type: text/csv; charset=utf-8\r\ncontent-length: 9\r\nconnection: close\r\n\r\na,b\n1,2\n\n";
 
+    /// The names in `directory`, sorted.
+    fn files(directory: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
     #[tokio::test]
     async fn a_chosen_path_gets_the_buttons_route_once() {
         let (origin, seen) = server(CSV_RESPONSE).await;
         let api = Api::new(&origin).unwrap();
-        let path = scratch_dir("chosen").join("acme-statement-M001-2026-07.csv");
+        let directory = scratch_dir("chosen");
+        let path = directory.join("acme-statement-M001-2026-07.csv");
         let outcome = press(Seam::Path(path.clone()).choose("ignored.csv".to_owned()), || {
             api.statement("M001", "2026-07")
         })
         .await;
         assert_eq!(outcome, Outcome::Saved { path: path.clone(), bytes: 9 });
         assert_eq!(std::fs::read(&path).unwrap(), b"a,b\n1,2\n\n");
+        assert_eq!(files(&directory), ["acme-statement-M001-2026-07.csv"]);
         let requests = seen.lock().unwrap().clone();
         assert_eq!(requests.len(), 1);
         assert!(requests[0].starts_with("GET /m/M001/2026-07.csv HTTP/1.1\r\n"), "{}", requests[0]);
+    }
+
+    #[tokio::test]
+    async fn a_saved_statement_replaces_the_one_at_the_path() {
+        let (origin, _) = server(CSV_RESPONSE).await;
+        let api = Api::new(&origin).unwrap();
+        let directory = scratch_dir("replace");
+        let path = directory.join("s.csv");
+        std::fs::write(&path, b"an older statement").unwrap();
+        let outcome = press(Seam::Path(path.clone()).choose("s.csv".to_owned()), || api.statement("M001", "2026-07")).await;
+        assert_eq!(outcome, Outcome::Saved { path: path.clone(), bytes: 9 });
+        assert_eq!(std::fs::read(&path).unwrap(), b"a,b\n1,2\n\n");
+        assert_eq!(files(&directory), ["s.csv"]);
+    }
+
+    // A directory the file cannot go to fails the press before its request,
+    // so no press is counted for a file that is never written.
+    #[tokio::test]
+    async fn a_directory_that_cannot_take_the_file_requests_nothing() {
+        let (origin, seen) = server(CSV_RESPONSE).await;
+        let api = Api::new(&origin).unwrap();
+        let path = scratch_dir("missing").join("no-such-directory").join("s.csv");
+        let outcome = press(Seam::Path(path.clone()).choose("s.csv".to_owned()), || api.statement("M001", "2026-07")).await;
+        let Outcome::Failed(error) = outcome else { panic!("{outcome:?}") };
+        assert!(error.starts_with(&format!("could not write {}: ", path.display())), "{error}");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(seen.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_write_that_fails_halfway_keeps_the_old_statement_and_no_temporary_file() {
+        let directory = scratch_dir("halfway");
+        let path = directory.join("s.csv");
+        std::fs::write(&path, b"an older statement").unwrap();
+        let partial = Partial::create(&path).unwrap();
+        let error = partial
+            .commit_with(b"a,b\n1,2\n", |file, bytes| {
+                file.write_all(&bytes[..3])?;
+                Err(io::Error::other("disk full"))
+            })
+            .unwrap_err();
+        assert_eq!(error.to_string(), "disk full");
+        assert_eq!(std::fs::read(&path).unwrap(), b"an older statement");
+        assert_eq!(files(&directory), ["s.csv"]);
     }
 
     #[tokio::test]
@@ -278,5 +407,6 @@ mod tests {
         let outcome = press(Seam::Path(path.clone()).choose("s.csv".to_owned()), || api.statement("M001", "2026-07")).await;
         assert_eq!(outcome.message().unwrap(), "Download failed: GET /m/M001/2026-07.csv: 502 Bad Gateway");
         assert!(!path.exists());
+        assert!(files(path.parent().unwrap()).is_empty(), "the temporary file is left");
     }
 }

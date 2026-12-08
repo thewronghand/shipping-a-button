@@ -16,8 +16,10 @@ import { connect } from "node:net";
 // reads each hole's markup from portal-leptos, which reads settlement and
 // counter. Each failure ends as before:
 //   - settlement or counter failing for portal-leptos (Istio abort on their
-//     data port for source app portal-leptos): portal-leptos answers 502 and
-//     the hole fails after the head: `--expect truncated`;
+//     data port for source app portal-leptos): portal-leptos answers the
+//     kernel's mapped status (an abort's 503 stays 503, 404 stays 404, any
+//     other failure is 502) and the hole fails after the head:
+//     `--expect truncated`;
 //   - portal-leptos failing, or answering after getJson's 10 s (Istio abort or
 //     delay on its port 8080): `--expect truncated`;
 //   - portal-leptos not ready (scaled to zero): the route's readiness gate

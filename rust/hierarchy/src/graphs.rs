@@ -86,9 +86,11 @@ pub struct Neo4j {
 
 // neo4j-driver `connectionTimeout`: it fails a connection not established
 // within 10 s, so a black-holed Neo4j cannot hold an operation (and with it
-// the shutdown) past its 20 s deadline. neo4rs opens its pooled connections
-// without a timeout, so each operation is bounded by it instead; unlike
-// neo4j-driver, that also fails a query stalled on an open connection.
+// the shutdown) past its 20 s deadline. neo4rs has no connection timeout (it
+// opens its pooled connections without one), so each whole operation is
+// bounded by the same 10 s instead; unlike neo4j-driver, that also fails a
+// query stalled on an open connection, so the error names the operation, not
+// the connection.
 const CONNECTION_TIMEOUT: Duration = Duration::from_millis(10_000);
 
 fn neo4j_error(error: impl fmt::Display) -> Error {
@@ -176,8 +178,8 @@ impl GraphDriver for Neo4j {
             .await
             .unwrap_or_else(|_| {
                 Err(Error::new(format!(
-                    "Failed to establish connection in {}ms",
-                    self.timeout.as_millis()
+                    "The Neo4j operation exceeded {:?}",
+                    self.timeout
                 )))
             })
     }
@@ -876,6 +878,7 @@ mod tests {
         let url = format!("bolt://{}", silent.local_addr().unwrap());
         let mut neo4j = Neo4j::connect(&url).await.unwrap();
         assert_eq!(neo4j.timeout, CONNECTION_TIMEOUT);
+        assert_eq!(format!("{CONNECTION_TIMEOUT:?}"), "10s");
         neo4j.timeout = Duration::from_millis(300);
         let failed = tokio::time::timeout(
             Duration::from_secs(5),
@@ -885,7 +888,7 @@ mod tests {
         .expect("the operation is bounded");
         assert_eq!(
             failed.unwrap_err().to_string(),
-            "Failed to establish connection in 300ms"
+            "The Neo4j operation exceeded 300ms"
         );
         // `graphs.close()` at shutdown: the pool is gone.
         let graphs = Graphs::new(neo4j, "http://127.0.0.1:9".to_owned());

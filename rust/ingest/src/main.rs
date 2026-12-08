@@ -509,9 +509,16 @@ mod tests {
         let failed = pending.borrow().len();
         assert!(failed > 0 && failed < messages.len(), "{failed}");
         cluster.partition_leader("ingest-test", 1, Some(1)).unwrap();
-        send_batch(&producer, "ingest-test", &messages, &pending)
-            .await
-            .unwrap();
+        // The producer learns of the new leader at a metadata refresh, which
+        // may come after a resent message's 1 s timeout; `publish` retries
+        // such a batch (retry_kafka), and so does this, within a bound.
+        let mut attempts = 1;
+        while let Err(error) = send_batch(&producer, "ingest-test", &messages, &pending).await {
+            assert!(attempts < 20, "after {attempts} attempts: {error}");
+            assert!(!pending.borrow().is_empty());
+            attempts += 1;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
         assert!(pending.borrow().is_empty());
         let landed: i64 = (0..2)
             .map(|partition| {

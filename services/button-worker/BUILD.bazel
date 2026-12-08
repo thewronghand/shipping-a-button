@@ -1,4 +1,5 @@
 load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
 load("@npm//:defs.bzl", "npm_link_all_packages")
 load("//tools:defs.bzl", "LINTABLE", "LOCAL_OUTPUTS", "node_tests")
 
@@ -11,7 +12,7 @@ js_library(
     visibility = ["//services:__subpackages__"],
 )
 
-# The Worker's sources. Its bundle and the workerd binary are Chapter 4 T3's.
+# The Worker's sources.
 js_library(
     name = "lib",
     srcs = ["package.json"] + glob(["src/**/*.ts"], exclude = ["src/**/*.test.ts"]),
@@ -21,4 +22,45 @@ node_tests(
     name = "test",
     srcs = glob(["src/*.test.ts"]),
     data = [":lib"],
+)
+
+# `bun run build` (package.json) from a copy of this directory, as in the
+# Chapter 3 Dockerfile's build stage. Bun names each module in a comment by
+# its real path; the sandbox's inputs are symlinks into the checkout, so it
+# bundles real copies to keep those comments (and the bytes) the same.
+genrule(
+    name = "dist",
+    srcs = [
+        "package.json",
+        "src/handler.ts",
+        "src/probes.ts",
+        "src/worker.ts",
+        "//services:tsconfig.json",
+    ],
+    outs = [
+        "dist/probes.js",
+        "dist/worker.js",
+    ],
+    cmd = " ".join([
+        "out=$$PWD/$(RULEDIR)/dist &&",
+        "bun=$$PWD/$(execpath @bun_darwin_aarch64//:bun) &&",
+        "copy=$$PWD/$(RULEDIR)/dist.src &&",
+        "mkdir -p $$copy/button-worker/src &&",
+        "cp -L services/tsconfig.json $$copy/ &&",
+        "cp -L services/button-worker/package.json $$copy/button-worker/ &&",
+        "cp -L services/button-worker/src/*.ts $$copy/button-worker/src/ &&",
+        "cd $$copy/button-worker &&",
+        "$$bun build src/worker.ts src/probes.ts --outdir $$out",
+        "--format esm --target browser --entry-naming [name].js",
+    ]),
+    tools = ["@bun_darwin_aarch64//:bun"],
+    visibility = ["//visibility:public"],
+)
+
+# The workerd binary for the image's platform (linux arm64): workerd's
+# platform package is chosen by the target platform.
+platform_transition_filegroup(
+    name = "workerd_linux_arm64",
+    srcs = [":node_modules/workerd"],
+    target_platform = "//platforms:linux_arm64",
 )

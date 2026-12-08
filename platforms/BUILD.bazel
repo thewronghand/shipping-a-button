@@ -1,0 +1,10 @@
+# The images' platform (Chapter 4, S-05). Targets built for it pick the
+# linux arm64 variants of npm packages with native binaries (workerd, sharp).
+platform(
+    name = "linux_arm64",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:arm64",
+    ],
+    visibility = ["//visibility:public"],
+)

@@ -8,6 +8,8 @@ exports_files([
     "pnpm-workspace.yaml",
     "pnpm-lock.yaml",
     "patches/kafkajs@2.2.4.patch",
+    # Bun reads the nearest tsconfig when bundling button-worker.
+    "tsconfig.json",
 ])
 
 npm_link_all_packages(name = "node_modules")
@@ -27,6 +29,14 @@ WORKSPACES = [
     "portal-next",
     "settlement",
 ]
+
+# The workspaces' root package.json. next build finds the repository root by
+# its `workspaces` field (as in Chapter 3's image, where it sat beside them).
+js_library(
+    name = "workspace_root",
+    srcs = ["package.json"],
+    visibility = ["//services:__subpackages__"],
+)
 
 js_library(
     name = "eslint_config",
@@ -54,7 +64,7 @@ eslint_bin.eslint_test(
 
 # The first step of `bun run typecheck` (tsc --noEmit over services/tsconfig.json:
 # every */src and tools/). The Next apps' and the design system's own
-# projects stay in the Bun gate until their build targets exist (Chapter 4 T3).
+# projects are //services/{portal-next,api-edge,design-system}:typecheck.
 typescript_bin.tsc_test(
     name = "typecheck",
     args = [

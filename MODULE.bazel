@@ -4,7 +4,16 @@ module(name = "shipping_a_button")
 
 bazel_dep(name = "aspect_rules_js", version = "3.6.1")
 bazel_dep(name = "bazel_lib", version = "3.9.0")
+bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "rules_nodejs", version = "6.7.7")
+
+# A recursive readdir of runfiles fails under rules_js's fs patch (see the
+# patch); portal-next's next-render test does one.
+single_version_override(
+    module_name = "aspect_rules_js",
+    patch_strip = 1,
+    patches = ["//tools:aspect_rules_js-recursive-readdir.patch"],
+)
 
 # The same Node as the images and services/package.json's engines.
 node = use_extension("@rules_nodejs//nodejs:extensions.bzl", "node")
@@ -35,6 +44,30 @@ npm.npm_translate_lock(
     # services/node_modules/.bin/eslint, as `bun run lint` does.
     bins = {"eslint": ["eslint=./bin/eslint.js"]},
     pnpm_lock = "//services:pnpm-lock.yaml",
+    # Storybook imports its framework's preset from its own package, which
+    # finds it only in a hoisted node_modules (Bun's layout; pnpm's
+    # public-hoist-pattern). Linked at //services:node_modules.
+    public_hoist_packages = {"@storybook/nextjs-vite": ["services"]},
     verify_node_modules_ignored = "//:.bazelignore",
 )
+
+# rules_js drops *.md and some config files from every package by default;
+# Bun installs packages whole, and the images carry what Bun installed.
+npm.npm_exclude_package_contents(
+    package = "*",
+    presets = [],
+)
 use_repo(npm, "npm")
+
+# button-worker's bundle is `bun build` (Chapter 2, docs/architecture/chapter-2.md
+# "Deterministic bundle"), the same Bun as services/Dockerfile's bun stage.
+# Only the build host's binary: Bazel runs on one macOS arm64 machine.
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+http_archive(
+    name = "bun_darwin_aarch64",
+    build_file_content = 'exports_files(["bun"])',
+    sha256 = "db17588a4aea8804856825d4bead3f05e1f37276ca606f37e369b4f72f35d3fb",
+    strip_prefix = "bun-darwin-aarch64",
+    urls = ["https://github.com/oven-sh/bun/releases/download/bun-v1.3.5/bun-darwin-aarch64.zip"],
+)

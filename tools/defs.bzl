@@ -9,6 +9,20 @@ LINTABLE = ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.js", "**/*.jsx"
 # Local build outputs a working copy may hold; never sources.
 LOCAL_OUTPUTS = [".next/**", "dist/**", "storybook-static/**", "next-env.d.ts"]
 
+# rules_js package store directories the Next images add to what standalone
+# traced. Labels carry the locked version (and kafkajs its patch hash), so a
+# lockfile change that moves them fails the build here.
+# kafkajs: portal-next's event publisher (the kernel's dependency), patched.
+KAFKAJS = "//services:.aspect_rules_js/node_modules/kafkajs@2.2.4_780464529/dir"
+
+# sharp's linux arm64 binaries (glibc and musl), in place of the build host's.
+LINUX_ARM64_NATIVES = [
+    "//services:.aspect_rules_js/node_modules/@img+sharp-linux-arm64@0.35.6/dir",
+    "//services:.aspect_rules_js/node_modules/@img+sharp-linuxmusl-arm64@0.35.6/dir",
+    "//services:.aspect_rules_js/node_modules/@img+sharp-libvips-linux-arm64@1.3.5/dir",
+    "//services:.aspect_rules_js/node_modules/@img+sharp-libvips-linuxmusl-arm64@1.3.5/dir",
+]
+
 def node_tests(name, srcs, data = [], **kwargs):
     """One js_test per test file, each run as `node --test <file>` (C-02).
 

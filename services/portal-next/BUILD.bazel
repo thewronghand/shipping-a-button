@@ -1,6 +1,9 @@
 load("@aspect_rules_js//js:defs.bzl", "js_library")
 load("@npm//:defs.bzl", "npm_link_all_packages")
+load("@npm//services:typescript/package_json.bzl", typescript_bin = "bin")
+load("@npm//services/portal-next:next/package_json.bzl", next_bin = "bin")
 load("//tools:defs.bzl", "LINTABLE", "LOCAL_OUTPUTS", "node_tests")
+load("//tools:next_app.bzl", "next_app")
 
 npm_link_all_packages(name = "node_modules")
 
@@ -11,21 +14,57 @@ js_library(
     visibility = ["//services:__subpackages__"],
 )
 
-# The front server's sources. The Next build is Chapter 4 T3's.
+# The front server's sources.
 js_library(
     name = "lib",
     srcs = ["package.json"] + glob(["src/**/*.ts"], exclude = ["src/**/*.test.ts"]),
     deps = [":node_modules/@acme/kernel"],
 )
 
-# next-render.test.ts needs a `next build` and skips without one, as under
-# `bun run test` in a fresh checkout; T3 gives it the Bazel build.
+next_bin.next_binary(name = "next_js_binary")
+
+next_app(
+    app = "portal-next",
+    deps = [
+        ":node_modules/@acme/design-system",
+        ":node_modules/@acme/kernel",
+    ],
+    tool = ":next_js_binary",
+)
+
+# next-render.test.ts renders through the real build (it skips without one,
+# as `bun run test` does in a fresh checkout).
 node_tests(
     name = "test",
     srcs = glob(["src/*.test.ts"]),
     data = [
         ":lib",
+        ":next_build",
         ":node_modules/next",
         "//tools:srcs",
+    ],
+)
+
+# `tsc --noEmit -p portal-next` of `bun run typecheck`. Its tsconfig includes the
+# next-env.d.ts and .next/types that next build writes.
+typescript_bin.tsc_test(
+    name = "typecheck",
+    args = [
+        "--noEmit",
+        "-p",
+        "services/portal-next/tsconfig.json",
+    ],
+    data = [
+        "tsconfig.json",
+        ":next_build",
+        ":srcs",
+        ":node_modules/@acme/design-system",
+        ":node_modules/@acme/kernel",
+        ":node_modules/@types/react",
+        ":node_modules/@types/react-dom",
+        ":node_modules/next",
+        ":node_modules/react",
+        ":node_modules/react-dom",
+        "//services:node_modules/@types/node",
     ],
 )

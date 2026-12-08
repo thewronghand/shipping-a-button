@@ -30,3 +30,5 @@ node_tests(
         "//services:node_modules/typescript-eslint",
     ],
 )
+
+exports_files(["next-app-tree.sh"])

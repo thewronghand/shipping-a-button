@@ -1,17 +1,27 @@
 #!/usr/bin/env bash
 # Chapter 4 (S-05) deterministic build gate. Builds the nine images, the
 # HTTP/1 guard Wasm and the manifest that embeds it three times, each time in
-# a new, empty Bazel output base (the repository cache stays: downloads are
-# pinned by hash), and compares their digests: the image manifest digest, or
-# the file's sha256.
-#   run 1, run 2: a cold build of only these targets.
-#   run 3: `bazel test //...` first, then the build, so every other output
-#          (tests, Storybook, typecheck) is already there. next build runs
-#          outside the sandbox and could read an output it does not declare.
+# a new, empty Bazel output base, and compares their digests: the image
+# manifest digest, or the file's sha256. Every action runs again in each
+# output base. What stays is the repository cache (downloads, pinned by hash)
+# and, under it, Bazel 9's repo contents cache: the external repositories as
+# fetched and extracted, which each output base links to. So no run is a
+# build from nothing (review r2 minor 1); that would add
+# --repo_contents_cache= to every command, for about 3 GB more disk per
+# output base.
+#   run 1, run 2: a build of only these targets.
+#   run 3: `bazel test //...` first, then the build: infra/up.sh's order. The
+#          tests build every target, these included (next build among the
+#          other actions, in no set order), so the build after them only
+#          collects the artifacts: the run checks that the bring-up's order
+#          gives the same ones. That next build reads only its declared
+#          inputs, whatever else the output base holds, is
+#          tools/next-build.sh's doing, checked by tools/next-stale-inputs.sh.
 # Exits 1 when any differ, after tools/determinism-diff.ts lists the first
-# differing layer entries. Heavy (three cold builds), so it is a command of
-# its own and not part of infra/up.sh's gates. The same machine is the scope:
-# next build's keys come from this machine's secret (tools/next_build_secret.bzl).
+# differing layer entries. Heavy (three builds in empty output bases), so it
+# is a command of its own and not part of infra/up.sh's gates. The same
+# machine is the scope: next build's keys come from this machine's secret
+# (tools/next_build_secret.bzl).
 # Usage: tools/determinism.sh [empty or new work directory]
 set -euo pipefail
 

@@ -8,6 +8,12 @@ exports_files(
     visibility = ["//visibility:public"],
 )
 
+# The Next apps' inputs digest covers the module settings (tools/next_app.bzl).
+exports_files(
+    ["MODULE.bazel"],
+    visibility = ["//services:__subpackages__"],
+)
+
 exports_files(
     ["infra/k8s/20-mesh.yaml"],
     visibility = ["//infra/envoy:__pkg__"],

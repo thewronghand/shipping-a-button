@@ -22,6 +22,15 @@ test("a pnpm-lock.yaml entry at another version or integrity is reported", () =>
   assert.ok(compare({ ...files, pnpmLock: tampered }).some((line) => line.startsWith("package only in pnpm-lock.yaml: kafkajs@2.2.4")));
 });
 
+test("a peer that pnpm-lock.yaml resolves to another version is reported", () => {
+  const snapshot = "  styled-jsx@5.1.6(@babel/core@7.29.17)(react@19.3.1):\n    dependencies:\n      client-only: 0.0.1\n      react: 19.3.1\n";
+  assert.ok(files.pnpmLock.includes(snapshot));
+  const moved = files.pnpmLock.replace(snapshot, snapshot.replace("react: 19.3.1", "react: 19.3.0"));
+  const found = compare({ ...files, pnpmLock: moved });
+  assert.ok(found.includes("peer edge only in pnpm-lock.yaml: styled-jsx@5.1.6 react react@19.3.0"));
+  assert.ok(found.includes("peer edge only in bun.lock: styled-jsx@5.1.6 react react@19.3.1"));
+});
+
 test("an override that differs from package.json is reported", () => {
   const workspace = files.pnpmWorkspace.replace(/glob: \S+/, "glob: 13.0.6");
   assert.notEqual(workspace, files.pnpmWorkspace);

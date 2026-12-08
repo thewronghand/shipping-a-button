@@ -1,7 +1,6 @@
 load("@aspect_rules_js//js:defs.bzl", "js_library")
 load("@npm//:defs.bzl", "npm_link_all_packages")
 load("@npm//services:typescript/package_json.bzl", typescript_bin = "bin")
-load("@npm//services/portal-next:next/package_json.bzl", next_bin = "bin")
 load("//tools:defs.bzl", "IMAGE_EXCLUDE", "LINTABLE", "LOCAL_OUTPUTS", "node_tests")
 load("//tools:image.bzl", "next_app_image")
 load("//tools:next_app.bzl", "next_app")
@@ -22,15 +21,12 @@ js_library(
     deps = [":node_modules/@acme/kernel"],
 )
 
-next_bin.next_binary(name = "next_js_binary")
-
 next_app(
     app = "portal-next",
     deps = [
         ":node_modules/@acme/design-system",
         ":node_modules/@acme/kernel",
     ],
-    tool = ":next_js_binary",
 )
 
 # next-render.test.ts renders through the real build (it skips without one,

@@ -6,8 +6,61 @@ directory linked from node_modules/@acme/kernel, the front server's sources,
 and packages the image needs beyond what Next traced.
 """
 
-load("@aspect_rules_js//js:defs.bzl", "js_run_binary")
-load("//tools:defs.bzl", "FINDER_FILES", "KAFKAJS", "LINUX_ARM64_NATIVES")
+load("@aspect_rules_js//js:defs.bzl", "js_info_files")
+load("@bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
+load("//tools:defs.bzl", "FINDER_FILES", "KAFKAJS", "LINUX_ARM64_NATIVES", "MACOS_ARM64")
+
+def _next_build_impl(ctx):
+    node = ctx.toolchains["@rules_nodejs//nodejs:toolchain_type"].nodeinfo.node
+    dot_next = ctx.actions.declare_directory(".next")
+    next_env = ctx.actions.declare_file("next-env.d.ts")
+    inputs = depset(transitive = [src[DefaultInfo].files for src in ctx.attr.srcs])
+    args = ctx.actions.args()
+    args.add(node.path)
+    args.add(ctx.bin_dir.path + "/" + ctx.label.package)
+    args.add(dot_next.path)
+    args.add(next_env.path)
+
+    # Directories and symlinks as themselves: tools/next-build.sh copies the
+    # rules_js package directories whole and makes the links again.
+    listed = ctx.actions.args()
+    listed.add_all(inputs, expand_directories = False)
+    listed.use_param_file("%s", use_always = True)
+    listed.set_param_file_format("multiline")
+    ctx.actions.run(
+        executable = ctx.executable._script,
+        arguments = [args, listed],
+        inputs = inputs,
+        tools = [node],
+        outputs = [dot_next, next_env],
+        env = ctx.attr.env,
+        mnemonic = "NextBuild",
+        progress_message = "next build %{label}",
+        # Turbopack, Next 16's default bundler and Chapter 3's, refuses the
+        # rules_js node_modules inside a Bazel sandbox ("Invalid symlink: the
+        # symlink target leaves the filesystem root"); webpack would build
+        # sandboxed but is a different bundler from the images Chapter 3
+        # shipped. So this one action runs unsandboxed (Chapter 4 D4), in a
+        # directory of its declared inputs (tools/next-build.sh).
+        execution_requirements = {"no-sandbox": "1"},
+    )
+    outputs = [next_env, dot_next]
+    return [DefaultInfo(files = depset(outputs), runfiles = ctx.runfiles(files = outputs))]
+
+_next_build = rule(
+    implementation = _next_build_impl,
+    attrs = {
+        "env": attr.string_dict(doc = "The environment of next build."),
+        "srcs": attr.label_list(allow_files = True, doc = "Every input of next build, in the output tree."),
+        "_script": attr.label(
+            default = "//tools:next-build.sh",
+            executable = True,
+            allow_single_file = True,
+            cfg = "exec",
+        ),
+    },
+    toolchains = ["@rules_nodejs//nodejs:toolchain_type"],
+)
 
 def _next_app_tree_impl(ctx):
     dot_next = [f for f in ctx.files.next_build if f.basename == ".next"]
@@ -57,7 +110,7 @@ _next_app_tree = rule(
     },
 )
 
-def next_app(app, tool, deps):
+def next_app(app, deps):
     """`next build` of one workspace and its image tree.
 
     Defines :next_build (the workspace's `.next` and `next-env.d.ts`, as
@@ -66,7 +119,6 @@ def next_app(app, tool, deps):
 
     Args:
         app: the workspace directory name under services/.
-        tool: the workspace's next js_binary.
         deps: linked packages next build reads besides next, react,
             react-dom, their types, TypeScript and @types/node.
     """
@@ -88,12 +140,19 @@ def next_app(app, tool, deps):
     # S-05 deterministic build: the digest tools/next-build-pins.ts pins
     # next build's random values from. Besides the sources it covers the
     # third-party versions (pnpm-lock.yaml), the Node binary that runs
-    # next build, the preload and this script.
+    # next build, the preload, this script and what lays out next build's
+    # directory (review r2 nit 3): this file, tools/next-build.sh, and
+    # MODULE.bazel for the rules_js version and settings, with rules_js's
+    # patch. Any MODULE.bazel change thus gives the Next apps new values too.
     native.genrule(
         name = "next_build_inputs",
         srcs = srcs + [
+            "//:MODULE.bazel",
             "//services:pnpm-lock.yaml",
+            "//tools:aspect_rules_js-recursive-readdir.patch",
+            "//tools:next-build.sh",
             "//tools:next-build-pins.ts",
+            "//tools:next_app.bzl",
         ],
         outs = ["next-build-inputs.sha256"],
         visibility = ["//tools:__pkg__"],
@@ -123,35 +182,39 @@ def next_app(app, tool, deps):
         ],
     )
 
-    # Turbopack, Next 16's default bundler and Chapter 3's, refuses the
-    # rules_js node_modules inside a Bazel sandbox ("Invalid symlink: the
-    # symlink target leaves the filesystem root"); webpack would build
-    # sandboxed but is a different bundler from the images Chapter 3 shipped.
-    # So this one action runs unsandboxed (Chapter 4 D4).
-    js_run_binary(
+    # Every input of next build, as js_run_binary gathers them: the sources
+    # copied to the output tree, and the files of the linked packages and
+    # their package store entries.
+    build_srcs = srcs + [
+        ":next_build_inputs",
+        ":next_build_keys",
+        "//tools:next_build_pins",
+    ]
+    copy_to_bin(
+        name = "next_build_srcs",
+        srcs = build_srcs,
+        tags = ["manual"],
+    )
+    js_info_files(
+        name = "next_build_js_info_files",
+        srcs = build_srcs,
+        tags = ["manual"],
+    )
+    _next_build(
         name = "next_build",
-        srcs = srcs + [
-            ":next_build_inputs",
-            ":next_build_keys",
-            "//tools:next_build_pins",
+        srcs = [
+            ":next_build_js_info_files",
+            ":next_build_srcs",
         ],
-        args = ["build"],
-        chdir = native.package_name(),
         env = {
             "NEXT_TELEMETRY_DISABLED": "1",
-            # Both paths are relative to chdir, bazel-out/<config>/bin/<package>.
+            # Both paths are relative to the workspace's directory in the
+            # output tree, where next build runs.
             "ACME_NEXT_INPUTS_FILE": "next-build-inputs.sha256",
             "ACME_NEXT_KEYS_FILE": "next-build-keys.json",
             "NODE_OPTIONS": "--import=" + "../" * len(native.package_name().split("/")) + "tools/next-build-pins.ts",
         },
-        mnemonic = "NextBuild",
-        out_dirs = [".next"],
-        outs = ["next-env.d.ts"],
-        progress_message = "next build %{label}",
-        # Only on the build action: a tag would also reach the copies of the
-        # sources into the output tree, which other targets make too.
-        execution_requirements = {"no-sandbox": "1"},
-        tool = tool,
+        exec_compatible_with = MACOS_ARM64,
         visibility = [
             "//services:__subpackages__",
             "//tools:__pkg__",

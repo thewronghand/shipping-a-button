@@ -1,6 +1,6 @@
 load("@aspect_rules_js//js:defs.bzl", "js_binary", "js_library")
 load("@bazel_lib//lib:copy_file.bzl", "copy_file")
-load("//tools:defs.bzl", "LINTABLE", "node_tests")
+load("//tools:defs.bzl", "LINTABLE", "MACOS_ARM64", "node_tests")
 
 exports_files(["defs.bzl"])
 
@@ -67,9 +67,12 @@ js_library(
 
 exports_files(
     [
+        "aspect_rules_js-recursive-readdir.patch",
+        "next-build.sh",
         "next-build-inputs.sh",
         "next-build-keys.ts",
         "next-build-pins.ts",
+        "next_app.bzl",
     ],
     visibility = ["//services:__subpackages__"],
 )
@@ -120,7 +123,10 @@ copy_file(
 
 js_library(
     name = "shell_scripts",
-    srcs = glob(["*.sh"]),
+    srcs = glob([
+        "*.sh",
+        "load/*.sh",
+    ]),
 )
 
 node_tests(
@@ -131,4 +137,5 @@ node_tests(
         ":shellcheck_bin",
         "//:infra_scripts",
     ],
+    exec_compatible_with = MACOS_ARM64,
 )

@@ -1,6 +1,6 @@
 load("@aspect_rules_js//js:defs.bzl", "js_library")
 load("@npm//:defs.bzl", "npm_link_all_packages")
-load("//tools:defs.bzl", "IMAGE_EXCLUDE", "LINTABLE", "LOCAL_OUTPUTS", "WORKERD_LINUX_ARM64", "node_tests")
+load("//tools:defs.bzl", "IMAGE_EXCLUDE", "LINTABLE", "LOCAL_OUTPUTS", "MACOS_ARM64", "WORKERD_LINUX_ARM64", "node_tests")
 load("//tools:image.bzl", "acme_image", "image_layer")
 
 npm_link_all_packages(name = "node_modules")
@@ -58,6 +58,8 @@ genrule(
         "$$bun build src/worker.ts src/probes.ts --outdir $$out",
         "--format esm --target browser --entry-naming [name].js",
     ]),
+    # The Bun binary is darwin arm64's (MODULE.bazel).
+    exec_compatible_with = MACOS_ARM64,
     tools = ["@bun_darwin_aarch64//:bun"],
     visibility = ["//visibility:public"],
 )

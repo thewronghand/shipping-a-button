@@ -3,9 +3,10 @@
 # Next workspace's :next_build_inputs. tools/next-build-pins.ts derives the
 # BUILD_ID and Math.random's seed from it, tools/next-build-keys.ts the keys
 # (with this machine's secret). Third-party packages count through
-# pnpm-lock.yaml; the Node binary and this script are listed like sources;
-# directories (package links) are skipped, their files are listed on their
-# own.
+# pnpm-lock.yaml, rules_js through MODULE.bazel; the Node binary, this script
+# and the build's rule and script (tools/next_app.bzl, tools/next-build.sh)
+# are listed like sources; directories (package links) are skipped, their
+# files are listed on their own.
 # Usage: next-build-inputs.sh <output> <file>...
 set -euo pipefail
 

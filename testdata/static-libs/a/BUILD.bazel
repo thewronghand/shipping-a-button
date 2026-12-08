@@ -1,0 +1,9 @@
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+# An archive named libsame.a, as in the sibling package (../BUILD.bazel).
+cc_library(
+    name = "same",
+    srcs = ["same.c"],
+    tags = ["manual"],
+    visibility = ["//testdata/static-libs:__pkg__"],
+)

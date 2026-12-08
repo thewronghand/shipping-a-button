@@ -3,15 +3,40 @@
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
 
+def duplicate_archive_names(paths):
+    """The file names that more than one of these distinct paths share.
+
+    Args:
+        paths: archive paths.
+
+    Returns:
+        The repeated file names, sorted.
+    """
+    seen = {}
+    repeated = {}
+    for path in paths:
+        name = path.rsplit("/", 1)[-1]
+        if name in seen and seen[name] != path:
+            repeated[name] = True
+        seen[name] = path
+    return sorted(repeated.keys())
+
 def _static_libs_dir_impl(ctx):
     out = ctx.actions.declare_directory(ctx.label.name)
-    libs = []
+    libs = {}
     for dep in ctx.attr.deps:
         for linker_input in dep[CcInfo].linking_context.linker_inputs.to_list():
             for library in linker_input.libraries:
                 archive = library.static_library or library.pic_static_library
                 if archive:
-                    libs.append(archive)
+                    libs[archive.path] = archive
+    libs = libs.values()
+
+    # One directory holds them by file name: a second archive of the same
+    # name would silently replace the first.
+    repeated = duplicate_archive_names([lib.path for lib in libs])
+    if repeated:
+        fail("static_libs_dir: archives share a file name: " + ", ".join(repeated))
     ctx.actions.run_shell(
         inputs = libs,
         outputs = [out],
@@ -76,4 +101,22 @@ linux_arm64_release = rule(
     implementation = _linux_arm64_release_impl,
     doc = "Its sources built for //platforms:linux_arm64 in `opt` mode (a release build: every crate at opt-level 3, the C libraries at -O2), as a server binary ships.",
     attrs = {"srcs": attr.label_list(cfg = _linux_arm64_release_transition)},
+)
+
+def _static_libs_dir_refusal_test_impl(ctx):
+    # A transitioned attribute is a list of one.
+    target = ctx.attr.target[0]
+    causes = target[AnalysisFailureInfo].causes.to_list() if AnalysisFailureInfo in target else []
+    refused = [cause for cause in causes if "archives share a file name" in cause.message]
+    return [AnalysisTestResultInfo(
+        success = len(refused) > 0,
+        message = "refused" if refused else "%s accepted archives that share a file name" % target.label,
+    )]
+
+static_libs_dir_refusal_test = rule(
+    implementation = _static_libs_dir_refusal_test_impl,
+    doc = "Passes when `target`, a static_libs_dir, fails analysis because two of its archives share a file name.",
+    attrs = {"target": attr.label(cfg = analysis_test_transition(settings = {"//command_line_option:allow_analysis_failures": "True"}))},
+    test = True,
+    analysis_test = True,
 )

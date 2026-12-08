@@ -104,8 +104,9 @@ JS
 # dependency audit (C-06) and the Storybook static build. No image builds
 # Storybook, and its glob is overridden outside the consumer's declared range
 # (SECURITY.md 2.3), so this build is what proves the override still works.
-# Any finding fails the bring-up.
-(cd services && bun install --frozen-lockfile && bun run test && bun run typecheck && bun run lint && bun audit && bun run --cwd design-system storybook:build)
+# Any finding fails the bring-up. Chapter 4 adds the lockfile cross-check:
+# Bazel reads services/pnpm-lock.yaml, which must be derived from bun.lock.
+(cd services && bun install --frozen-lockfile && ../tools/pnpm-lock.sh check && bun run test && bun run typecheck && bun run lint && bun audit && bun run --cwd design-system storybook:build)
 
 # A fresh machine needs only the listed tools and a running Docker daemon.
 cluster_present=false

@@ -31,8 +31,9 @@ neo4rs = "=0.8.0"
 # with its own zlib and zstd (MODULE.bazel).
 rdkafka = { version = "=0.40.0", default-features = false, features = ["tokio"] }
 serde = { version = "=1.0.229", features = ["derive"] }
-# Object members keep their insertion order, as in a JavaScript object.
-serde_json = { version = "=1.0.157", features = ["preserve_order"] }
+# Object members keep their insertion order, as in a JavaScript object;
+# raw_value lets a beacon body be read member by member (http.rs).
+serde_json = { version = "=1.0.157", features = ["preserve_order", "raw_value"] }
 sha2 = "=0.10.9"
 tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 uuid = { version = "=1.29.3", features = ["v4"] }

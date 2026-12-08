@@ -28,7 +28,6 @@ use tokio::time::Instant;
 use crate::error::{Error, Result};
 use crate::json::{parse_json_as, stringify};
 use crate::time::iso_timestamp_now;
-use crate::validation::object;
 
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
@@ -151,12 +150,96 @@ impl Request {
             }
         }
         // Buffer.toString("utf8") replaces invalid sequences.
-        let parsed: Value = serde_json::from_str(&String::from_utf8_lossy(&bytes))
-            .map_err(|_| Error::http(400, "invalid JSON object"))?;
-        object(&parsed)
-            .cloned()
-            .map_err(|_| Error::http(400, "invalid JSON object"))
+        parse_object(&String::from_utf8_lossy(&bytes))
+            .ok_or_else(|| Error::http(400, "invalid JSON object"))
     }
+}
+
+/// `object(JSON.parse(text))`. serde_json refuses three things JSON.parse
+/// accepts: a `\u` escape of a lone surrogate in a key or a string (a
+/// JavaScript string can hold one), nesting past 128 levels, and a number
+/// past f64 (JavaScript reads Infinity). The escape is read as U+FFFD, and a member serde cannot hold
+/// becomes null. Neither changes an answer: a beacon reads only
+/// `merchant_id` and `period`, which fail their patterns either way, and
+/// ignores every other member, as Node does.
+fn parse_object(text: &str) -> Option<Map<String, Value>> {
+    let text = replace_lone_surrogate_escapes(text);
+    serde_json::from_str::<Members>(&text)
+        .ok()
+        .map(|members| members.0)
+}
+
+/// A JSON object read member by member: each member is first skipped as raw
+/// text (no depth limit, no number range), then read as a value if it can be.
+struct Members(Map<String, Value>);
+
+impl<'de> serde::Deserialize<'de> for Members {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = Members;
+            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                formatter.write_str("a JSON object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut access: A,
+            ) -> std::result::Result<Members, A::Error> {
+                let mut members = Map::new();
+                // A repeated key keeps its first place and takes the last value,
+                // as in JSON.parse.
+                while let Some((key, raw)) =
+                    access.next_entry::<String, Box<serde_json::value::RawValue>>()?
+                {
+                    let value = serde_json::from_str(raw.get()).unwrap_or(Value::Null);
+                    members.insert(key, value);
+                }
+                Ok(Members(members))
+            }
+        }
+        deserializer.deserialize_map(Visitor)
+    }
+}
+
+/// Rewrites each `\u` escape of an unpaired surrogate as `\uFFFD`. A backslash
+/// outside a string is invalid JSON either way.
+fn replace_lone_surrogate_escapes(text: &str) -> std::borrow::Cow<'_, str> {
+    let bytes = text.as_bytes();
+    let escaped_unit = |at: usize| -> Option<u16> {
+        let escape = bytes.get(at..at + 6)?;
+        if !escape.starts_with(b"\\u") || !escape[2..].iter().all(u8::is_ascii_hexdigit) {
+            return None;
+        }
+        u16::from_str_radix(std::str::from_utf8(&escape[2..]).ok()?, 16).ok()
+    };
+    let mut replaced = String::new();
+    let (mut at, mut copied) = (0, 0);
+    while at < bytes.len() {
+        if bytes[at] != b'\\' {
+            at += 1;
+            continue;
+        }
+        match escaped_unit(at) {
+            Some(0xD800..=0xDBFF) if matches!(escaped_unit(at + 6), Some(0xDC00..=0xDFFF)) => {
+                at += 12;
+            }
+            Some(0xD800..=0xDFFF) => {
+                replaced.push_str(&text[copied..at]);
+                replaced.push_str("\\uFFFD");
+                at += 6;
+                copied = at;
+            }
+            Some(_) => at += 6,
+            None => at += 2,
+        }
+    }
+    if copied == 0 {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    replaced.push_str(&text[copied..]);
+    std::borrow::Cow::Owned(replaced)
 }
 
 type Reply = hyper::Response<Full<Bytes>>;
@@ -1274,6 +1357,28 @@ mod tests {
         .expect("the third handler wrote");
         assert_eq!(*lock(&written), [true, false, false]);
         servers.close().await;
+    }
+
+    #[test]
+    fn objects_parse_as_json_parse_reads_them() {
+        let parse = |text: &str| parse_object(text).map(|members| stringify(&members));
+        let deep = format!("{}{}", "[".repeat(2_000), "]".repeat(2_000));
+        assert_eq!(
+            parse(&format!(
+                r#"{{"a":{deep},"b":1e400,"c":"\ud800\ud83d\ude00\udc00","d":"\\ud800"}}"#
+            )),
+            Some(format!(
+                r#"{{"a":null,"b":null,"c":"{}","d":"\\ud800"}}"#,
+                "\u{fffd}\u{1f600}\u{fffd}"
+            ))
+        );
+        assert_eq!(
+            parse(r#"{"b":1,"a":2,"b":3}"#),
+            Some(r#"{"b":3,"a":2}"#.to_owned())
+        );
+        for refused in ["[]", "null", "\"x\"", "{", "{\"a\":1}x", "{\"a\":\\u0041}"] {
+            assert_eq!(parse(refused), None, "{refused}");
+        }
     }
 
     #[tokio::test]

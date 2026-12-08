@@ -238,4 +238,56 @@ mod tests {
         assert!(!sent[0].contains("merchant_id"));
         servers.close().await;
     }
+
+    // Measured against services/interactions on Node 24: JSON.parse accepts a
+    // lone surrogate escape, nesting past 128 levels and 1e400, so only the
+    // two context members decide the answer.
+    #[tokio::test]
+    async fn members_serde_cannot_hold_are_answered_as_node_does() {
+        let keys = Arc::new(Mutex::new(Vec::<Option<String>>::new()));
+        let publish: Publish = {
+            let keys = Arc::clone(&keys);
+            Arc::new(move |_topic, _event, key| {
+                keys.lock().unwrap().push(key);
+                Box::pin(async { Ok(()) })
+            })
+        };
+        let mut servers = HttpServers::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            "127.0.0.1:0".parse().unwrap(),
+            interaction_handler(publish),
+            ready_now(|| true),
+            Arc::new(require_interaction_method),
+        )
+        .await
+        .unwrap();
+        let base = servers.application;
+        let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
+        for (body, expected) in [
+            (r#"{"note":"\ud800"}"#.to_owned(), 204),
+            (format!(r#"{{"note":{deep}}}"#), 204),
+            (r#"{"note":1e400}"#.to_owned(), 204),
+            (r#"{"note":"\udc00\ud800x"}"#.to_owned(), 204),
+            (r#"{"merchant_id":"\ud800"}"#.to_owned(), 400),
+            (r#"{"merchant_id":1e400}"#.to_owned(), 400),
+            (format!(r#"{{"merchant_id":{deep}}}"#), 400),
+            (
+                r#"{"merchant_id":"M001","merchant_id":"M002"}"#.to_owned(),
+                204,
+            ),
+            (r#"{"note":"\\ud800"}"#.to_owned(), 204),
+            (r#"{"\ud800":1}"#.to_owned(), 204),
+        ] {
+            assert_eq!(
+                status(base, "POST", "/i/button-hovered", Some(&body)).await,
+                expected,
+                "{body}"
+            );
+        }
+        assert_eq!(
+            *keys.lock().unwrap(),
+            [None, None, None, None, Some("M002".to_owned()), None, None]
+        );
+        servers.close().await;
+    }
 }

@@ -19,8 +19,11 @@ import { fileURLToPath } from "node:url";
 
 const dist = fileURLToPath(new URL("../rust/button-worker/dist/", import.meta.url));
 const workerd = fileURLToPath(new URL("../services/node_modules/.aspect_rules_js/@cloudflare+workerd-darwin-arm64@1.20261202.1/node_modules/@cloudflare/workerd-darwin-arm64/bin/workerd", import.meta.url));
-// Both come from Bazel (//tools:button_worker_test); elsewhere every test skips.
-const skip = !(existsSync(dist) && existsSync(workerd)) && "not under Bazel";
+// Both come from Bazel (//tools:button_worker_test). Under Bazel (TEST_SRCDIR
+// set) a missing one fails every test, so a workerd upgrade that leaves the
+// path above behind cannot pass as skips; elsewhere (plain `node --test`)
+// every test skips.
+const skip = process.env.TEST_SRCDIR === undefined && "not under Bazel";
 
 const csv = "date,amount\n2026-07-01,100\n";
 const disposition = 'attachment; filename="acme-statement-M001-2026-07.csv"';
@@ -58,6 +61,7 @@ const ports = { http: 0, probes: 0 };
 
 before(async () => {
   if (skip) return;
+  for (const path of [dist, workerd]) assert.ok(existsSync(path), `${path} is missing under Bazel`);
   await new Promise<void>((resolve) => button.listen(0, "127.0.0.1", resolve));
   const address = button.address();
   assert.ok(address !== null && typeof address === "object");

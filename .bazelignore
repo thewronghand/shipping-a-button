@@ -4,5 +4,4 @@ services/node_modules
 services/kernel/node_modules
 services/portal-next/node_modules
 services/api-edge/node_modules
-services/button-worker/node_modules
 services/design-system/node_modules

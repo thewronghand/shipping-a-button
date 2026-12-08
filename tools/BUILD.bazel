@@ -32,3 +32,8 @@ node_tests(
 )
 
 exports_files(["next-app-tree.sh"])
+
+exports_files(
+    ["http1-guard-yaml.ts"],
+    visibility = ["//infra/envoy:__pkg__"],
+)

@@ -3,6 +3,11 @@
 # rules_js pulls in Aspect's usage reporting module; it honours DO_NOT_TRACK.
 common --repo_env=DO_NOT_TRACK=1
 
+# rules_rust adds -Cembed-bitcode=no unless LTO is set through its own flag,
+# and rustc rejects that next to http1-guard's -Clto=yes. `manual` leaves LTO
+# to each target's rustc_flags (infra/envoy/BUILD.bazel).
+common --@rules_rust//rust/settings:lto=manual
+
 # Show the log of a failing test, not only its name.
 test --test_output=errors
 

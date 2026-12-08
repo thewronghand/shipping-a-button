@@ -1,0 +1,53 @@
+load("@bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
+load("@rules_rust//rust:defs.bzl", "rust_shared_library")
+
+platform(
+    name = "wasm32",
+    constraint_values = [
+        "@platforms//cpu:wasm32",
+        "@platforms//os:none",
+    ],
+)
+
+# The flags tools/build-http1-guard.ts passed to rustc.
+rust_shared_library(
+    name = "http1_guard_lib",
+    srcs = ["http1-guard.rs"],
+    crate_name = "http1_guard",
+    crate_root = "http1-guard.rs",
+    edition = "2021",
+    rustc_flags = [
+        "-Copt-level=z",
+        "-Clto=yes",
+        "-Cpanic=abort",
+        "-Cstrip=symbols",
+    ],
+    # Its proxy-wasm imports link only on wasm32; `bazel build //...` skips
+    # it on the host and builds it through :http1_guard_wasm.
+    target_compatible_with = ["@platforms//cpu:wasm32"],
+)
+
+platform_transition_filegroup(
+    name = "http1_guard_wasm",
+    srcs = [":http1_guard_lib"],
+    target_platform = ":wasm32",
+    visibility = ["//visibility:public"],
+)
+
+# 20-mesh.yaml with the payload above as its base64 `inline_bytes`.
+# //:http1_guard_yaml checks the committed manifest against it.
+genrule(
+    name = "http1_guard_yaml",
+    srcs = [
+        ":http1_guard_wasm",
+        "//:infra/k8s/20-mesh.yaml",
+    ],
+    outs = ["20-mesh.yaml"],
+    cmd = "$(NODE_PATH) $(execpath //tools:http1-guard-yaml.ts) $(execpath :http1_guard_wasm) $(execpath //:infra/k8s/20-mesh.yaml) $@",
+    toolchains = ["@nodejs_toolchains//:resolved_toolchain"],
+    tools = [
+        "//tools:http1-guard-yaml.ts",
+        "@nodejs_toolchains//:resolved_toolchain",
+    ],
+    visibility = ["//:__pkg__"],
+)

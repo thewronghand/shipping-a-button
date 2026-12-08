@@ -801,6 +801,9 @@ fn projection_consumer(
         .set("group.id", format!("{name}-{}", uuid::Uuid::new_v4()))
         .set("allow.auto.create.topics", "false")
         .set("session.timeout.ms", "60000")
+        // KafkaJS has no poll deadline; hierarchy's store retries may hold one
+        // event for minutes. librdkafka's maximum keeps the member in the group.
+        .set("max.poll.interval.ms", "86400000")
         // KafkaJS `maxWaitTimeInMs: 1_000, maxBytesPerPartition: 1_048_576`.
         .set("fetch.wait.max.ms", "1000")
         .set("max.partition.fetch.bytes", "1048576")

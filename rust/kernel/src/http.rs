@@ -19,6 +19,7 @@ use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{Map, Value};
+use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
@@ -76,7 +77,33 @@ pub struct Request {
     body: Option<Incoming>,
     // Node `requestTimeout`: the whole request, body included, within 5 s.
     deadline: Instant,
+    late: Option<Arc<Late>>,
 }
+
+/// The answers Node's server writes on the socket itself and then destroys
+/// it (`socketOnError`, when nothing was written yet): a head not received
+/// within `headersTimeout` of the accept or a body not received within
+/// `requestTimeout` (`checkConnections`) gets a bare 408, a head over
+/// `maxHeaderSize` a bare 431. hyper would add headers, so the connection
+/// writes them itself (`serve_connection`).
+struct Late {
+    received: watch::Sender<bool>,
+    answer: watch::Sender<Option<&'static [u8]>>,
+}
+
+impl Late {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            received: watch::channel(false).0,
+            answer: watch::channel(None).0,
+        })
+    }
+}
+
+// Node's `requestTimeoutResponse` and `requestHeaderFieldsTooLargeResponse`.
+const REQUEST_TIMEOUT_REPLY: &[u8] = b"HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n";
+const HEADER_FIELDS_TOO_LARGE_REPLY: &[u8] =
+    b"HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\n\r\n";
 
 impl Request {
     pub fn method(&self) -> &Method {
@@ -105,8 +132,14 @@ impl Request {
         let mut bytes = Vec::new();
         loop {
             let frame = match tokio::time::timeout_at(self.deadline, body.frame()).await {
-                // Node answered a request that outlived `requestTimeout` with 408.
-                Err(_) => return Err(Error::http(408, "request timeout")),
+                // Node answered a request that outlived `requestTimeout` with a
+                // bare 408 (`Late`); the handler's own answer is not written.
+                Err(_) => {
+                    if let Some(late) = &self.late {
+                        late.answer.send_replace(Some(REQUEST_TIMEOUT_REPLY));
+                    }
+                    return Err(Error::http(408, "request timeout"));
+                }
                 Ok(None) => break,
                 Ok(Some(frame)) => frame.map_err(|_| Error::http(400, "invalid JSON object"))?,
             };
@@ -131,6 +164,7 @@ type Reply = hyper::Response<Full<Bytes>>;
 struct ResponseState {
     sender: Mutex<Option<oneshot::Sender<Reply>>>,
     finished: watch::Receiver<Option<bool>>,
+    late: Arc<Late>,
 }
 
 /// The response of one request (`ServerResponse`). Cloning shares it.
@@ -179,6 +213,10 @@ impl Response {
         let Some(sender) = lock(&self.state.sender).take() else {
             return false;
         };
+        // The connection answers a timed-out request itself.
+        if self.state.late.answer.borrow().is_some() {
+            return false;
+        }
         let Ok(response) = reply(status, body.into(), content_type, extra) else {
             return false;
         };
@@ -347,31 +385,27 @@ impl Application {
 /// Node `maxHeaderSize`, counted as Node counts it: the bytes of the request
 /// target and of each header name and value, not the method, the version,
 /// ": " or line ends (llhttp's spans, summed by node_http_parser). A count of
-/// `limit` or more is refused with a bare 431, and the connection closes
-/// (hyper adds Content-Length: 0 and Date). hyper drops a value's trailing
-/// spaces and tabs, which Node counts, so a head padded that way near the
-/// limit may pass here where Node refused it.
-fn oversized(parts: &hyper::http::request::Parts, limit: usize) -> Option<Result<Reply>> {
+/// `limit` or more gets Node's bare 431 (`Late`). hyper drops a value's
+/// trailing spaces and tabs, which Node counts, so a head padded that way
+/// near the limit may pass here where Node refused it.
+fn oversized(parts: &hyper::http::request::Parts, limit: usize) -> bool {
     let counted = parts.uri.to_string().len()
         + parts
             .headers
             .iter()
             .map(|(name, value)| name.as_str().len() + value.len())
             .sum::<usize>();
-    (counted >= limit).then(|| {
-        let mut response = hyper::Response::new(Full::new(Bytes::new()));
-        *response.status_mut() = StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE;
-        response
-            .headers_mut()
-            .insert(CONNECTION, HeaderValue::from_static("close"));
-        Ok(response)
-    })
+    counted >= limit
 }
 
-fn builder(
-    max_header_size: usize,
-    headers_timeout: Duration,
-) -> hyper::server::conn::http1::Builder {
+/// Marks the request as answered by the connection (`Late`); the service
+/// then ends the connection without a response of its own.
+fn refuse(late: &Late, answer: &'static [u8]) -> Result<Reply> {
+    late.answer.send_replace(Some(answer));
+    Err(Error::new("answered by the connection"))
+}
+
+fn builder(max_header_size: usize) -> hyper::server::conn::http1::Builder {
     let mut builder = hyper::server::conn::http1::Builder::new();
     builder
         // Node: every response says `Connection: close`, and only a
@@ -387,9 +421,9 @@ fn builder(
         // Node's `maxHeadersCount` (2000); Node dropped headers beyond it,
         // hyper refuses the request.
         .max_headers(2_000)
-        // Node `headersTimeout`. Node then wrote a bare 408 before closing;
-        // hyper closes without one.
-        .header_read_timeout(headers_timeout)
+        // Node `headersTimeout` is `Late`'s: hyper would close without the
+        // 408 Node writes.
+        .header_read_timeout(None)
         .timer(TokioTimer::new());
     builder
 }
@@ -409,22 +443,68 @@ async fn serve_connection<S>(
     builder: hyper::server::conn::http1::Builder,
     service: S,
     mut closing: watch::Receiver<bool>,
+    late: Arc<Late>,
+    headers_timeout: Duration,
 ) -> bool
 where
     S: hyper::service::Service<hyper::Request<Incoming>, Response = Reply> + Send,
     S::Future: Send + 'static,
     S::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
-    let connection = builder.serve_connection(TokioIo::new(stream), service);
-    tokio::pin!(connection);
-    tokio::select! {
-        result = connection.as_mut() => return result.is_ok(),
-        _ = closing.wait_for(|closing| *closing) => {}
+    // A second descriptor of the socket, to write Node's 408 after hyper's
+    // connection (and its descriptor) is gone.
+    let (stream, spare) = match stream.into_std().and_then(|socket| {
+        let spare = socket.try_clone()?;
+        Ok((TcpStream::from_std(socket)?, spare))
+    }) {
+        Ok(pair) => pair,
+        Err(error) => {
+            println!("accept failed {error}");
+            return false;
+        }
+    };
+    let mut connection = Box::pin(builder.serve_connection(TokioIo::new(stream), service));
+    let served = async {
+        tokio::select! {
+            result = connection.as_mut() => return result.is_ok(),
+            _ = closing.wait_for(|closing| *closing) => {}
+        }
+        // Node `server.close()`: idle connections end now, a request in
+        // progress finishes.
+        connection.as_mut().graceful_shutdown();
+        connection.as_mut().await.is_ok()
+    };
+    let mut received = late.received.subscribe();
+    let late_head = async {
+        let head = tokio::time::timeout(headers_timeout, received.wait_for(|received| *received));
+        if head.await.is_ok() {
+            std::future::pending::<()>().await;
+        }
+    };
+    let mut answer = late.answer.subscribe();
+    let answered = async {
+        if answer.wait_for(Option::is_some).await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    };
+    let (written, head_late) = tokio::select! {
+        written = served => (written, false),
+        () = late_head => (false, true),
+        () = answered => (false, false),
+    };
+    drop(connection);
+    let answer = if head_late {
+        Some(REQUEST_TIMEOUT_REPLY)
+    } else {
+        *late.answer.borrow()
+    };
+    let Some(answer) = answer else {
+        return written;
+    };
+    if let Ok(mut spare) = TcpStream::from_std(spare) {
+        let _ = spare.write_all(answer).await;
     }
-    // Node `server.close()`: idle connections end now, a request in
-    // progress finishes.
-    connection.as_mut().graceful_shutdown();
-    connection.await.is_ok()
+    false
 }
 
 impl HttpServers {
@@ -460,22 +540,28 @@ impl HttpServers {
             let app = Arc::clone(&app);
             async move {
                 let (finished, finished_receiver) = watch::channel(None);
+                let late = Late::new();
+                let connection_late = Arc::clone(&late);
                 let service =
                     hyper::service::service_fn(move |request: hyper::Request<Incoming>| {
+                        late.received.send_replace(true);
                         let (parts, body) = request.into_parts();
-                        let refused = oversized(&parts, APPLICATION_MAX_HEADER_SIZE);
+                        let refused = oversized(&parts, APPLICATION_MAX_HEADER_SIZE)
+                            .then(|| refuse(&late, HEADER_FIELDS_TOO_LARGE_REPLY));
                         let receiver = refused.is_none().then(|| {
                             let (sender, receiver) = oneshot::channel();
                             let response = Response {
                                 state: Arc::new(ResponseState {
                                     sender: Mutex::new(Some(sender)),
                                     finished: finished_receiver.clone(),
+                                    late: Arc::clone(&late),
                                 }),
                             };
                             let request = Request {
                                 parts,
                                 body: Some(body),
                                 deadline: Instant::now() + APPLICATION_TIMEOUT,
+                                late: Some(Arc::clone(&late)),
                             };
                             let (app, tracked) = (Arc::clone(&app), app.handlers.enter());
                             tokio::spawn(async move {
@@ -496,9 +582,11 @@ impl HttpServers {
                     });
                 let written = serve_connection(
                     stream,
-                    builder(APPLICATION_MAX_HEADER_SIZE, APPLICATION_TIMEOUT),
+                    builder(APPLICATION_MAX_HEADER_SIZE),
                     service,
                     closing,
+                    connection_late,
+                    APPLICATION_TIMEOUT,
                 )
                 .await;
                 finished.send_replace(Some(written));
@@ -508,13 +596,16 @@ impl HttpServers {
         let accept = servers.accept(probe_listener, move |stream, closing| {
             let ready = Arc::clone(&ready);
             async move {
+                let late = Late::new();
+                let connection_late = Arc::clone(&late);
                 let service =
                     hyper::service::service_fn(move |request: hyper::Request<Incoming>| {
-                        let ready = Arc::clone(&ready);
+                        let (ready, late) = (Arc::clone(&ready), Arc::clone(&late));
+                        late.received.send_replace(true);
                         async move {
                             let parts = request.into_parts().0;
-                            if let Some(refused) = oversized(&parts, PROBE_MAX_HEADER_SIZE) {
-                                return refused;
+                            if oversized(&parts, PROBE_MAX_HEADER_SIZE) {
+                                return refuse(&late, HEADER_FIELDS_TOO_LARGE_REPLY);
                             }
                             // Node's probe handler looked at the method first.
                             if parts.method != Method::GET {
@@ -529,6 +620,7 @@ impl HttpServers {
                                 parts,
                                 body: None,
                                 deadline: Instant::now(),
+                                late: None,
                             }
                             .path();
                             reply_probe(&path, ready).await
@@ -536,9 +628,11 @@ impl HttpServers {
                     });
                 serve_connection(
                     stream,
-                    builder(PROBE_MAX_HEADER_SIZE, PROBE_HEADERS_TIMEOUT),
+                    builder(PROBE_MAX_HEADER_SIZE),
                     service,
                     closing,
+                    connection_late,
+                    PROBE_HEADERS_TIMEOUT,
                 )
                 .await;
             }
@@ -1041,9 +1135,60 @@ mod tests {
             assert!(exchange(servers.application, &passing)
                 .await
                 .starts_with("HTTP/1.1 200 "));
+            // Node's bare 431, then the socket closes.
             let refused = exchange(servers.application, &head(largest + 1)).await;
-            assert!(refused.starts_with("HTTP/1.1 431 "), "{refused:?}");
+            assert_eq!(
+                refused,
+                "HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\n\r\n"
+            );
         }
+        servers.close().await;
+    }
+
+    // Node 24.11.1 with the kernel's `headersTimeout`/`requestTimeout` of
+    // 5 s, measured: an idle connection, a partial head and a partial body
+    // each get exactly these bytes after 5 s, and the socket closes; the
+    // handler's own answer is never written.
+    #[tokio::test]
+    async fn late_heads_and_bodies_get_node_bare_408() {
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let record = Arc::clone(&written);
+        let mut servers = servers(
+            handler(move |mut request, response| {
+                let record = Arc::clone(&record);
+                async move {
+                    let result = request.read_json().await;
+                    let status = if result.is_ok() { 200 } else { 408 };
+                    let wrote = response.write(status, "answer", "text/plain", &[]).await;
+                    lock(&record).push(wrote);
+                    result.map(|_| ())
+                }
+            }),
+            ready_now(|| true),
+        )
+        .await;
+        let address = servers.application;
+        let late = |request: &'static str| async move {
+            let mut stream = TcpStream::connect(address).await.unwrap();
+            stream.write_all(request.as_bytes()).await.unwrap();
+            let mut reply = Vec::new();
+            let started = Instant::now();
+            tokio::time::timeout(Duration::from_secs(8), stream.read_to_end(&mut reply))
+                .await
+                .expect("connection closes")
+                .unwrap();
+            (String::from_utf8(reply).unwrap(), started.elapsed())
+        };
+        let (idle, head, body) = tokio::join!(
+            late(""),
+            late("GET / HTTP/1.1\r\nHost: test\r\n"),
+            late("GET / HTTP/1.1\r\nHost: test\r\nContent-Length: 10\r\n\r\n{}"),
+        );
+        for (reply, elapsed) in [idle, head, body] {
+            assert_eq!(reply, "HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n");
+            assert!(elapsed >= Duration::from_millis(4_900), "{elapsed:?}");
+        }
+        assert_eq!(*lock(&written), [false]);
         servers.close().await;
     }
 

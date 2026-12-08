@@ -67,7 +67,6 @@ js_library(
 
 exports_files(
     [
-        "aspect_rules_js-recursive-readdir.patch",
         "next-build.sh",
         "next-build-inputs.sh",
         "next-build-keys.ts",

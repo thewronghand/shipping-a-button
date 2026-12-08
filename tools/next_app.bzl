@@ -142,14 +142,15 @@ def next_app(app, deps):
     # third-party versions (pnpm-lock.yaml), the Node binary that runs
     # next build, the preload, this script and what lays out next build's
     # directory (review r2 nit 3): this file, tools/next-build.sh, and
-    # MODULE.bazel for the rules_js version and settings, with rules_js's
-    # patch. Any MODULE.bazel change thus gives the Next apps new values too.
+    # MODULE.bazel for the rules_js version and its npm settings. rules_js's
+    # patch is not an input: it changes the fs patch of js_binary's launcher,
+    # and tools/next-build.sh runs Node itself (review r3 nit 4). Any
+    # MODULE.bazel change thus gives the Next apps new values too.
     native.genrule(
         name = "next_build_inputs",
         srcs = srcs + [
             "//:MODULE.bazel",
             "//services:pnpm-lock.yaml",
-            "//tools:aspect_rules_js-recursive-readdir.patch",
             "//tools:next-build.sh",
             "//tools:next-build-pins.ts",
             "//tools:next_app.bzl",

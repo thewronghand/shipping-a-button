@@ -28,6 +28,13 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/next-build.XXXXXX")
 # A physical path: Node reports the config file's real path, and Turbopack
 # rejects files outside its root, so the root must not go through /var -> /private/var.
 tmp=$(cd "$tmp" && pwd -P)
+# This path is random, and next build writes the build's absolute directories
+# into a few files of `.next` (required-server-files and the standalone
+# server.js), so the declared `.next` differs from build to build in those
+# files (review r3 nit 1). No image carries it: tools/next-app-tree.sh moves
+# that path to /app/services and fails if any is left, and the image digests
+# stay the same (tools/determinism.sh). A fixed path would collide when two
+# output bases build at once.
 cleanup() {
   chmod -R u+w "$tmp" 2>/dev/null || true
   rm -rf "${tmp:?}"

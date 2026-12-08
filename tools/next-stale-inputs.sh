@@ -11,17 +11,23 @@
 # route, or the check itself is broken. The working tree is not touched.
 # Heavy (a fresh output base), so a command of its own like
 # tools/determinism.sh and not part of infra/up.sh's gates.
-# Exits 0 when the trees match, 1 when they differ, 2 when it cannot check.
+# Exits 0 when the trees match, 1 when they differ, and 2 when it cannot
+# check: a failed build or any other failed step, so that neither reads as a
+# tree that differs (review r3 nit 2). Without a work directory it uses a
+# temporary one and removes it at the end.
 # Usage: tools/next-stale-inputs.sh [empty or new work directory]
-set -euo pipefail
+set -Eeuo pipefail
+trap 'exit 2' ERR
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
+temporary=
 if [[ $# -gt 0 ]]; then
   work=$1
   mkdir -p "$work"
   [[ -z $(ls -A "$work") ]] || { echo "next-stale-inputs.sh: $work is not empty" >&2; exit 2; }
 else
   work=$(mktemp -d)
+  temporary=1
 fi
 work=$(cd "$work" && pwd -P)
 copy=$work/src
@@ -34,6 +40,7 @@ cleanup() {
     rm -rf "${base:?}"
   fi
   rm -rf "${copy:?}"
+  if [[ -n "$temporary" ]]; then rm -rf "${work:?}"; fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -42,7 +49,7 @@ trap 'exit 143' TERM
 mkdir -p "$copy"
 cd "$repo"
 git ls-files -z --cached --others --exclude-standard \
-  | while IFS= read -r -d '' file; do [[ -e "$file" ]] && printf '%s\0' "$file"; done \
+  | while IFS= read -r -d '' file; do if [[ -e "$file" ]]; then printf '%s\0' "$file"; fi; done \
   | tar --null -T - -cf - | tar -xf - -C "$copy"
 if [[ -f .bazelrc.user ]]; then cp .bazelrc.user "$copy/"; fi
 cd "$copy"
@@ -50,10 +57,10 @@ cd "$copy"
 target=//services/api-edge:app_tree
 route_dir=services/api-edge/app/api/zz-stale-probe.json
 
-# No disk cache: the third build must run next build again, not fetch the
-# first build's outputs by the same action key.
+# No disk or remote cache: the third build must run next build again, not
+# fetch the first build's outputs by the same action key.
 bzl() { bazel --output_base="$base" "$@"; }
-build() { bzl build --symlink_prefix=/ --disk_cache= "$target"; }
+build() { bzl build --symlink_prefix=/ --disk_cache= --remote_cache= "$target"; }
 
 # listing <file>: every entry of the built tree with its type, mode and
 # content (sha256) or link target, sorted by path.

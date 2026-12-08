@@ -84,8 +84,9 @@ done
 
 # Next writes the absolute directories of the build into the runtime config
 # (outputFileTracingRoot, turbopack.root, appDir, repoRoot). Chapter 3 built
-# in /app/services, where the image runs it; this build ran in Bazel's
-# output tree, so those paths are moved to where the tree is deployed.
+# in /app/services, where the image runs it; this build ran in a temporary
+# directory (tools/next-build.sh), so those paths are moved to where the tree
+# is deployed.
 built=$(sed -n 's/.*"outputFileTracingRoot": *"\([^"]*\)".*/\1/p' "$out/$app/.next/required-server-files.json" | head -n 1)
 [ -n "$built" ] || { echo "next-app-tree: no outputFileTracingRoot" >&2; exit 1; }
 grep -rlF "${built%/}" "$out/$app" | while read -r file; do

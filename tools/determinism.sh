@@ -3,7 +3,9 @@
 # HTTP/1 guard Wasm and the manifest that embeds it three times, each time in
 # a new, empty Bazel output base, and compares their digests: the image
 # manifest digest, or the file's sha256. Every action runs again in each
-# output base. What stays is the repository cache (downloads, pinned by hash)
+# output base, with the disk and remote caches turned off: one set in a
+# user's bazelrc would hand runs 2 and 3 the outputs of run 1 (review r3
+# minor 1). What stays is the repository cache (downloads, pinned by hash)
 # and, under it, Bazel 9's repo contents cache: the external repositories as
 # fetched and extracted, which each output base links to. So no run is a
 # build from nothing (review r2 minor 1); that would add
@@ -80,10 +82,11 @@ run() {
   mkdir -p "$out"
   current_base=$base
   local start=$SECONDS
+  local flags=(--symlink_prefix=/ --disk_cache= --remote_cache=)
   if [[ "$mode" == test ]]; then
-    bazel --output_base="$base" test --symlink_prefix=/ //...
+    bazel --output_base="$base" test "${flags[@]}" //...
   fi
-  bazel --output_base="$base" build --symlink_prefix=/ "${targets[@]}"
+  bazel --output_base="$base" build "${flags[@]}" "${targets[@]}"
   echo "run $n${mode:+ ($mode first)}: $((SECONDS - start)) s" >>"$work/times.txt"
   local root target file artifact
   root=$(bazel --output_base="$base" info execution_root 2>/dev/null)

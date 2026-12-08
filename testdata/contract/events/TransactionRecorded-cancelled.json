@@ -1,0 +1,1 @@
+{"tx_id":"T0000002","merchant_id":"M001","date":"2026-07-31","time":"23:59:59","method":"easypay","status":"cancelled","amount":0,"schema_version":1,"event_id":"transaction:T0000002","type":"TransactionRecorded"}

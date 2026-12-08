@@ -30,3 +30,11 @@ rust_test(
     deps = [":acme_kernel"] + all_crate_deps(normal = True),
 )
 
+# The contract golden files that tools/contract-golden.ts generates from the
+# TypeScript kernel (//tools:contract_test checks them on that side).
+rust_test(
+    name = "contract_test",
+    srcs = ["tests/contract.rs"],
+    data = ["//testdata/contract:files"],
+    deps = [":acme_kernel"] + all_crate_deps(normal = True),
+)

@@ -1,0 +1,244 @@
+[
+  {
+    "file": "events/DistributorRegistered.json",
+    "topic": "hierarchy.nodes.v1",
+    "key": "node:D01",
+    "producer": true,
+    "type": "DistributorRegistered",
+    "decoded": {
+      "schema_version": 1,
+      "event_id": "node:D01",
+      "type": "DistributorRegistered",
+      "name": "Willow Distribution",
+      "distributor_id": "D01"
+    }
+  },
+  {
+    "file": "events/AgencyRegistered.json",
+    "topic": "hierarchy.nodes.v1",
+    "key": "node:A01",
+    "producer": true,
+    "type": "AgencyRegistered",
+    "decoded": {
+      "schema_version": 1,
+      "event_id": "node:A01",
+      "type": "AgencyRegistered",
+      "name": "Willow Agency",
+      "agency_id": "A01"
+    }
+  },
+  {
+    "file": "events/MerchantRegistered.json",
+    "topic": "hierarchy.nodes.v1",
+    "key": "M001",
+    "producer": true,
+    "type": "MerchantRegistered",
+    "decoded": {
+      "schema_version": 1,
+      "event_id": "node:M001",
+      "type": "MerchantRegistered",
+      "name": "Cobalt Bicycles",
+      "merchant_id": "M001",
+      "fee_bp": 330
+    }
+  },
+  {
+    "file": "events/MerchantRegistered-escaping.json",
+    "topic": "hierarchy.nodes.v1",
+    "key": "M002",
+    "producer": true,
+    "type": "MerchantRegistered",
+    "decoded": {
+      "schema_version": 1,
+      "event_id": "node:M002",
+      "type": "MerchantRegistered",
+      "name": "\"Q\" \\ / \b\f\n\r\t \u0000\u001f é 한   😀",
+      "merchant_id": "M002",
+      "fee_bp": 0
+    }
+  },
+  {
+    "file": "events/EdgeAdded-agency.json",
+    "topic": "hierarchy.edges.v1",
+    "key": "A01",
+    "producer": true,
+    "type": "EdgeAdded",
+    "decoded": {
+      "schema_version": 1,
+      "event_id": "edge:D01:A01",
+      "type": "EdgeAdded",
+      "parent_id": "D01",
+      "child_id": "A01"
+    }
+  },
+  {
+    "file": "events/EdgeAdded-merchant.json",
+    "topic": "hierarchy.edges.v1",
+    "key": "M001",
+    "producer": true,
+    "type": "EdgeAdded",
+    "decoded": {
+      "schema_version": 1,
+      "event_id": "edge:A01:M001",
+      "type": "EdgeAdded",
+      "parent_id": "A01",
+      "child_id": "M001"
+    }
+  },
+  {
+    "file": "events/TransactionRecorded.json",
+    "topic": "ledger.transactions.v1",
+    "key": "M001",
+    "producer": true,
+    "type": "TransactionRecorded",
+    "decoded": {
+      "schema_version": 1,
+      "event_id": "transaction:T0000001",
+      "type": "TransactionRecorded",
+      "tx_id": "T0000001",
+      "merchant_id": "M001",
+      "date": "2026-07-01",
+      "time": "00:00:00",
+      "method": "card",
+      "status": "approved",
+      "amount": 9007199254740993
+    }
+  },
+  {
+    "file": "events/TransactionRecorded-cancelled.json",
+    "topic": "ledger.transactions.v1",
+    "key": "M001",
+    "producer": true,
+    "type": "TransactionRecorded",
+    "decoded": {
+      "schema_version": 1,
+      "event_id": "transaction:T0000002",
+      "type": "TransactionRecorded",
+      "tx_id": "T0000002",
+      "merchant_id": "M001",
+      "date": "2026-07-31",
+      "time": "23:59:59",
+      "method": "easypay",
+      "status": "cancelled",
+      "amount": 0
+    }
+  },
+  {
+    "file": "events/TransactionRecorded-decoded-order.json",
+    "topic": "ledger.transactions.v1",
+    "key": "M001",
+    "producer": false,
+    "type": "TransactionRecorded",
+    "decoded": {
+      "schema_version": 1,
+      "event_id": "transaction:T0000001",
+      "type": "TransactionRecorded",
+      "tx_id": "T0000001",
+      "merchant_id": "M001",
+      "date": "2026-07-01",
+      "time": "00:00:00",
+      "method": "card",
+      "status": "approved",
+      "amount": 9007199254740993
+    }
+  },
+  {
+    "file": "events/ButtonPressed.json",
+    "topic": "interaction.button-pressed.v1",
+    "key": "M001",
+    "producer": true,
+    "type": "ButtonPressed",
+    "decoded": {
+      "schema_version": 1,
+      "event_id": "00000000-0000-4000-8000-000000000001",
+      "type": "ButtonPressed",
+      "merchant_id": "M001",
+      "period": "2026-07",
+      "occurred_at": "2026-10-21T00:00:00.000Z"
+    }
+  },
+  {
+    "file": "events/PageViewed-index.json",
+    "topic": "interaction.page-viewed.v1",
+    "key": "00000000-0000-4000-8000-000000000001",
+    "producer": true,
+    "type": "PageViewed",
+    "decoded": {
+      "schema_version": 1,
+      "event_id": "00000000-0000-4000-8000-000000000001",
+      "type": "PageViewed",
+      "occurred_at": "2026-10-21T00:00:00.000Z"
+    }
+  },
+  {
+    "file": "events/PageViewed-merchant.json",
+    "topic": "interaction.page-viewed.v1",
+    "key": "M001",
+    "producer": true,
+    "type": "PageViewed",
+    "decoded": {
+      "schema_version": 1,
+      "event_id": "00000000-0000-4000-8000-000000000001",
+      "type": "PageViewed",
+      "occurred_at": "2026-10-21T00:00:00.000Z",
+      "merchant_id": "M001"
+    }
+  },
+  {
+    "file": "events/PeriodSelected.json",
+    "topic": "interaction.period-selected.v1",
+    "key": "M001",
+    "producer": true,
+    "type": "PeriodSelected",
+    "decoded": {
+      "schema_version": 1,
+      "event_id": "00000000-0000-4000-8000-000000000001",
+      "type": "PeriodSelected",
+      "occurred_at": "2026-10-21T00:00:00.000Z",
+      "merchant_id": "M001",
+      "period": "2026-07"
+    }
+  },
+  {
+    "file": "events/ButtonHovered.json",
+    "topic": "interaction.button-hovered.v1",
+    "key": "M001",
+    "producer": true,
+    "type": "ButtonHovered",
+    "decoded": {
+      "schema_version": 1,
+      "event_id": "00000000-0000-4000-8000-000000000001",
+      "type": "ButtonHovered",
+      "occurred_at": "2026-10-21T00:00:00.000Z",
+      "merchant_id": "M001",
+      "period": "2026-07"
+    }
+  },
+  {
+    "file": "events/ButtonHovered-empty.json",
+    "topic": "interaction.button-hovered.v1",
+    "key": "00000000-0000-4000-8000-000000000001",
+    "producer": true,
+    "type": "ButtonHovered",
+    "decoded": {
+      "schema_version": 1,
+      "event_id": "00000000-0000-4000-8000-000000000001",
+      "type": "ButtonHovered",
+      "occurred_at": "2026-10-21T00:00:00.000Z"
+    }
+  },
+  {
+    "file": "events/ButtonHovered-period.json",
+    "topic": "interaction.button-hovered.v1",
+    "key": "00000000-0000-4000-8000-000000000001",
+    "producer": true,
+    "type": "ButtonHovered",
+    "decoded": {
+      "schema_version": 1,
+      "event_id": "00000000-0000-4000-8000-000000000001",
+      "type": "ButtonHovered",
+      "occurred_at": "2026-10-21T00:00:00.000Z",
+      "period": "2026-07"
+    }
+  }
+]

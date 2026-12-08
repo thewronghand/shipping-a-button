@@ -19,6 +19,7 @@ js_library(
 
 # Tests with data of their own are below.
 OWN_DATA_TESTS = [
+    "contract.test.ts",
     "kafkajs-patch.test.ts",
     "lockfiles.test.ts",
     "next-build-keys.test.ts",
@@ -100,6 +101,18 @@ node_tests(
     data = [
         ":kafkajs_published_request_queue",
         "//services/kernel:pkg",
+    ],
+)
+
+# Chapter 5 (S-06): the contract golden files against the TypeScript kernel;
+# //rust/kernel:contract_test checks the same files against the Rust one.
+node_tests(
+    name = "contract_test",
+    srcs = ["contract.test.ts"],
+    data = [
+        ":srcs",
+        "//services/kernel:pkg",
+        "//testdata/contract:files",
     ],
 )
 

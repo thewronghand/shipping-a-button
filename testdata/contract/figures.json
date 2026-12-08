@@ -1,0 +1,202 @@
+{
+  "fees": [
+    {
+      "amount": 0,
+      "fee_bp": 150,
+      "fee": 0
+    },
+    {
+      "amount": 101,
+      "fee_bp": 150,
+      "fee": 1
+    },
+    {
+      "amount": 202,
+      "fee_bp": 150,
+      "fee": 3
+    },
+    {
+      "amount": 9999,
+      "fee_bp": 1,
+      "fee": 0
+    },
+    {
+      "amount": 10000,
+      "fee_bp": 1,
+      "fee": 1
+    },
+    {
+      "amount": 9007199254740993,
+      "fee_bp": 330,
+      "fee": 297237575406452
+    },
+    {
+      "amount": 1,
+      "fee_bp": 10000,
+      "fee": 1
+    },
+    {
+      "amount": 3,
+      "fee_bp": 12345,
+      "fee": 3
+    }
+  ],
+  "settlement_dates": [
+    {
+      "date": "2026-07-30",
+      "settlement_date": "2026-08-01"
+    },
+    {
+      "date": "2026-07-31",
+      "settlement_date": "2026-08-02"
+    },
+    {
+      "date": "2026-12-31",
+      "settlement_date": "2027-01-02"
+    },
+    {
+      "date": "2028-02-28",
+      "settlement_date": "2028-03-01"
+    },
+    {
+      "date": "2026-02-30",
+      "settlement_date": "2026-03-04"
+    },
+    {
+      "date": "2026-04-31",
+      "settlement_date": "2026-05-03"
+    }
+  ],
+  "ledger": [
+    {
+      "record": {
+        "tx_id": "T0000001",
+        "merchant_id": "M001",
+        "date": "2026-07-30",
+        "time": "12:00:00",
+        "method": "card",
+        "status": "approved",
+        "amount": 101
+      }
+    },
+    {
+      "record": {
+        "tx_id": "T0000002",
+        "merchant_id": "M001",
+        "date": "2026-07-30",
+        "time": "12:00:00",
+        "method": "card",
+        "status": "cancelled",
+        "amount": 101
+      }
+    },
+    {
+      "register": {
+        "merchant_id": "M001",
+        "fee_bp": 150
+      }
+    },
+    {
+      "record": {
+        "tx_id": "T0000003",
+        "merchant_id": "M001",
+        "date": "2026-07-31",
+        "time": "12:00:00",
+        "method": "card",
+        "status": "approved",
+        "amount": 202
+      }
+    },
+    {
+      "record": {
+        "tx_id": "T0000004",
+        "merchant_id": "M001",
+        "date": "2026-08-01",
+        "time": "12:00:00",
+        "method": "card",
+        "status": "approved",
+        "amount": 9007199254740993
+      }
+    },
+    {
+      "register": {
+        "merchant_id": "M002",
+        "fee_bp": 330
+      }
+    },
+    {
+      "record": {
+        "tx_id": "T0000005",
+        "merchant_id": "M002",
+        "date": "2026-07-01",
+        "time": "12:00:00",
+        "method": "card",
+        "status": "approved",
+        "amount": 9007199254740993
+      }
+    },
+    {
+      "record": {
+        "tx_id": "T0000006",
+        "merchant_id": "M002",
+        "date": "2026-07-01",
+        "time": "12:00:00",
+        "method": "card",
+        "status": "approved",
+        "amount": 9007199254740993
+      }
+    },
+    {
+      "record": {
+        "tx_id": "T0000007",
+        "merchant_id": "M002",
+        "date": "2026-07-02",
+        "time": "12:00:00",
+        "method": "card",
+        "status": "approved",
+        "amount": 0
+      }
+    }
+  ],
+  "complete": true,
+  "periods": "{\"periods\":[\"2026-07\",\"2026-08\"]}\n",
+  "statements": [
+    {
+      "merchant_id": "M001",
+      "period": "2026-07",
+      "summary": "{\"merchant_id\":\"M001\",\"period\":\"2026-07\",\"transactions\":2,\"amount\":303,\"fee\":4,\"payout\":299}\n",
+      "daily": "[{\"date\":\"2026-07-30\",\"settlement_date\":\"2026-08-01\",\"transactions\":1,\"amount\":101,\"fee\":1,\"payout\":100},{\"date\":\"2026-07-31\",\"settlement_date\":\"2026-08-02\",\"transactions\":1,\"amount\":202,\"fee\":3,\"payout\":199}]\n",
+      "statement": "date,settlement_date,transactions,amount,fee,payout\n2026-07-30,2026-08-01,1,101,1,100\n2026-07-31,2026-08-02,1,202,3,199\nTOTAL,,2,303,4,299\n"
+    },
+    {
+      "merchant_id": "M001",
+      "period": "2026-08",
+      "summary": "{\"merchant_id\":\"M001\",\"period\":\"2026-08\",\"transactions\":1,\"amount\":9007199254740993,\"fee\":135107988821114,\"payout\":8872091265919879}\n",
+      "daily": "[{\"date\":\"2026-08-01\",\"settlement_date\":\"2026-08-03\",\"transactions\":1,\"amount\":9007199254740993,\"fee\":135107988821114,\"payout\":8872091265919879}]\n",
+      "statement": "date,settlement_date,transactions,amount,fee,payout\n2026-08-01,2026-08-03,1,9007199254740993,135107988821114,8872091265919879\nTOTAL,,1,9007199254740993,135107988821114,8872091265919879\n"
+    },
+    {
+      "merchant_id": "M002",
+      "period": "2026-07",
+      "summary": "{\"merchant_id\":\"M002\",\"period\":\"2026-07\",\"transactions\":3,\"amount\":18014398509481986,\"fee\":594475150812904,\"payout\":17419923358669082}\n",
+      "daily": "[{\"date\":\"2026-07-01\",\"settlement_date\":\"2026-07-03\",\"transactions\":2,\"amount\":18014398509481986,\"fee\":594475150812904,\"payout\":17419923358669082},{\"date\":\"2026-07-02\",\"settlement_date\":\"2026-07-04\",\"transactions\":1,\"amount\":0,\"fee\":0,\"payout\":0}]\n",
+      "statement": "date,settlement_date,transactions,amount,fee,payout\n2026-07-01,2026-07-03,2,18014398509481986,594475150812904,17419923358669082\n2026-07-02,2026-07-04,1,0,0,0\nTOTAL,,3,18014398509481986,594475150812904,17419923358669082\n"
+    },
+    {
+      "merchant_id": "M002",
+      "period": "2026-08",
+      "summary": "{\"merchant_id\":\"M002\",\"period\":\"2026-08\",\"transactions\":0,\"amount\":0,\"fee\":0,\"payout\":0}\n",
+      "daily": "[]\n",
+      "statement": "date,settlement_date,transactions,amount,fee,payout\nTOTAL,,0,0,0,0\n"
+    }
+  ],
+  "counter": {
+    "presses": [
+      "M002",
+      "M001",
+      "M002",
+      "M010"
+    ],
+    "body": "{\"total\":4,\"by_merchant\":{\"M002\":2,\"M001\":1,\"M010\":1}}\n"
+  }
+}

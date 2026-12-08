@@ -1192,6 +1192,70 @@ mod tests {
         servers.close().await;
     }
 
+    // `Response::write` is true once the response reached the client (the
+    // button counts a press only then) and false when the client is gone.
+    #[tokio::test]
+    async fn write_reports_whether_the_response_was_delivered() {
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let gone = Arc::new(tokio::sync::Notify::new());
+        let (record, wait) = (Arc::clone(&written), Arc::clone(&gone));
+        let mut servers = servers(
+            handler(move |request, response| {
+                let (record, wait) = (Arc::clone(&record), Arc::clone(&wait));
+                async move {
+                    if request.path() == "/late" {
+                        wait.notified().await;
+                    }
+                    // Larger than the socket buffers: the client must read it.
+                    let size = if request.path() == "/big" { 16 << 20 } else { 64 };
+                    let wrote = response.write(200, "x".repeat(size), "text/plain", &[]).await;
+                    lock(&record).push(wrote);
+                    Ok(())
+                }
+            }),
+            ready_now(|| true),
+        )
+        .await;
+        let reply = exchange(servers.application, "GET /now HTTP/1.1\r\nHost: test\r\n\r\n").await;
+        assert!(reply.starts_with("HTTP/1.1 200 "));
+        let mut socket = TcpStream::connect(servers.application).await.unwrap();
+        socket
+            .write_all(b"GET /late HTTP/1.1\r\nHost: test\r\n\r\n")
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        socket.set_zero_linger().unwrap();
+        drop(socket);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        gone.notify_one();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while lock(&written).len() < 2 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("both handlers wrote");
+        // A client that stops reading and resets while the response is sent.
+        let mut socket = TcpStream::connect(servers.application).await.unwrap();
+        socket
+            .write_all(b"GET /big HTTP/1.1\r\nHost: test\r\n\r\n")
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(lock(&written).len(), 2, "the large response is still being sent");
+        socket.set_zero_linger().unwrap();
+        drop(socket);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while lock(&written).len() < 3 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the third handler wrote");
+        assert_eq!(*lock(&written), [true, false, false]);
+        servers.close().await;
+    }
+
     #[tokio::test]
     async fn read_json_limits_and_validates_bodies() {
         let mut servers = servers(

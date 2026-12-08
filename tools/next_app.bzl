@@ -71,6 +71,33 @@ def next_app(app, tool, deps):
             react-dom, their types, TypeScript and @types/node.
     """
 
+    srcs = [
+        "next.config.ts",
+        "package.json",
+        "tsconfig.json",
+        ":node_modules/@types/react",
+        ":node_modules/@types/react-dom",
+        ":node_modules/next",
+        ":node_modules/react",
+        ":node_modules/react-dom",
+        "//services:node_modules/@types/node",
+        "//services:node_modules/typescript",
+        "//services:workspace_root",
+    ] + deps + native.glob(["app/**"]) + native.glob(["src/**"], exclude = ["src/**/*.test.ts"])
+
+    # S-05 deterministic build: the digest tools/next-build-pins.ts pins
+    # next build's random values from.
+    native.genrule(
+        name = "next_build_inputs",
+        srcs = srcs + [
+            "//services:pnpm-lock.yaml",
+            "//tools:next-build-pins.ts",
+        ],
+        outs = ["next-build-inputs.sha256"],
+        cmd = "$(execpath //tools:next-build-inputs.sh) $@ $(SRCS)",
+        tools = ["//tools:next-build-inputs.sh"],
+    )
+
     # Turbopack, Next 16's default bundler and Chapter 3's, refuses the
     # rules_js node_modules inside a Bazel sandbox ("Invalid symlink: the
     # symlink target leaves the filesystem root"); webpack would build
@@ -78,22 +105,18 @@ def next_app(app, tool, deps):
     # So this one action runs unsandboxed (Chapter 4 D4).
     js_run_binary(
         name = "next_build",
-        srcs = [
-            "next.config.ts",
-            "package.json",
-            "tsconfig.json",
-            ":node_modules/@types/react",
-            ":node_modules/@types/react-dom",
-            ":node_modules/next",
-            ":node_modules/react",
-            ":node_modules/react-dom",
-            "//services:node_modules/@types/node",
-            "//services:node_modules/typescript",
-            "//services:workspace_root",
-        ] + deps + native.glob(["app/**"]) + native.glob(["src/**"], exclude = ["src/**/*.test.ts"]),
+        srcs = srcs + [
+            ":next_build_inputs",
+            "//tools:next_build_pins",
+        ],
         args = ["build"],
         chdir = native.package_name(),
-        env = {"NEXT_TELEMETRY_DISABLED": "1"},
+        env = {
+            "NEXT_TELEMETRY_DISABLED": "1",
+            # Both paths are relative to chdir, bazel-out/<config>/bin/<package>.
+            "ACME_NEXT_INPUTS_FILE": "next-build-inputs.sha256",
+            "NODE_OPTIONS": "--import=" + "../" * len(native.package_name().split("/")) + "tools/next-build-pins.ts",
+        },
         mnemonic = "NextBuild",
         out_dirs = [".next"],
         outs = ["next-env.d.ts"],

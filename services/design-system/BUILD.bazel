@@ -70,7 +70,12 @@ js_run_binary(
         "--quiet",
     ],
     chdir = package_name(),
-    env = {"STORYBOOK_DISABLE_TELEMETRY": "1"},
+    env = {
+        "STORYBOOK_DISABLE_TELEMETRY": "1",
+        # The CLI reads and writes ~/.storybook/settings.json on every run;
+        # this keeps it inside the action's working directory.
+        "HOME": ".",
+    },
     mnemonic = "StorybookBuild",
     out_dirs = ["storybook-static"],
     progress_message = "storybook build %{label}",

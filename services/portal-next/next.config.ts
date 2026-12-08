@@ -15,6 +15,9 @@ const config: NextConfig = {
   compress: false,
   outputFileTracingRoot: services,
   turbopack: { root: services },
+  // Under Bazel, tools/next-build-pins.ts sets a BUILD_ID derived from the
+  // build's inputs (S-05 deterministic build); elsewhere Next draws one.
+  generateBuildId: () => process.env.ACME_NEXT_BUILD_ID ?? null,
 };
 
 export default config;

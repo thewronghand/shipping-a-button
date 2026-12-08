@@ -44,3 +44,19 @@ exports_files(
 )
 
 exports_files(["image-layer.sh"])
+
+# next build's preload (tools/next_app.bzl), copied to the output tree next to
+# the Next workspaces' build directories.
+js_library(
+    name = "next_build_pins",
+    srcs = ["next-build-pins.ts"],
+    visibility = ["//services:__subpackages__"],
+)
+
+exports_files(
+    [
+        "next-build-inputs.sh",
+        "next-build-pins.ts",
+    ],
+    visibility = ["//services:__subpackages__"],
+)

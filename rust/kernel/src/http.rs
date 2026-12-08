@@ -6,6 +6,7 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -19,7 +20,7 @@ use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{Map, Value};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
@@ -76,20 +77,24 @@ const SHUTDOWN_DEADLINE: Duration = Duration::from_millis(20_000);
 pub struct Request {
     parts: hyper::http::request::Parts,
     body: Option<Incoming>,
-    // Node `requestTimeout`: the whole request, body included, within 5 s.
+    // Node `requestTimeout`: the whole request, body included, within 5 s of
+    // its first byte (`Late::started`).
     deadline: Instant,
     late: Option<Arc<Late>>,
 }
 
 /// The answers Node's server writes on the socket itself and then destroys
 /// it (`socketOnError`, when nothing was written yet): a head not received
-/// within `headersTimeout` of the accept or a body not received within
+/// within `headersTimeout` or a request, body included, not received within
 /// `requestTimeout` (`checkConnections`) gets a bare 408, a head over
 /// `maxHeaderSize` a bare 431. hyper would add headers, so the connection
-/// writes them itself (`serve_connection`).
+/// writes them itself (`serve_connection`). Node counts both timeouts from
+/// the request's first byte (`last_message_start_`, set on
+/// `on_message_begin`), and from the accept while no byte has arrived.
 struct Late {
     received: watch::Sender<bool>,
     answer: watch::Sender<Option<&'static [u8]>>,
+    first_byte: watch::Sender<Option<Instant>>,
 }
 
 impl Late {
@@ -97,7 +102,73 @@ impl Late {
         Arc::new(Self {
             received: watch::channel(false).0,
             answer: watch::channel(None).0,
+            first_byte: watch::channel(None).0,
         })
+    }
+
+    /// When the request began: its first byte (read before hyper hands over
+    /// the head), or now.
+    fn started(&self) -> Instant {
+        (*self.first_byte.borrow()).unwrap_or_else(Instant::now)
+    }
+}
+
+/// The connection's socket, noting when the request's first byte arrived.
+struct Noting<S> {
+    stream: S,
+    late: Option<Arc<Late>>,
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for Noting<S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let before = buffer.filled().len();
+        let polled = Pin::new(&mut self.stream).poll_read(context, buffer);
+        if buffer.filled().len() > before {
+            if let Some(late) = self.late.take() {
+                late.first_byte.send_replace(Some(Instant::now()));
+            }
+        }
+        polled
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Noting<S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.stream).poll_write(context, bytes)
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffers: &[std::io::IoSlice<'_>],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.stream).poll_write_vectored(context, buffers)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.stream.is_write_vectored()
+    }
+
+    fn poll_flush(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(context)
+    }
+
+    fn poll_shutdown(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(context)
     }
 }
 
@@ -553,6 +624,11 @@ where
             return false;
         }
     };
+    let accepted = Instant::now();
+    let stream = Noting {
+        stream,
+        late: Some(Arc::clone(&late)),
+    };
     let mut connection = Box::pin(builder.serve_connection(TokioIo::new(stream), service));
     let served = async {
         tokio::select! {
@@ -564,9 +640,23 @@ where
         connection.as_mut().graceful_shutdown();
         connection.as_mut().await.is_ok()
     };
-    let mut received = late.received.subscribe();
+    let (mut first_byte, mut received) = (late.first_byte.subscribe(), late.received.subscribe());
     let late_head = async {
-        let head = tokio::time::timeout(headers_timeout, received.wait_for(|received| *received));
+        // `headersTimeout` from the accept until the first byte, then from it.
+        let first = tokio::time::timeout_at(
+            accepted + headers_timeout,
+            first_byte.wait_for(Option::is_some),
+        )
+        .await
+        .ok()
+        .and_then(|first| first.ok().and_then(|first| *first));
+        let Some(started) = first else {
+            return;
+        };
+        let head = tokio::time::timeout_at(
+            started + headers_timeout,
+            received.wait_for(|received| *received),
+        );
         if head.await.is_ok() {
             std::future::pending::<()>().await;
         }
@@ -650,7 +740,7 @@ impl HttpServers {
                             let request = Request {
                                 parts,
                                 body: Some(body),
-                                deadline: Instant::now() + APPLICATION_TIMEOUT,
+                                deadline: late.started() + APPLICATION_TIMEOUT,
                                 late: Some(Arc::clone(&late)),
                             };
                             let (app, tracked) = (Arc::clone(&app), app.handlers.enter());
@@ -1311,6 +1401,55 @@ mod tests {
         }
         assert_eq!(*lock(&written), [false]);
         servers.close().await;
+    }
+
+    // Node 24.11.1 with the kernel's settings, measured: both timeouts count
+    // from the request's first byte, not from the end of its head or from
+    // the accept. A head sent over 3 s and a body over 2.5 s more is 408; a
+    // connection idle for 3 s whose request then takes 3 s is 200.
+    #[tokio::test]
+    async fn request_timeouts_count_from_the_first_byte() {
+        let servers = servers(
+            handler(|mut request, response| async move {
+                request.read_json().await?;
+                response.write(200, "ok", "text/plain", &[]).await;
+                Ok(())
+            }),
+            ready_now(|| true),
+        )
+        .await;
+        let address = servers.application;
+        let paced = |steps: &'static [(u64, &'static str)]| async move {
+            let mut stream = TcpStream::connect(address).await.unwrap();
+            for (wait, text) in steps {
+                tokio::time::sleep(Duration::from_millis(*wait)).await;
+                let _ = stream.write_all(text.as_bytes()).await;
+            }
+            let mut reply = Vec::new();
+            let _ = tokio::time::timeout(Duration::from_secs(8), stream.read_to_end(&mut reply))
+                .await
+                .expect("connection closes");
+            String::from_utf8(reply).unwrap()
+        };
+        let (slow_body, late_start) = tokio::join!(
+            paced(&[
+                (0, "GET / HTTP/1.1\r\nHost: test\r\n"),
+                (3_000, "Content-Length: 7\r\n\r\n{"),
+                (2_500, "\"a\":1}"),
+            ]),
+            paced(&[
+                (3_000, "GET / HTTP/1.1\r\n"),
+                (3_000, "Host: test\r\nContent-Length: 2\r\n\r\n{}"),
+            ]),
+        );
+        assert_eq!(
+            slow_body,
+            "HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n"
+        );
+        assert!(
+            late_start.starts_with("HTTP/1.1 200 OK\r\n"),
+            "{late_start}"
+        );
     }
 
     // `Response::write` is true once the response reached the client (the

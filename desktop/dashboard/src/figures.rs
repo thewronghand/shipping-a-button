@@ -171,8 +171,8 @@ mod tests {
 
     #[test]
     fn an_interval_holding_two_integers_gives_no_rate() {
-        // A = 10,000 and N = 2 widen the interval to [100, 102): 100 and 101
-        // both fit F = 100.
+        // A = 10,000 and N = 2 widen the interval to [100, 101.9998]: 100 and
+        // 101 both fit F = 100.
         assert_eq!(
             fee_rate_bp(10_000, 100, 2),
             Err(FeeRateError::Ambiguous { low: 100, high: 101 })
@@ -191,16 +191,17 @@ mod tests {
 
     #[test]
     fn an_interval_holding_no_integer_gives_no_rate() {
-        // [10000*F/A, 10000*(F+N)/A) = [3.3333.., 3.6666..) for A = 30,000,
-        // F = 10, N = 1: no integer.
+        // [10000*F/A, (10000*F + 9999*N)/A] = [3.3333.., 3.6666..] for
+        // A = 30,000, F = 10, N = 1: no integer.
         assert_eq!(fee_rate_bp(30_000, 10, 1), Err(FeeRateError::NoRate));
         assert_eq!(fee_rate_bp(10_000, -1, 1), Err(FeeRateError::NoRate));
     }
 
     #[test]
     fn the_bounds_are_exact_at_their_edges() {
-        // One transaction of 10,000 at 330 bp: fee exactly 330, so 330 is the
-        // lower edge (included) and 331 the upper (excluded).
+        // One transaction of 10,000 at 330 bp: fee exactly 330, so the
+        // interval is [330, 330.9999]: 330 is its lower edge (included), and
+        // 331 lies just past its upper one.
         assert_eq!(fee_rate_bp(10_000, 330, 1), Ok(330));
         // Extreme figures stay exact in i128: one transaction of i64::MAX.
         let fee = i64::try_from(i128::from(i64::MAX) * 330 / 10_000).unwrap();

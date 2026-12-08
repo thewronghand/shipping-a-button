@@ -61,12 +61,14 @@ impl std::fmt::Display for FeeRateError {
 /// `amount` A, `fee` F and `transactions` N.
 ///
 /// Chapter 0's fee is a sum of per-transaction floors (baseline/button.pl:
-/// `floor(amount * fee_bp / 10000)` per transaction). Each transaction's fee
-/// is more than its exact share minus one and at most its exact share, so
-/// `A*bp/10000 - N < F <= A*bp/10000`, that is `bp` lies in
-/// `[F*10000/A, (F+N)*10000/A)`. That interval is computed in exact integer
-/// arithmetic, and the rate is returned only when exactly one integer lies in
-/// it: then it is the only rate the figures allow, not a nearest guess.
+/// `floor(amount * fee_bp / 10000)` per transaction). With integer amounts a
+/// floor loses at most 9999/10000 of a won, so each transaction's fee f
+/// satisfies `a*bp - 9999 <= 10000*f <= a*bp`, and summed over the N
+/// transactions `10000*F <= A*bp <= 10000*F + 9999*N`, that is `bp` lies in
+/// `[10000*F/A, (10000*F + 9999*N)/A]`. That interval is computed in exact
+/// integer arithmetic, and the rate is returned only when exactly one integer
+/// lies in it: then it is the only rate the figures allow, not a nearest
+/// guess.
 pub fn fee_rate_bp(amount: i64, fee: i64, transactions: u64) -> Result<u64, FeeRateError> {
     if amount == 0 {
         return Err(FeeRateError::NoAmount);
@@ -77,10 +79,10 @@ pub fn fee_rate_bp(amount: i64, fee: i64, transactions: u64) -> Result<u64, FeeR
     let a = i128::from(amount);
     let f = i128::from(fee);
     let n = i128::from(transactions);
-    // Smallest bp with bp*A >= F*10000.
+    // Smallest bp with A*bp >= 10000*F.
     let low = ceil_div(f * 10_000, a);
-    // Largest bp with bp*A < (F+N)*10000.
-    let high = ceil_div((f + n) * 10_000, a) - 1;
+    // Largest bp with A*bp <= 10000*F + 9999*N.
+    let high = (f * 10_000 + n * 9_999) / a;
     match high - low {
         0 => u64::try_from(low).map_err(|_| FeeRateError::NoRate),
         count if count < 0 => Err(FeeRateError::NoRate),
@@ -175,6 +177,16 @@ mod tests {
             fee_rate_bp(10_000, 100, 2),
             Err(FeeRateError::Ambiguous { low: 100, high: 101 })
         );
+    }
+
+    #[test]
+    fn a_rate_one_floor_per_transaction_cannot_reach_is_ruled_out() {
+        // Two transactions of 18,429 won in all and 608 won of fees: 330 bp
+        // fits (e.g. 9,214 + 9,215 -> 304 + 304), and 331 bp would need
+        // 331 * 18,429 = 6,099,999 = 10000 * 608 + 19,999, a loss of 19,999
+        // over two floors that lose at most 9,999 each. Bounding the loss by
+        // a whole won per transaction (< 20,000) would let 331 in.
+        assert_eq!(fee_rate_bp(18_429, 608, 2), Ok(330));
     }
 
     #[test]

@@ -98,8 +98,8 @@ function exchange(port: number, request: string): Promise<string> {
   });
 }
 
-const request = (method: string, path: string, headers: string[] = [], body = ""): string =>
-  [`${method} ${path} HTTP/1.1`, "Host: 127.0.0.1:8098", "Connection: close", ...headers, ...(body ? [`Content-Length: ${body.length}`] : []), "", body].join("\r\n");
+const request = (method: string, path: string, headers: string[] = [], body = "", host = "127.0.0.1:8098"): string =>
+  [`${method} ${path} HTTP/1.1`, `Host: ${host}`, "Connection: close", ...headers, ...(body ? [`Content-Length: ${body.length}`] : []), "", body].join("\r\n");
 const response = (status: string, headers: string[], body: string): string => [`HTTP/1.1 ${status}`, ...headers, "Connection: close", "", body].join("\r\n");
 const plain = (status: string, body: string): string => response(status, [`Content-Length: ${body.length}`, "Content-Type: text/plain"], body);
 
@@ -127,6 +127,19 @@ test("the worker leaves method and error decisions to button and rejects non-sta
     { method: "HEAD", url: "/m/M018/2026-09.csv", headers: { host: "button.acme.svc.cluster.local:8080" }, body: "" },
     { method: "POST", url: "/m/M001/2026-07.csv", headers: { host: "button.acme.svc.cluster.local:8080", "content-length": "0" }, body: "" },
   ]);
+});
+
+// The path and query are read with workerd's own URL parser, as the
+// TypeScript read them: these Hosts are not valid IDNA labels, which the url
+// crate's parser refused (a 500 without a press).
+test("the worker forwards a statement under any Host workerd accepts", async () => {
+  seen = [];
+  const hosts = ["xn--a", "XN--A", "xn--a.com", "xn--zz", "xn--abc-", "xn--ab-1a", "a.xn--b", "xn--"];
+  for (const host of hosts) {
+    const raw = await exchange(ports.http, request("GET", "/m/M001/2026-07.csv?q=1", [], "", host));
+    assert.equal(raw, response("200 OK", [`Content-Length: ${csv.length}`, "Date: <date>", "Content-Type: text/csv; charset=utf-8", `Content-Disposition: ${disposition}`], csv), host);
+  }
+  assert.deepEqual(seen.map(({ url }) => url), hosts.map(() => "/m/M001/2026-07.csv?q=1"));
 });
 
 test("the worker streams a body of unknown length through as it comes", async () => {

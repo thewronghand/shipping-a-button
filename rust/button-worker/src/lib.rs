@@ -12,7 +12,7 @@
 use wasm_bindgen::prelude::wasm_bindgen;
 use wasm_bindgen::{JsCast, JsValue};
 use worker::wasm_bindgen_futures::JsFuture;
-use worker::{event, web_sys, worker_sys, Context, Env, Url};
+use worker::{event, worker_sys, Context, Env};
 
 /// button's data port inside the mesh. The Host names button so the outbound
 /// sidecar routes the request over mTLS.
@@ -38,15 +38,19 @@ pub fn is_statement_path(path: &str) -> bool {
         && bytes.ends_with(b".csv")
 }
 
-/// `upstreamOrigin + url.pathname + url.search`: JavaScript's `search` is
-/// empty for an empty query, so a bare `?` is not forwarded.
-pub fn upstream_url(url: &Url) -> String {
-    let mut target = format!("{UPSTREAM_ORIGIN}{}", url.path());
-    if let Some(query) = url.query().filter(|query| !query.is_empty()) {
-        target.push('?');
-        target.push_str(query);
-    }
-    target
+/// `upstreamOrigin + url.pathname + url.search`. JavaScript's `search` is
+/// empty for an empty query and starts with `?` otherwise, so a bare `?` is
+/// not forwarded.
+pub fn upstream_url(pathname: &str, search: &str) -> String {
+    format!("{UPSTREAM_ORIGIN}{pathname}{search}")
+}
+
+/// `new URL(request.url)`: JavaScript's URL, the parser workerd itself uses,
+/// as the TypeScript did. The url crate's parser (worker::Url) is stricter:
+/// it checks IDNA host labels, so a `Host: xn--a` that workerd and the
+/// TypeScript accepted (200, a press) was a 500 without a press.
+fn request_url(request: &web_sys::Request) -> Result<web_sys::Url, JsValue> {
+    web_sys::Url::new(&request.url())
 }
 
 /// `new Response(body, { status, headers })` with the headers in this order.
@@ -69,25 +73,25 @@ fn plain(status: u16, body: &str) -> Result<web_sys::Response, JsValue> {
 /// Only method, path and query travel upstream. No client header is copied,
 /// so the Worker adds nothing that could change button's behaviour; no body
 /// either. The client's abort signal goes along.
-fn upstream_request(request: &web_sys::Request, url: &Url) -> Result<web_sys::Request, JsValue> {
+fn upstream_request(request: &web_sys::Request, url: &web_sys::Url) -> Result<web_sys::Request, JsValue> {
     let init = web_sys::RequestInit::new();
     init.set_method(&request.method());
     init.set_signal(Some(&request.signal()));
-    web_sys::Request::new_with_str_and_init(&upstream_url(url), &init)
+    web_sys::Request::new_with_str_and_init(&upstream_url(&url.pathname(), &url.search()), &init)
 }
 
 /// `env.BUTTON.fetch(upstreamRequest(request))`: building the request, the
 /// binding lookup and the call all fail into the 502 answer, as they sat in
 /// the TypeScript's one try block.
-async fn forward(request: &web_sys::Request, url: &Url, env: &Env) -> Result<web_sys::Response, JsValue> {
+async fn forward(request: &web_sys::Request, url: &web_sys::Url, env: &Env) -> Result<web_sys::Response, JsValue> {
     let upstream = upstream_request(request, url)?;
     let button: worker_sys::Fetcher = JsValue::from(env.service("BUTTON").map_err(|error| JsValue::from(error.to_string()))?).unchecked_into();
     JsFuture::from(button.fetch(&upstream)?).await?.dyn_into()
 }
 
 async fn handle(request: web_sys::Request, env: &Env) -> Result<web_sys::Response, JsValue> {
-    let url = Url::parse(&request.url()).map_err(|error| JsValue::from(error.to_string()))?;
-    if !is_statement_path(url.path()) {
+    let url = request_url(&request)?;
+    if !is_statement_path(&url.pathname()) {
         return plain(404, "not found\n");
     }
     let response = match forward(&request, &url, env).await {
@@ -109,8 +113,8 @@ async fn handle(request: web_sys::Request, env: &Env) -> Result<web_sys::Respons
 
 /// The statement Worker's fetch handler (config.capnp's statementWorker).
 /// Every answer the TypeScript gave is an `Ok` here; an `Err` is what threw
-/// there (a URL workerd cannot have sent, a response workerd refuses), which
-/// workers-rs turns into a 500.
+/// there, at the same JavaScript calls: `new URL(request.url)` and the
+/// Headers, Request and Response constructors. That is a 500.
 #[event(fetch)]
 async fn fetch(request: web_sys::Request, env: Env, _ctx: Context) -> worker::Result<web_sys::Response> {
     handle(request, &env).await.map_err(worker::Error::from)
@@ -121,12 +125,12 @@ async fn fetch(request: web_sys::Request, env: Env, _ctx: Context) -> worker::Re
 /// or /readyz (those are 404 publicly).
 #[wasm_bindgen]
 pub fn probe(request: web_sys::Request) -> Result<web_sys::Response, JsValue> {
-    let url = Url::parse(&request.url()).map_err(|error| JsValue::from(error.to_string()))?;
+    let path = request_url(&request)?.pathname();
     let text = [("Content-Type", "text/plain")];
     if request.method() != "GET" {
         return text_response(405, "GET only\n", &text);
     }
-    if url.path() != "/healthz" && url.path() != "/readyz" {
+    if path != "/healthz" && path != "/readyz" {
         return text_response(404, "not found\n", &text);
     }
     text_response(200, "ok\n", &text)
@@ -167,16 +171,10 @@ mod tests {
 
     // handler.test.ts: "forwards only method, path and query to button".
     #[test]
+    // The parsing is JavaScript's (tools/button-worker.test.ts runs it).
     fn the_upstream_url_is_buttons_origin_with_path_and_query() {
-        let url = |text: &str| Url::parse(text).unwrap();
-        assert_eq!(
-            upstream_url(&url("http://127.0.0.1:8098/m/M001/2026-07.csv?q=xyz")),
-            "http://button.acme.svc.cluster.local:8080/m/M001/2026-07.csv?q=xyz"
-        );
-        assert_eq!(upstream_url(&url("http://x/m/M001/2026-07.csv")), "http://button.acme.svc.cluster.local:8080/m/M001/2026-07.csv");
-        // `search` is "" for an empty query; the fragment is never sent.
-        assert_eq!(upstream_url(&url("http://x/m/M001/2026-07.csv?")), "http://button.acme.svc.cluster.local:8080/m/M001/2026-07.csv");
-        assert_eq!(upstream_url(&url("http://x/m/M001/2026-07.csv?a=1&b=2#f")), "http://button.acme.svc.cluster.local:8080/m/M001/2026-07.csv?a=1&b=2");
+        assert_eq!(upstream_url("/m/M001/2026-07.csv", "?q=xyz"), "http://button.acme.svc.cluster.local:8080/m/M001/2026-07.csv?q=xyz");
+        assert_eq!(upstream_url("/m/M001/2026-07.csv", ""), "http://button.acme.svc.cluster.local:8080/m/M001/2026-07.csv");
     }
 
     #[test]

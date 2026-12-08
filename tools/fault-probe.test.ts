@@ -103,3 +103,39 @@ test("--expect passes only responses that ended the expected way", async () => {
     assert.deepEqual(["503", "502", "truncated", "50"].map((expect) => meets(refused, expect)), [true, false, false, false]);
   });
 });
+
+test("--expect truncated fails a hang, a reset and a framing a client cannot read as cut short", async () => {
+  const partial = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n<html\r\n";
+  // A hang: the probe gives up and closes the connection itself.
+  await serving((socket) => { socket.write(partial); }, async (base) => {
+    const hung = await probe(base, "/", "1.1", 200);
+    assert.equal(outcome(hung), "200 chunked truncated timeout (client closed)");
+    assert.equal(meets(hung, "truncated"), false);
+  });
+  // A reset after part of the page.
+  await serving((socket) => {
+    socket.write(partial, () => setTimeout(() => socket.resetAndDestroy(), 50));
+  }, async (base) => {
+    const reset = await probe(base, "/", "1.1");
+    assert.equal(outcome(reset), "200 chunked truncated RST (ECONNRESET)");
+    assert.equal(meets(reset, "truncated"), false);
+  });
+  // HTTP/1.1 must be chunked: a close-delimited or short Content-Length body
+  // ending in FIN is not the chunked truncation.
+  for (const head of ["HTTP/1.1 200 OK\r\n\r\n", "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n"]) {
+    await serving((socket) => { socket.end(`${head}<html`); }, async (base) => {
+      const result = await probe(base, "/", "1.1");
+      assert.match(outcome(result), / truncated FIN$/);
+      assert.equal(meets(result, "truncated"), false, head);
+    });
+  }
+  // HTTP/1.0 must be close-delimited: a chunked answer to an HTTP/1.0 request
+  // or a short Content-Length body is not it either.
+  for (const head of ["HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n<html\r\n", "HTTP/1.0 200 OK\r\nContent-Length: 100\r\n\r\n<html"]) {
+    await serving((socket) => { socket.end(head); }, async (base) => {
+      const result = await probe(base, "/", "1.0");
+      assert.match(outcome(result), / truncated FIN$/);
+      assert.equal(meets(result, "truncated"), false, head);
+    });
+  }
+});

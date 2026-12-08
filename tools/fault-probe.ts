@@ -103,10 +103,20 @@ export function outcome(result: ProbeResult): string {
 }
 
 // `--expect`: `truncated` or `complete` (a 200, and how its page ended) or a
-// status code.
+// status code. `truncated` is the failure README C-15 describes and nothing
+// else: the server closed the connection (FIN) after part of the page, in the
+// framing that lets a client tell, HTTP/1.1 chunked without the terminating
+// chunk or HTTP/1.0 close-delimited without `</html>`. A hang the probe gave up
+// on, a reset or a short Content-Length body is not that.
 export function meets(result: ProbeResult, expect: string): boolean {
   const line = outcome(result);
-  if (expect === "truncated" || expect === "complete") return line.startsWith("200 ") && line.includes(` ${expect} `);
+  if (expect === "truncated") {
+    const framed = result.version === "1.1"
+      ? result.framing === "chunked" && result.terminatingChunk === false
+      : result.framing === "close-delimited" && !result.htmlEnd;
+    return line.startsWith("200 ") && result.ending === "FIN" && framed;
+  }
+  if (expect === "complete") return line.startsWith("200 ") && line.includes(" complete ");
   return /^\d{3}$/.test(expect) && line.startsWith(`${expect} `);
 }
 

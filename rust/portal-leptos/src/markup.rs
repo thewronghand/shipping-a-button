@@ -82,9 +82,14 @@ pub fn render<V: IntoView + 'static>(view: impl FnOnce() -> V) -> String {
 }
 
 /// `DataTable`: a header row of `<th>` and one `<tr>` per row; numeric cells
-/// carry Chapter 0's class `n`. `check_rows` comes first.
+/// carry Chapter 0's class `n`. A row whose cells do not match the columns
+/// panics with `check_rows`'s message, as DataTable.tsx throws, instead of
+/// `zip` dropping cells; `table` checks first and returns the message.
 #[component]
 pub fn DataTable(columns: Vec<Column>, rows: Vec<Row>) -> impl IntoView {
+    if let Err(message) = check_rows(&columns, &rows) {
+        panic!("{message}");
+    }
     let header = columns
         .iter()
         .map(|column| leptos::html::th().inner_html(escape_text(&column.label)))
@@ -247,5 +252,16 @@ mod tests {
         // Adjacent texts and a list: the two places Leptos writes `<!>`.
         let html = render(|| view! { <p>"a"{"b".to_owned()}{vec!["c", "d"]}</p> });
         assert_eq!(html, "<p>abcd</p>");
+    }
+
+    #[test]
+    #[should_panic(expected = "Row r1 has 1 cells for 2 columns")]
+    fn data_table_refuses_a_row_that_does_not_match_the_columns() {
+        let columns = vec![column("Date", false), column("Amount", true)];
+        let rows = vec![Row {
+            key: "r1".to_owned(),
+            cells: vec!["2026-07-01".to_owned()],
+        }];
+        render(move || view! { <DataTable columns rows /> });
     }
 }

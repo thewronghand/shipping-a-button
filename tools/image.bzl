@@ -1,6 +1,7 @@
 """Container image layers and images (Chapter 4, S-05).
 
-Bazel builds the nine images that services/Dockerfile built through Chapter 3.
+Bazel builds the ten images: the nine that services/Dockerfile built through
+Chapter 3 and Chapter 5's portal-leptos.
 Each image is its pinned base plus layers split so that a source change does
 not rebuild a dependency layer: dependencies (node_modules, Debian packages,
 workerd) apart from the application's own files.

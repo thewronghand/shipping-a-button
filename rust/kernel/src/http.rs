@@ -69,6 +69,8 @@ const PROBE_MAX_HEADER_SIZE: usize = 16_384;
 const PROBE_HEADERS_TIMEOUT: Duration = Duration::from_millis(60_000);
 const BODY_LIMIT: usize = 4_096;
 const UPSTREAM_TIMEOUT: Duration = Duration::from_millis(10_000);
+/// `setTimeout(() => process.exit(1), 20_000)` in `serve()`.
+const SHUTDOWN_DEADLINE: Duration = Duration::from_millis(20_000);
 
 /// An incoming request (`IncomingMessage`).
 pub struct Request {
@@ -795,6 +797,47 @@ pub async fn shutdown<C: Future<Output = ()>>(
     cleanup.await;
 }
 
+/// `process.once("SIGINT" | "SIGTERM", …)`. The handlers are installed when
+/// this is called, not when the future is first polled.
+///
+/// Node's `once` restored the default action, so a second SIGTERM during
+/// shutdown killed the process at once; tokio keeps its handler, so here a
+/// second signal is ignored and the 20 s deadline still bounds shutdown.
+/// The kubelet sends SIGTERM once, then SIGKILL after the grace period.
+pub fn termination() -> impl Future<Output = std::io::Result<()>> {
+    use tokio::signal::unix::{signal, SignalKind};
+    let handlers = signal(SignalKind::interrupt())
+        .and_then(|interrupt| Ok((interrupt, signal(SignalKind::terminate())?)));
+    async move {
+        let (mut interrupt, mut terminate) = handlers?;
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
+        }
+        Ok(())
+    }
+}
+
+/// What `serve()` does once it listens: wait for `signalled`, then shut down
+/// within `deadline`. Returns the exit code: 0, or 1 when the signal could
+/// not be awaited or shutdown outlived the deadline.
+pub async fn serve_until<C: Future<Output = ()>>(
+    servers: &mut HttpServers,
+    signalled: impl Future<Output = std::io::Result<()>>,
+    deadline: Duration,
+    begin_shutdown: impl FnOnce(),
+    cleanup: C,
+) -> i32 {
+    if let Err(error) = signalled.await {
+        println!("{error}");
+        return 1;
+    }
+    match tokio::time::timeout(deadline, shutdown(servers, begin_shutdown, cleanup)).await {
+        Ok(()) => 0,
+        Err(_) => 1,
+    }
+}
+
 fn port(name: &str, default: u16) -> Result<u16> {
     match std::env::var(name) {
         Err(_) => Ok(default),
@@ -830,32 +873,16 @@ where
             std::process::exit(1);
         }
     };
-    let signalled = async {
-        use tokio::signal::unix::{signal, SignalKind};
-        let (mut interrupt, mut terminate) = (
-            signal(SignalKind::interrupt())?,
-            signal(SignalKind::terminate())?,
-        );
-        tokio::select! {
-            _ = interrupt.recv() => {}
-            _ = terminate.recv() => {}
-        }
-        Ok::<(), std::io::Error>(())
-    }
-    .await;
-    if let Err(error) = signalled {
-        println!("{error}");
-        std::process::exit(1);
-    }
-    match tokio::time::timeout(
-        Duration::from_millis(20_000),
-        shutdown(&mut servers, begin_shutdown, cleanup),
+    std::process::exit(
+        serve_until(
+            &mut servers,
+            termination(),
+            SHUTDOWN_DEADLINE,
+            begin_shutdown,
+            cleanup,
+        )
+        .await,
     )
-    .await
-    {
-        Ok(()) => std::process::exit(0),
-        Err(_) => std::process::exit(1),
-    }
 }
 
 fn client() -> &'static Client<HttpConnector, Empty<Bytes>> {
@@ -1425,8 +1452,8 @@ mod tests {
     }
 
     // http.test.ts "SIGTERM begins publication cancellation before draining a
-    // handler that already answered 200", without a child process: the
-    // sequence `serve()` runs on a signal.
+    // handler that already answered 200": a real SIGTERM to this process, then
+    // what `serve()` runs on it, without a child process.
     #[tokio::test]
     async fn shutdown_cancels_publications_before_draining_an_answered_handler() {
         let lines = Arc::new(Mutex::new(Vec::new()));
@@ -1460,14 +1487,27 @@ mod tests {
         assert!(reply.starts_with("HTTP/1.1 200 "));
         assert_eq!(body(&reply), "CSV");
         let closing = Arc::clone(&events);
-        tokio::time::timeout(
+        // The handlers are installed before the signal is sent, as
+        // `process.once` was before the test's `child.kill("SIGTERM")`.
+        let signalled = termination();
+        let killed = std::process::Command::new("kill")
+            .args(["-TERM", &std::process::id().to_string()])
+            .status()
+            .expect("kill runs");
+        assert!(killed.success());
+        let code = tokio::time::timeout(
             Duration::from_secs(5),
-            shutdown(&mut servers, || events.begin_shutdown(), async move {
-                closing.close()
-            }),
+            serve_until(
+                &mut servers,
+                signalled,
+                SHUTDOWN_DEADLINE,
+                || events.begin_shutdown(),
+                async move { closing.close() },
+            ),
         )
         .await
         .expect("shutdown finishes");
+        assert_eq!(code, 0);
         let lines = lock(&lines);
         assert!(
             lines.iter().any(
@@ -1476,6 +1516,39 @@ mod tests {
             ),
             "{lines:?}"
         );
+    }
+
+    // `serve()` exited 1 when shutdown outlived its deadline or failed.
+    #[tokio::test]
+    async fn serve_exits_1_past_the_deadline_or_without_a_signal() {
+        for (signalled, cleanup, expected) in [
+            (Ok(()), false, 0),
+            (Ok(()), true, 1),
+            (Err(std::io::Error::other("no signal handler")), false, 1),
+        ] {
+            let mut servers = servers(
+                handler(|_request, response| async move {
+                    response.write(200, "", "text/plain", &[]).await;
+                    Ok(())
+                }),
+                ready_now(|| true),
+            )
+            .await;
+            let hung = cleanup;
+            let code = serve_until(
+                &mut servers,
+                async { signalled },
+                Duration::from_millis(100),
+                || {},
+                async move {
+                    if hung {
+                        std::future::pending::<()>().await;
+                    }
+                },
+            )
+            .await;
+            assert_eq!(code, expected);
+        }
     }
 
     #[test]

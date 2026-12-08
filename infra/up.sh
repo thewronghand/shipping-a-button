@@ -23,13 +23,15 @@ diagnostics() {
 }
 # >>> transition guard (tools/up-transition.test.ts runs this block)
 # Set while 35-transition.yaml is applied. No exit path (error, explicit exit,
-# SIGINT/SIGTERM/SIGHUP) may leave the gateway allowed to call button directly.
+# SIGINT/SIGTERM/SIGHUP) may leave the gateway allowed to call button directly,
+# or portal-next allowed to call counter's data port.
 transition_applied=false
+transition_policies=(chapter-2-transition-button chapter-5-transition-counter)
 remove_transition() {
   [[ "$transition_applied" == true ]] || return 0
   transition_applied=false
-  k --request-timeout=30s -n acme delete authorizationpolicy chapter-2-transition-button --ignore-not-found >&2 \
-    || echo 'Could not delete authorizationpolicy/chapter-2-transition-button in acme; delete it by hand' >&2
+  k --request-timeout=30s -n acme delete authorizationpolicy "${transition_policies[@]}" --ignore-not-found >&2 \
+    || echo "Could not delete authorizationpolicy ${transition_policies[*]} in acme; delete them by hand" >&2
 }
 failed() {
   trap - ERR
@@ -211,7 +213,13 @@ done
 
 k apply -f infra/k8s/00-namespaces.yaml
 k apply -f infra/k8s/05-identities.yaml
+# >>> policies (tools/up-transition.test.ts runs this block)
+# The transitions go first: 25-authorization.yaml may narrow what the pods
+# still running from an earlier deployment call (see 35-transition.yaml).
+transition_applied=true
+k apply -f infra/k8s/35-transition.yaml
 k apply -f infra/k8s/25-authorization.yaml
+# <<< policies
 # Remove objects that a plain kubectl apply would leave from round 1. Auto
 # mTLS plus the mesh-wide STRICT policy now protect both namespaces.
 k -n acme delete destinationrule chapter-1-services chapter-1-kafka chapter-1-neo4j chapter-1-dgraph --ignore-not-found
@@ -272,16 +280,25 @@ done
 k -n acme delete job ingest --ignore-not-found --wait=true
 k apply -f infra/k8s/30-ingest.yaml
 k -n acme wait --for=condition=complete job/ingest --timeout=600s
-# Keep ingress -> button allowed until the ingress routes statements to
-# button-worker (see 35-transition.yaml).
-transition_applied=true
-k apply -f infra/k8s/35-transition.yaml
+# 35-transition.yaml (applied above) keeps ingress -> button allowed until the
+# ingress routes statements to button-worker.
 k apply -f infra/k8s/40-services.yaml
 # Fixed local tags require fresh Pods after an image rebuild.
 k -n acme rollout restart deployment/hierarchy deployment/settlement deployment/button deployment/counter deployment/interactions deployment/portal-leptos deployment/portal-next deployment/button-worker
 for service in hierarchy settlement button counter interactions portal-leptos portal-next button-worker; do
   k -n acme rollout status "deployment/$service" --timeout=600s
 done
+# >>> counter transition (tools/up-transition.test.ts runs this block)
+# Chapter 5: portal-next reads the counter through portal-leptos and keeps
+# only counter's probe port. A portal-next of an earlier template may still
+# call counter's data port until it is gone: rollout status leaves those pods
+# terminating, not deleted. Tighten once they are.
+terminating=$(k -n acme get pods -l app=portal-next -o 'jsonpath={range .items[?(@.metadata.deletionTimestamp)]}{.metadata.name}{"\n"}{end}')
+for pod in $terminating; do
+  k -n acme wait --for=delete "pod/$pod" --timeout=300s
+done
+k -n acme delete authorizationpolicy chapter-5-transition-counter --ignore-not-found
+# <<< counter transition
 # >>> Chapter 3: api-edge as a Knative Service
 # The Route needs the name api-edge for its own Service; Chapter 2's
 # Deployment and Service go first (apply does not prune). Until 50-ingress.yaml
@@ -324,9 +341,10 @@ k -n acme delete deployment/portal --ignore-not-found --cascade=foreground --wai
 k -n acme delete service/portal serviceaccount/portal --ignore-not-found --wait=true
 istioctl version --context "$context" --output=json | assert_istio_version proxies
 # >>> transition gate (tools/up-transition.test.ts runs this block)
-# Final gate: only button-worker may call button. Fails closed: a failing
-# `kubectl get` trips errexit on its own assignment.
-present=$(k -n acme get authorizationpolicy chapter-2-transition-button --ignore-not-found -o name)
-[[ -z "$present" ]] || { echo 'authorizationpolicy/chapter-2-transition-button is still present' >&2; false; }
+# Final gate: only button-worker may call button, and only portal-leptos and
+# api-edge counter's data port. Fails closed: a failing `kubectl get` trips
+# errexit on its own assignment.
+present=$(k -n acme get authorizationpolicy "${transition_policies[@]}" --ignore-not-found -o name)
+[[ -z "$present" ]] || { echo "Transition policies still present: $present" >&2; false; }
 # <<< transition gate
 echo 'Chapter 5 ready: http://127.0.0.1:8098/'

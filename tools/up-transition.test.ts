@@ -21,7 +21,15 @@ function run(body: string, env: Record<string, string> = {}): { status: number |
     const script = [
       "set -Eeuo pipefail",
       "context=stub",
-      `k() { echo "k $*" >> "$CALLS"; if [[ "\${K_GET:-absent}" != absent && "$*" == *" get "* ]]; then [[ "$K_GET" == fail ]] && return 1; echo authorizationpolicy.security.istio.io/chapter-2-transition-button; fi; return 0; }`,
+      // K_TERMINATING: portal-next pods `get pods` lists as terminating;
+      // K_WAIT=fail: waiting for their deletion times out; K_APPLY_FAIL: the
+      // manifest whose apply fails; K_GET: a transition policy is present or
+      // `get` fails.
+      `k() { echo "k $*" >> "$CALLS";
+        if [[ "$*" == *" get pods "* ]]; then for pod in \${K_TERMINATING:-}; do echo "$pod"; done; return 0; fi
+        if [[ "$*" == *" wait --for=delete "* && "\${K_WAIT:-}" == fail ]]; then return 1; fi
+        if [[ -n "\${K_APPLY_FAIL:-}" && "$*" == *"apply -f $K_APPLY_FAIL"* ]]; then return 1; fi
+        if [[ "\${K_GET:-absent}" != absent && "$*" == *" get "* ]]; then [[ "$K_GET" == fail ]] && return 1; echo authorizationpolicy.security.istio.io/chapter-2-transition-button; fi; return 0; }`,
       `istioctl() { echo "istioctl $*" >> "$CALLS"; [[ "\${ISTIOCTL:-}" != fail ]] || return 1; [[ "\${ISTIOCTL:-}" != routed ]] || echo '"outbound|8080||button-worker.acme.svc.cluster.local"'; return 0; }`,
       `diagnostics() { echo "diagnostics $1" >> "$CALLS"; }`,
       "sleep() { :; }",
@@ -35,8 +43,9 @@ function run(body: string, env: Record<string, string> = {}): { status: number |
     return { status: result.status, log: calls, stderr: result.stderr };
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }
-const deletion = "k --request-timeout=30s -n acme delete authorizationpolicy chapter-2-transition-button --ignore-not-found";
-const deletions = (log: string[]): number => log.filter((line) => line.includes("delete authorizationpolicy chapter-2-transition-button")).length;
+// The guard's deletion: both transition policies (35-transition.yaml).
+const deletion = "k --request-timeout=30s -n acme delete authorizationpolicy chapter-2-transition-button chapter-5-transition-counter --ignore-not-found";
+const deletions = (log: string[]): number => log.filter((line) => line === deletion).length;
 
 test("up.sh removes the transition policy on the route-wait timeout, before diagnostics", () => {
   const result = run(`transition_applied=true\n${block("ingress switch")}`);
@@ -66,8 +75,51 @@ test("up.sh reports a failing command substitution once and still removes the po
 test("up.sh switches the ingress and drops the policy exactly once on success", () => {
   const result = run(`transition_applied=true\n${block("ingress switch")}`, { ISTIOCTL: "routed" });
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(deletions(result.log), 1);
+  assert.equal(result.log.filter((line) => line.includes("delete authorizationpolicy chapter-2-transition-button")).length, 1);
+  assert.equal(deletions(result.log), 0);
   assert.equal(result.log.at(-1), "done");
+});
+
+// Chapter 5 (T5): a redeploy over Chapter 4 narrows counter-callers while the
+// old portal-next pods still read the counter on 8080.
+test("up.sh applies the transition policies before it narrows 25-authorization.yaml", () => {
+  const result = run(block("policies"));
+  assert.equal(result.status, 0, result.stderr);
+  const transitions = result.log.indexOf("k apply -f infra/k8s/35-transition.yaml");
+  const authorization = result.log.indexOf("k apply -f infra/k8s/25-authorization.yaml");
+  assert.ok(transitions >= 0 && transitions < authorization, result.log.join("\n"));
+  // Applied means guarded: the exit removes both again here.
+  assert.equal(deletions(result.log), 1);
+  // A failing apply leaves no transition behind either.
+  for (const manifest of ["infra/k8s/35-transition.yaml", "infra/k8s/25-authorization.yaml"]) {
+    const failed = run(block("policies"), { K_APPLY_FAIL: manifest });
+    assert.notEqual(failed.status, 0, manifest);
+    assert.equal(deletions(failed.log), 1, manifest);
+    assert.ok(failed.log.indexOf(deletion) < failed.log.findIndex((line) => line.startsWith("diagnostics")), failed.log.join("\n"));
+  }
+});
+
+test("up.sh narrows counter only after every terminating portal-next pod is gone", () => {
+  const result = run(`transition_applied=true\n${block("counter transition")}\ntransition_applied=false`, { K_TERMINATING: "portal-next-old-a portal-next-old-b" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.log.slice(1), [
+    "k -n acme wait --for=delete pod/portal-next-old-a --timeout=300s",
+    "k -n acme wait --for=delete pod/portal-next-old-b --timeout=300s",
+    "k -n acme delete authorizationpolicy chapter-5-transition-counter --ignore-not-found",
+    "done",
+  ]);
+  assert.match(result.log[0], /^k -n acme get pods -l app=portal-next /);
+  const none = run(`transition_applied=true\n${block("counter transition")}\ntransition_applied=false`);
+  assert.equal(none.status, 0, none.stderr);
+  assert.deepEqual(none.log.slice(1), ["k -n acme delete authorizationpolicy chapter-5-transition-counter --ignore-not-found", "done"]);
+});
+
+test("up.sh leaves counter's transition to the guard when an old portal-next pod outlives the wait", () => {
+  const result = run(`transition_applied=true\n${block("counter transition")}`, { K_TERMINATING: "portal-next-old-a", K_WAIT: "fail" });
+  assert.notEqual(result.status, 0);
+  assert.ok(!result.log.includes("k -n acme delete authorizationpolicy chapter-5-transition-counter --ignore-not-found"), result.log.join("\n"));
+  assert.equal(deletions(result.log), 1);
+  assert.ok(result.log.indexOf(deletion) < result.log.findIndex((line) => line.startsWith("diagnostics")), result.log.join("\n"));
 });
 
 test("up.sh's final transition gate fails closed", () => {

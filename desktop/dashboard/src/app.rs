@@ -474,7 +474,7 @@ mod tests {
     use super::*;
     use crate::headless::{click, click_at, document, hits, run_until};
     use crate::html;
-    use crate::save::{SAVE_PATH_ENV, SEAM_ENV_LOCK};
+    use crate::save::SAVE_PATH_ENV;
     use dioxus_native::DioxusDocument;
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
@@ -578,8 +578,9 @@ mod tests {
         let (origin, seen) = runtime.block_on(ingress(gate));
         let leftover = scratch_dir("seam").join("leftover.csv");
         // The window's case: a path left in the environment, the prop says
-        // the dialog was cancelled. The prop decides.
-        let _env = SEAM_ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // the dialog was cancelled. The prop decides. The variable is set for
+        // the whole test process while this test runs: no other test sets it,
+        // and none reads it (only headless::run does, which no test calls).
         std::env::set_var(SAVE_PATH_ENV, &leftover);
         let probe = Probe::default();
         let mut doc = loaded_july_screen(&runtime, &origin, &probe, Seam::Cancel);

@@ -21,10 +21,6 @@ use std::path::{Path, PathBuf};
 
 pub const SAVE_PATH_ENV: &str = "ACME_DESKTOP_SAVE_PATH";
 
-/// Held by the tests that set `SAVE_PATH_ENV`, which the process shares.
-#[cfg(test)]
-pub static SEAM_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 /// What stands in for the dialog's answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Seam {

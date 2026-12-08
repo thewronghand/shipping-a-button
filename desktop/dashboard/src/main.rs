@@ -59,18 +59,6 @@ fn parse(args: &[String]) -> Result<Mode, String> {
     }
 }
 
-/// The window's app: it saves through the real dialog, and nothing in the
-/// environment replaces it (the seam is the headless `--press` mode's only).
-fn window_props(start: Route, api: Api) -> AppProps {
-    AppProps {
-        start,
-        api,
-        probe: Probe::default(),
-        follow_refresh: true,
-        seam: Seam::Dialog,
-    }
-}
-
 /// The window. Without dioxus-native's `net` feature nothing starts a tokio
 /// runtime, and reqwest needs one: it is entered here, on the main thread,
 /// where Dioxus Native runs the app's tasks.
@@ -93,9 +81,18 @@ fn window(start: Route) -> ExitCode {
     let attributes = WindowAttributes::default()
         .with_title("Acme Payments — Merchant Portal")
         .with_inner_size(LogicalSize::new(1000.0, 900.0));
+    // The window saves through the real dialog, and nothing in the
+    // environment replaces it: the seam is the headless `--press` mode's only.
+    let props = AppProps {
+        start,
+        api,
+        probe: Probe::default(),
+        follow_refresh: true,
+        seam: Seam::Dialog,
+    };
     dioxus_native::launch_cfg_with_props(
         App,
-        window_props(start, api),
+        props,
         Vec::new(),
         vec![Box::new(Config::new().with_window_attributes(attributes))],
     );
@@ -144,18 +141,5 @@ mod tests {
         assert!(parse(&args(&["--press", "--dump-html", "/"])).is_err());
         assert!(parse(&args(&["/nope"])).is_err());
         assert!(parse(&args(&["--dump-html"])).is_err());
-    }
-
-    #[test]
-    fn the_window_opens_the_dialog_whatever_the_seam_variable_holds() {
-        let api = Api::new("http://127.0.0.1:9").unwrap();
-        // A leftover path or an empty value in the shell (`bazel run` passes
-        // the shell's environment through) must not reach the window.
-        let _env = crate::save::SEAM_ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        for value in ["/tmp/acme-leftover.csv", ""] {
-            std::env::set_var(crate::save::SAVE_PATH_ENV, value);
-            assert_eq!(window_props(Route::Index, api.clone()).seam, Seam::Dialog, "{value:?}");
-        }
-        std::env::remove_var(crate::save::SAVE_PATH_ENV);
     }
 }

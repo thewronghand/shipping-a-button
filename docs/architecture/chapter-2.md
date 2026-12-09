@@ -51,6 +51,8 @@ Images: the Bun binary is copied from `oven/bun:1.3.5-slim@sha256:6111acec…` i
 
 *Chapter 4: Bazel builds the images from rules_js's install of `pnpm-lock.yaml`, derived from `bun.lock`; no image contains Bun or runs `bun install`. The plain Node service images share one `node_modules` layer holding the same seven workspaces' production dependencies, hoisted as Bun laid them out, with KafkaJS patched by rules_js. `up.sh`'s gates changed too. See [Chapter 4](chapter-4.md#image-layers).*
 
+*Chapter 5: there are no plain Node service images any more: the six services are Rust, and only portal-next and api-edge run on Node. See [Chapter 5](chapter-5.md#the-kernel-and-the-services).*
+
 ## portal-next
 
 ### What is prerendered and what streams
@@ -62,6 +64,8 @@ Images: the Bun binary is copied from `oven/bun:1.3.5-slim@sha256:6111acec…` i
 3. the daily breakdown table (`settlement …/daily`).
 
 Figures are kernel code: BigInt money parsed by the kernel reviver and formatted with `commify` on the decimal text; basis points stay integers (`percent`). No float touches a figure. Each hole is a whole block element (table or div), so React's hidden segment is always a `<div hidden>` and never a table-context fragment.
+
+*Chapter 5: portal-next still prerenders the shell and streams these three holes, but each hole's HTML now comes from `portal-leptos`, which renders the same settlement and counter reads with Leptos (money as checked `i64`), inside a `<div style="display:contents">`. See [The Leptos holes](chapter-5.md#the-leptos-holes).*
 
 The hover beacon script is Chapter 1's text unchanged (`presentation.beaconSource`), but it is emitted **at the end of each page's content** instead of just before `</body>`. Streaming does not allow the Chapter 1 position. React writes everything the layout renders after the Suspense boundary, including any script placed after the footer, into the shell. After the last boundary it writes only the closing `</body></html>`, and no element can be attached there. Measured on 2026-12-04 with a build that rendered `<Beacon />` after the footer (local fixture downstreams, period page M001/2026-07, 40,263 bytes):
 
@@ -211,6 +215,8 @@ The edge bundle imports the kernel's JSON module unchanged: `stringifyJson`/`par
 - **Image:** `debian:bookworm-slim@sha256:e67eeead…` plus a CA bundle (T1: a slim image without one exits at start). The bundle is pinned as `ca-certificates=20250419~deb12u2`, with its dependencies `openssl=3.0.22-1~deb12u2` and `libssl3=3.0.22-1~deb12u2`, the bookworm-security versions current on 2026-12-04. Debian removes superseded security versions, so a later rebuild fails at that step rather than silently taking a newer bundle. The `workerd` binary comes from Bun's lockfile: `workerd@1.20261202.1` is a devDependency of `button-worker`, and `bun.lock` records the sha512 integrity of its `@cloudflare/workerd-linux-arm64` package. The build stage's `bun install --frozen-lockfile` verifies it, and the image copies the binary from there; there is no `npm install` step any more. The process runs as an unprivileged user. arm64 only, like the kind node it targets. *Chapter 4: the three packages come from Debian's dated snapshot, pinned by sha256, and are unpacked without apt, so the pins keep resolving; dpkg records them in `status` only. workerd comes from the same locked package through rules_js. See [Debian packages without apt](chapter-4.md#debian-packages-without-apt).*
 - **Deterministic bundle:** `bun build` (Bun 1.3.5) of `src/worker.ts` and `src/probes.ts`, no dependencies, ESM. SHA-256 `db834ec9fc23ab2a5302793df003315f8d4eae3d4e76c99b91a15b749eff68cd` (`worker.js`) and `c0928a0a04db740b38535da0089991e0bd98b8ef83ef974e6486a1face346f4b` (`probes.js`), identical across repeated builds and between macOS and the Linux build stage. workerd treats every named export of the main module as an entrypoint, so `worker.ts` exports only the default handler and the logic lives in `handler.ts`, which is unit-tested under Node.
 - **One upstream attempt:** the Worker → button hop is mesh-internal, where Istio's default sidecar retry policy would apply. The `button-internal` VirtualService sets `retries: { attempts: 0 }` for port 8080, matching the gateway routes.
+
+*Chapter 5: the Worker is Rust, on workers-rs 0.9.0, compiled to Wasm and served by the same workerd from the same image base; there is no `bun build` bundle. Before the TypeScript Worker was deleted, `tools/button-worker.test.ts` compared the two on 36 cases, byte for byte. See [The Worker](chapter-5.md#the-worker).*
 
 ### What a press means now
 

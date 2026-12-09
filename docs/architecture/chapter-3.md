@@ -119,6 +119,8 @@ Least privilege, as in Chapters 1 and 2. Every rule is an ALLOW policy under the
 
 The autoscaler rules come from Knative Serving 1.23.1's source. It scrapes queue-proxy with a GET of `/metrics` and nothing else (`pkg/autoscaler/metrics/stats_scraper.go`). Before scaling a revision to zero, it probes through the revision's public Service that the activator answers for it; without that rule the revision never scales to zero ("PA is not yet backed by activator"). That probe is a GET with `K-Network-Probe: activator` and `User-Agent: Knative-Autoscaling-Probe` (`pkg/reconciler/autoscaling/kpa/scaler.go`). The activator answers every request carrying `K-Network-Probe` itself and never forwards it, so the rule admits only requests that cannot reach api-edge. It does not match the path: the probe URL is built as `"http://<host>:80/" + "/healthz"`, so the request line says `//healthz`, and with path normalization `NONE` (`infra/istio.yaml`) an exact `/healthz` would deny it. Round 1 review found the controller account's access too broad; both controller rules were narrowed in `8979d28`.
 
+*Chapter 5: `portal-leptos`, a new identity, reads settlement and counter's data port on portal-next's behalf; portal-next keeps only counter's probe port, and only portal-next may call `portal-leptos`. A transition policy covers the rollout. See [Deployment flow](chapter-5.md#deployment-flow).*
+
 ## portal-next: design system and chart
 
 ### `@acme/design-system`
@@ -148,9 +150,13 @@ On any failure (no `navigator.gpu`, no adapter, a validation error, an aborted c
 
 **Verification environment (T1).** Playwright's default headless shell has no `navigator.gpu`, with or without flags. Full Chromium (`channel: 'chromium'`) has it on a secure origin only (not `about:blank`): with no flags it reports Apple's `metal-3` adapter, and with SwiftShader flags a fallback adapter. The WebGPU path and the fallback were each checked with a screenshot.
 
+*Chapter 5: the design system stays React and Storybook documents it, but the holes' tables and counter are rendered by Leptos; `testdata/contract/markup.json`, generated from these components, holds the two to the same bytes. See [The contract](chapter-5.md#the-contract).*
+
 ## Diagnostics: `console.log` only (S-03)
 
 All 17 `console.error` and `console.warn` call sites in `kernel`, `hierarchy`, `ingest`, `portal-next`, `api-edge` and `tools/parity.ts` became `console.log` (`c53848d`). Node writes `console.log` to **stdout**, so error output no longer reaches stderr, and nothing distinguishes an error line from an informational one. Chapter 6 (S-10, observability) inherits that.
+
+*Chapter 5: the Rust services keep the rule with `println!` to stdout. The lint gate covers TypeScript and the Worker's JavaScript shims, not Rust.*
 
 ## Gates
 
@@ -161,6 +167,8 @@ bun install --frozen-lockfile && bun run test && bun run typecheck && bun run li
 ```
 
 *Chapter 4: `up.sh` keeps `bun install --frozen-lockfile` and `bun audit`, adds `tools/pnpm-lock.sh check` between them, and replaces the test, typecheck, lint and Storybook gates with `bazel test //...`, which runs them on the graph the images are built from. See [Deployment flow](chapter-4.md#deployment-flow).*
+
+*Chapter 5: `bazel test //...` also runs the Rust crates' tests and the contract tests, 48 test targets in all; no gate formats or lints the Rust code. See [Run and verify](chapter-5.md#run-and-verify).*
 
 ### Lint gate (S-04, S-03)
 

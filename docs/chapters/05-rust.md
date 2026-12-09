@@ -8,7 +8,7 @@
 | Chapter | 5 — Rust |
 | Sponsoring stakeholder | S-06 (Rust) |
 | Status | Delivered |
-| Review rounds | 8 independent reviews: one after each of six implementation steps (FAIL, PASS, FAIL, FAIL, PASS, PASS) and two after a fix that measurement made necessary (PASS, FAIL) |
+| Review rounds | 9 independent reviews: one after each of six implementation steps (FAIL, PASS, FAIL, FAIL, PASS, PASS) and three after a fix that measurement made necessary (PASS, FAIL, PASS) |
 | Parity | 256 cases, counter +22, unchanged from Chapter 4, after each deployment of the chapter, the last at `78bfc96`; one run in between failed on a defect found after the gates (§5.4). The 11 client assets unchanged; the desktop client's 73 screens and 4 presses per run checked against Chapter 0 |
 | Supersedes | Six Node services, a TypeScript Worker and its Bun bundle, and React's rendering of three page holes |
 
@@ -58,7 +58,7 @@ The decisions below were proposed in the chapter's kickoff plan and approved by 
 - **The Worker** was compared with the TypeScript Worker on 36 cases under workerd, byte for byte.
 - **The fault probe** (`tools/fault-probe.ts --expect`) checked that each failing hop of a period page still ends as C-15 says.
 - **The desktop client**: `tools/desktop-check.ts` runs checks ① and ② of D6 against the deployed stack. <!-- D6-3-PENDING --> **Check ③ is pending: the real save dialog has been exercised only through the test seam, headlessly, and has not yet been opened and captured on screen.**
-- Eight independent reviews, each by a fresh reviewer that had not written the code, given the previous step's findings to verify.
+- Nine independent reviews, each by a fresh reviewer that had not written the code, given the previous step's findings to verify.
 
 ## 5. Findings
 
@@ -95,6 +95,7 @@ Implementation was delegated to Claude Opus subagents, as in Chapters 2 to 4; ea
 | The fixes and final gates | PASS | 0 blocker / 0 major / 4 minor / 5 nit | A press that finished after the user had moved to another screen showed its outcome nowhere, and a failed download left no trace; the save's change to a rename was not stated; the temporary file's name could push a long target name past 255 bytes; the press check no longer showed that no temporary file was left. Nit: the dump's listener filter knew only nine event names. Fixed in `75baaa4..5cc7cb2` without a further review |
 | The Neo4j fix (§5.4) | PASS | 0 critical / 0 major / 2 minor / 5 nit | Verified against neo4rs 0.8.0's and its pool's sources, and over 20 sequential, 40 parallel and 60 CPU-starved runs. Minor: no test for a connection whose query **failed** (only for one dropped), and the load script could not tell a failed `kubectl apply` or a missing Job from a slow one |
 | Its follow-up (`78bfc96`) | FAIL | 0 critical / 1 major / 3 minor / 1 nit | All in the in-cluster load script, none in the service: **one transient `kubectl get` error ended the wait while k6 kept running**; kubectl calls without a request timeout; logs lost after the Job's deadline; a leftover Job of the same name taken for the new one |
+| The load script's fix (`223ccad`) | PASS | 0 critical / 0 major / 3 minor / 5 nit | Minor: a failed Job delete skipped the pod delete, which is the case where load is left running; reads after the wait were not retried, so a completed step could exit 0 without k6's summary; the header understated the worst-case duration. Nits included: the usage error shared exit code 1 with a failed Job, an interrupt left the Job running, and a failed apply of the namespace or k6's script was ignored. All fixed in `73f30e7`, which was not reviewed again; a delete's wait through a 30 s grace period was measured to outlast the 10 s request limit |
 
 ### 5.3 Found while building, deploying and measuring
 
@@ -121,7 +122,7 @@ Implementation was delegated to Claude Opus subagents, as in Chapters 2 to 4; ea
 - **Live proof.** The defect was reproduced against the cluster's Neo4j through a port forward: after one dropped query the next returned nothing; after two, twelve queries in a row returned wrong answers; the service at `5cc7cb2` answered 5 of 20 wrongly, the fixed one 0. Deployed, the fixed service answered correctly through a 12 s Neo4j pause (50 / 50), six minutes of CPU load at load average 79 with 2,000 hung-up probes (342 / 342), a cold build at load 77 (288 / 288), and 100 internal and 300 gateway requests; it logged no desynchronised answer. Not reproduced: the kubelet's own probe timeout during that run.
 - **Gates after the fix.** `bazel test //...` 48 / 48; determinism 13 / 13 twice, with only the hierarchy image changed; parity **256 cases, +22** against a deployment of `78bfc96`. Lines of code: Rust +185 then +39 (non-test +34 and +4); configuration unchanged (README §9).
 
-**The load script never returned** (`tools/load/in-cluster.sh`). It waited with `kubectl wait --for=condition=complete --for=condition=failed`, which kubectl 1.37 reads as both. In the 1,000-user step the Job completed and the script kept waiting until the wait was killed by hand; the result was unaffected. The script now reads the Job's conditions in a loop (`7923c4f`), tells a Job it could not create or that was deleted from a slow one (`78bfc96`), and, after the last review in §5.2, retries a failed read, bounds every kubectl call by 10 s and deletes its Job and pods before any return that leaves them unfinished (`223ccad`, the last change of the chapter). Its exit codes are in the README §11.
+**The load script never returned** (`tools/load/in-cluster.sh`). It waited with `kubectl wait --for=condition=complete --for=condition=failed`, which kubectl 1.37 reads as both. In the 1,000-user step the Job completed and the script kept waiting until the wait was killed by hand; the result was unaffected. The script now reads the Job's conditions in a loop (`7923c4f`), tells a Job it could not create or that was deleted from a slow one (`78bfc96`), and, after the last review in §5.2, retries a failed read, bounds every kubectl call by 10 s and deletes its Job and pods before any return that leaves them unfinished (`223ccad`), and, after that change's review, runs both deletes each time, retries the reads after the wait, fails when a completed step's summary is lost and deletes the Job on an interrupt (`73f30e7`, the last change of the chapter). Its exit codes, and what each leaves behind, are in README §11 (Chapter 5, the 1,000-user load step).
 
 ### 5.5 What changed in behaviour
 
@@ -213,9 +214,9 @@ Measured on 2026-12-09 at `5cc7cb2`, before the fix in §5.4, on the same laptop
 | Button → CSV latency (p50 / p95) | 0.33 ms / 0.41 ms | 3.62 ms / 4.78 ms | 4.54 ms / 5.94 ms | 4.42 ms / 5.27 ms | 4.70 ms / 7.46 ms | 4.02 ms / 5.00 ms |
 | Processes / containers | 1 / 0 | 21 pods / 29 containers | 23 pods / 33 containers | 29 pods / 42 containers | 29 pods / 42 containers | 30 pods / 44 containers |
 | Configuration lines (YAML) | 1 (0) | 1,015 (1,015) | 1,252 (1,187) | 18,535 (18,470) | 18,541 (18,470) | 18,658 (18,571), plus 2,878 lines of build configuration |
-| Independent review rounds | 7 | 6 | 6 | 2 | 3 | 8 |
+| Independent review rounds | 7 | 6 | 6 | 2 | 3 | 9 |
 
-The dashboard's figures did not change; its implementation did, almost entirely. The code grew from 7,811 to 20,340 lines, 11,689 of them Rust, while TypeScript shrank by 154; the lockfiles grew from 6,135 lines to 31,889. A build with nothing to download took twelve times as long, and the first button through the full Rust path came 5 h 3 min after the branch, against 2 h 9 min in Chapter 4; the last commit before measurement came 8 h 12 min after it. What runs got smaller: images by 36%, the ported application containers from 273 MiB to 28 MiB. The cluster as a whole, dominated by sidecars, by 5%. Under load the sidecars, not the services, set the limit. The measurement's last parity run failed on the defect in §5.4; the fix came after the measurements and added 38 lines of Rust outside tests and 186 in them.
+The dashboard's figures did not change; its implementation did, almost entirely. The code grew from 7,811 to 20,340 lines, 11,689 of them Rust, while TypeScript shrank by 157 lines outside its tests; the lockfiles grew from 6,135 lines to 31,889. A build with nothing to download took twelve times as long, and the first button through the full Rust path came 5 h 3 min after the branch, against 2 h 9 min in Chapter 4; the last commit before measurement came 8 h 12 min after it. What runs got smaller: images by 36%, the ported application containers from 273 MiB to 28 MiB. The cluster as a whole, dominated by sidecars, by 5%. Under load the sidecars, not the services, set the limit. The measurement's last parity run failed on the defect in §5.4; the fix came after the measurements and added 38 lines of Rust outside tests and 186 in them.
 
 ## 10. Disposition
 

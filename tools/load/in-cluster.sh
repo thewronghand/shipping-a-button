@@ -4,11 +4,17 @@
 # Usage: tools/load/in-cluster.sh <label> <stages-json> <out-dir>
 # Runs with the same label must not overlap: each deletes any Job of its label.
 # When it returns, none of its load is left running, unless it said on stderr
-# that it could not delete the Job or its pods, or that a create which timed
-# out or was interrupted may still start it. Every request kubectl sends gives
-# up after 10 s (one call may send several), each wait for a delete after
-# 120 s, and a failed delete is tried once more: in all it returns within about
-# 38 minutes, or about 48 if an interrupt starts a delete over.
+# that it could not delete a Job of its label or its pods, or that a create
+# which timed out or was interrupted may still start one; or unless it was
+# interrupted while deleting an old Job of its label before the create (129,
+# 130, 143): that Job may then still run, and nothing is said on stderr.
+# Every request kubectl sends gives up after 10 s (one call may send several),
+# each wait for a delete after 120 s, and a failed delete is tried once more:
+# in all it returns within about 38 minutes. An interrupt after the create
+# runs a delete first, and each further one during that delete starts it over,
+# up to about 9 minutes more each time (about 48 in all with one): interrupts
+# cannot cut a delete short, which matters with the API server unreachable,
+# and only SIGKILL stops the script sooner, leaving what it had not deleted.
 # Exit codes, and what each leaves behind:
 #   0  the Job completed and k6's SUMMARY was read from its log. The Job and
 #      its pod are kept.
@@ -21,16 +27,22 @@
 #      On 2 and 4 the script saves what log there is, then deletes the Job and
 #      its pods.
 #   5  the Job completed, but k6's SUMMARY could not be read. The Job is kept.
-#   3  the Job was not started: an old Job of this label could not be deleted
+#   3  the step did not run: an old Job of this label could not be deleted
 #      (it may still be running), the namespace or k6's script could not be
 #      applied, or the create failed (the stages break the YAML, a Job of this
 #      label exists again, or the request failed or timed out). After a failed
-#      create it deletes any Job of this label.
+#      create it deletes any Job of this label, so a create that timed out but
+#      went through has its Job deleted, perhaps after k6 started; or the Job
+#      may appear later, as stderr says.
 #   64 not three arguments, or the label is not a DNS-1123 label.
 #   129, 130, 143  interrupted (HUP, INT, TERM). From the create until the Job
 #      has ended or the script has tried to delete it, it first deletes the Job
-#      and its pods; otherwise it stops at once, also while deleting an old Job
-#      of this label, which may then still run.
+#      and its pods; otherwise it exits without deleting anything, also while
+#      deleting an old Job of this label before the create: that Job may then
+#      still run, and nothing is said on stderr. bash acts on a signal once the
+#      running command returns. Ctrl-C signals kubectl too, so that is at once;
+#      a TERM or HUP sent to the script alone (kill, timeout) waits for the
+#      running kubectl call, up to about 130 s while it waits for a delete.
 set -uo pipefail
 dns1123='^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$'
 [[ $# -eq 3 && $1 =~ $dns1123 ]] || { echo "usage: tools/load/in-cluster.sh <label> <stages-json> <out-dir> (label: a DNS-1123 label)" >&2; exit 64; }
@@ -57,7 +69,7 @@ stop_load() {
     [ "$job$pods" = 00 ] && return 0
     [ "$try" = 2 ] || sleep 5
   done
-  echo "in-cluster.sh: could not delete job/$label or its pods, so its load may still be running" >&2; return 1
+  echo "in-cluster.sh: could not delete job/$label or its pods, which may still be running" >&2; return 1
 }
 stop_load || exit 3
 apply() { kube "$@" --dry-run=client -o yaml | kube apply -f - >/dev/null; }

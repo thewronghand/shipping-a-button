@@ -1,0 +1,20 @@
+load("//tools:rust.bzl", "static_libs_dir")
+
+# Chapter 5 (S-06): librdkafka 2.16.0 for rdkafka-sys (MODULE.bazel's
+# archive_override). overlay.patch adds the registry's librdkafka
+# 2.15.0.bcr.1 build files with two changes: the module version is 2.16.0,
+# and TLS and HTTP (with_ssl, with_curl) are off by default, as the services
+# talk PLAINTEXT to Kafka as kafkajs did. The other four patches are the
+# registry's, unchanged.
+exports_files(glob(["*.patch"]))
+
+# rules_rust passes a Rust library's C dependencies to the final link as
+# `-l<name>` after `-Wl,-Bdynamic`, and zig's linker then looks only for a
+# shared library. Instead, rdkafka-sys (MODULE.bazel's crate.annotation)
+# bundles these archives into its rlib with `-lstatic=`, as a Cargo build
+# script would.
+static_libs_dir(
+    name = "static",
+    visibility = ["//visibility:public"],
+    deps = ["@librdkafka"],
+)

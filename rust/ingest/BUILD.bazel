@@ -1,0 +1,37 @@
+load("@crates//:defs.bzl", "all_crate_deps")
+load("@rules_rust//rust:defs.bzl", "rust_test")
+load("//tools:image.bzl", "image_layer", "rust_service_image")
+load("//tools:rust.bzl", "rust_image_binary")
+
+exports_files(["Cargo.toml"])
+
+# ingest: the Job that writes Chapter 0's input to Kafka once (port of
+# services/ingest).
+rust_image_binary(
+    name = "ingest",
+    srcs = glob(["src/**/*.rs"]),
+    deps = ["//rust/kernel:acme_kernel"] + all_crate_deps(normal = True),
+)
+
+# The unit tests in src/; they pin the contract events ingest produces.
+rust_test(
+    name = "unit_test",
+    crate = ":ingest",
+    compile_data = ["//testdata/contract:sources"],
+    deps = all_crate_deps(normal_dev = True),
+)
+
+# /app/data: Chapter 0's generated input and its golden digests, which the
+# Job checks before it ingests.
+image_layer(
+    name = "data_layer",
+    file_map = {"//:golden/data.sha256": "/app/data/data.sha256"},
+    tree = "//:baseline_data",
+    tree_dest = "/app/data",
+)
+
+# acme/ingest:<TAG> (:image, loaded by :image_load).
+rust_service_image(
+    service = "ingest",
+    extra_layers = [":data_layer"],
+)

@@ -24,7 +24,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: ingest
-          image: acme/ingest:chapter-4
+          image: acme/ingest:chapter-5
           imagePullPolicy: Never
           resources:
             requests: { cpu: 50m, memory: 128Mi }

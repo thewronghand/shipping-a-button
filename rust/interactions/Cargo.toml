@@ -1,0 +1,19 @@
+# interactions: the public hover beacon (port of services/interactions).
+[package]
+name = "acme-interactions"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "interactions"
+path = "src/main.rs"
+
+[dependencies]
+acme-kernel.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

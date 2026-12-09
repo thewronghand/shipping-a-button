@@ -1,0 +1,1 @@
+{"schema_version":1,"event_id":"transaction:T0000001","type":"TransactionRecorded","tx_id":"T0000001","merchant_id":"M001","date":"2026-07-01","time":"00:00:00","method":"card","status":"approved","amount":9007199254740993}

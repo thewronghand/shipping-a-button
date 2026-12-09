@@ -1,0 +1,38 @@
+# Chapter 5 (S-06, D2): the statement Worker in front of button, a port of
+# Chapter 2's TypeScript Worker to workers-rs. It compiles to
+# wasm32-unknown-unknown and runs under workerd as before (S-02 fixed the
+# Workers runtime, not the language). A workspace of its own: its target is
+# not the server images' linux arm64, and its crates must not unify features
+# with the server crates (rust/Cargo.toml). This manifest and Cargo.lock are
+# authoritative (D5); crate_universe reads them as they are (MODULE.bazel).
+[package]
+name = "acme-button-worker"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.96"
+publish = false
+
+[lib]
+name = "button_worker"
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+# Exact versions: a version moves only by editing this file. wasm-bindgen is
+# the crate worker 0.9.0 requires (^0.2.130); the command line tool that
+# writes the JavaScript glue must be the same version
+# (wasm-bindgen-cli/Cargo.toml, checked by //rust/button-worker:versions_test).
+[dependencies]
+wasm-bindgen = "=0.2.130"
+# The version worker 0.9.0 locks; its Url binding is JavaScript's URL, the
+# parser workerd's own Request uses (src/lib.rs, request_url).
+web-sys = { version = "=0.3.107", features = ["Url"] }
+worker = "=0.9.0"
+
+[workspace]
+
+# The workers-rs template's release profile, for `cargo build --release`;
+# Bazel passes the same as rustc flags (BUILD.bazel).
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true

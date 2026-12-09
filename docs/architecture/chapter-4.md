@@ -127,6 +127,8 @@ Against Chapter 3's images, the trees have the same routes, prerendered routes, 
 - **The bundle** (`:dist`) is `bun build`, as in Chapters 2 and 3, with Bun 1.3.5 for macOS arm64 fetched by Bazel by sha256 (`@bun_darwin_aarch64`). Bun records the real path of a symlinked input in a comment, and Bazel's inputs are symlinks into the execroot, so the genrule copies the sources into a temporary directory first. `worker.js` and `probes.js` equal Chapter 3's byte for byte.
 - **workerd** comes from the locked `@cloudflare/workerd-linux-arm64` package in the rules_js store. rules_js fetches every platform's optional package; the image takes the linux arm64 one by label. Its sha256 equals the binary in Chapter 3's image. Its `postinstall` does not run (`onlyBuiltDependencies: []`); the binary is all the image uses.
 
+*Chapter 5: the TypeScript Worker, its Bun bundle and Bazel's Bun download (`@bun_darwin_aarch64`) are gone. rules_rust and wasm-bindgen build the Rust Worker; workerd still comes from the locked npm package. See [The Worker](chapter-5.md#the-worker).*
+
 ## Debian packages without apt
 
 The Worker image adds `ca-certificates` 20250419~deb12u2 and `libssl3` and `openssl` 3.0.22-1~deb12u2, the `bookworm-security` versions Chapter 3 installed with apt, to `debian:bookworm-slim`. A hermetic build cannot run apt, and rules_distroless 0.9.4 could not resolve the pinned `openssl` (T1; cause not found). Instead:
@@ -163,6 +165,8 @@ Dependencies and the application's own files are separate layers, so a change to
 
 The first Bazel layers were uncompressed (rules_oci accepts plain tar). That shrank what a change rebuilt but raised what `up.sh` sends into kind from Chapter 3's 771.1 MB to 1,028.5 MB; review round 1 asked for compression. bsdtar in tar.bzl is built without zlib, hence the zstd toolchain.
 
+*Chapter 5: ten images. The six Node service images and their two shared layers are gone; each Rust service image is the Debian base and one binary. See [Image layers](chapter-5.md#image-layers).*
+
 ## Determinism
 
 `tools/determinism.sh [work directory]` builds the nine images, `//infra/envoy:http1_guard_wasm` and `:http1_guard_yaml` three times, each in a new, empty `--output_base`, with `--disk_cache=` and `--remote_cache=`, and compares the image manifest digests and the files' sha256:
@@ -176,6 +180,8 @@ The progression: Chapter 3's Dockerfile, built twice with the cache pruned, 0 / 
 
 **Scope: one build machine and its secret** (D3). Not measured across machines. What would differ elsewhere: the Next keys (another secret), api-edge's `server.js`, which records the building machine's core count in `experimental.cpus` (Next writes it; nothing reads it at run time), the gzip header's operating-system byte if the compressor were built differently, and the `sharp` binaries Next traces on the host.
 
+*Chapter 5: the check compares 13 artifacts (the ten images, the guard, its manifest and the Worker's Wasm) and requires `//:images` to name ten images; `tools/rust-determinism.sh` covers the Rust native code. See [Determinism](chapter-5.md#determinism).*
+
 ## Build host
 
 The images are linux arm64, and they build on **macOS arm64 only**:
@@ -185,6 +191,8 @@ The images are linux arm64, and they build on **macOS arm64 only**:
 - `next build` runs without a sandbox, which here means the macOS host's file system.
 
 `tools/defs.bzl`'s `MACOS_ARM64` constraint (`@platforms//os:macos`, `@platforms//cpu:aarch64`) is the `exec_compatible_with` of `:dist`, both `:next_build` targets and `//tools:shellcheck_test`, so on another host they find no execution platform: `bazel test //...` stops during analysis instead of running a wrong binary. `infra/up.sh` checks `uname -sm` for `Darwin arm64` before anything else. Chapter 3 built every image inside Docker and checked no host, so any arm64 host with Docker, a Linux one included, could build them; on such a Linux host Chapter 4 stops at that check. The shell scripts assume `shasum`, `perl` and bash; `tools/image-layer.sh` reads modes with Perl's `lstat` rather than BSD `stat`.
+
+*Chapter 5: Bazel no longer runs Bun. It runs zig's compiler driver, CPython 3.11 and the crates' build scripts on the host, and the desktop client is a macOS arm64 app. See [Build host](chapter-5.md#build-host).*
 
 ## Deployment flow
 
@@ -200,6 +208,8 @@ The images are linux arm64, and they build on **macOS arm64 only**:
 8. `Chapter 4 ready`.
 
 The final run at `3112a02` took 280 s over the running cluster. Step 6 sends all nine images, about 767 MB, from the host to Docker and again from Docker to kind, whatever changed: the layer cache shortens the build, not the load. Chapter 3 built the images inside Docker and sent each once, from Docker to kind; building on the host added the first transfer. Each reload of a changed image leaves its previous version untagged in Docker.
+
+*Chapter 5: ten images, tag `chapter-5`, revision `api-edge-r5`, and a transition policy for counter's data port during the rollout. See [Deployment flow](chapter-5.md#deployment-flow).*
 
 ## What changed in the images
 

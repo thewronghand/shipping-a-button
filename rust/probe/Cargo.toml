@@ -1,0 +1,18 @@
+# A small linux binary with the C dependencies the server images carry
+# (librdkafka through acme-kernel, ring through neo4rs), for
+# tools/rust-determinism.sh.
+[package]
+name = "acme-probe"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "acme-probe"
+path = "src/main.rs"
+
+[dependencies]
+acme-kernel.workspace = true
+neo4rs.workspace = true
+tokio.workspace = true

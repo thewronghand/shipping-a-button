@@ -1,0 +1,1001 @@
+{
+  "tables": [
+    {
+      "name": "escaping",
+      "columns": [
+        {
+          "label": "& < > \" ' <!> &amp;  ·› 한 😀",
+          "numeric": true
+        },
+        {
+          "label": "plain"
+        }
+      ],
+      "rows": [
+        {
+          "key": "a",
+          "cells": [
+            "& < > \" ' <!> &amp;  ·› 한 😀",
+            "1 & 2 < 3 > 0"
+          ]
+        },
+        {
+          "key": "b",
+          "cells": [
+            "'quoted'",
+            "\"double\""
+          ]
+        }
+      ],
+      "html": "<table><tbody><tr><th>&amp; &lt; &gt; &quot; &#x27; &lt;!&gt; &amp;amp;  ·› 한 😀</th><th>plain</th></tr><tr><td class=\"n\">&amp; &lt; &gt; &quot; &#x27; &lt;!&gt; &amp;amp;  ·› 한 😀</td><td>1 &amp; 2 &lt; 3 &gt; 0</td></tr><tr><td class=\"n\">&#x27;quoted&#x27;</td><td>&quot;double&quot;</td></tr></tbody></table>"
+    },
+    {
+      "name": "empty-cell",
+      "columns": [
+        {
+          "label": "A"
+        },
+        {
+          "label": "B",
+          "numeric": true
+        }
+      ],
+      "rows": [
+        {
+          "key": "e",
+          "cells": [
+            "",
+            ""
+          ]
+        }
+      ],
+      "html": "<table><tbody><tr><th>A</th><th>B</th></tr><tr><td></td><td class=\"n\"></td></tr></tbody></table>"
+    },
+    {
+      "name": "no-rows",
+      "columns": [
+        {
+          "label": "Only"
+        }
+      ],
+      "rows": [],
+      "html": "<table><tbody><tr><th>Only</th></tr></tbody></table>"
+    },
+    {
+      "name": "cells-do-not-match",
+      "columns": [
+        {
+          "label": "A"
+        },
+        {
+          "label": "B"
+        }
+      ],
+      "rows": [
+        {
+          "key": "short",
+          "cells": [
+            "1"
+          ]
+        }
+      ],
+      "error": "Row short has 1 cells for 2 columns"
+    }
+  ],
+  "summaries": [
+    {
+      "name": "M001-2026-07",
+      "summary": {
+        "amount": 572706700,
+        "fee": 18898265,
+        "merchant_id": "M001",
+        "payout": 553808435,
+        "period": "2026-07",
+        "transactions": 2316
+      },
+      "html": "<table><tbody><tr><th>Transactions</th><th>Amount (KRW)</th><th>Fees (KRW)</th><th>Expected payout (KRW)</th></tr><tr><td class=\"n\">2,316</td><td class=\"n\">572,706,700</td><td class=\"n\">18,898,265</td><td class=\"n\">553,808,435</td></tr></tbody></table>"
+    },
+    {
+      "name": "M009-2026-08",
+      "summary": {
+        "amount": 491788700,
+        "fee": 15244586,
+        "merchant_id": "M009",
+        "payout": 476544114,
+        "period": "2026-08",
+        "transactions": 1954
+      },
+      "html": "<table><tbody><tr><th>Transactions</th><th>Amount (KRW)</th><th>Fees (KRW)</th><th>Expected payout (KRW)</th></tr><tr><td class=\"n\">1,954</td><td class=\"n\">491,788,700</td><td class=\"n\">15,244,586</td><td class=\"n\">476,544,114</td></tr></tbody></table>"
+    },
+    {
+      "name": "M018-2026-09",
+      "summary": {
+        "amount": 565152800,
+        "fee": 17518727,
+        "merchant_id": "M018",
+        "payout": 547634073,
+        "period": "2026-09",
+        "transactions": 2277
+      },
+      "html": "<table><tbody><tr><th>Transactions</th><th>Amount (KRW)</th><th>Fees (KRW)</th><th>Expected payout (KRW)</th></tr><tr><td class=\"n\">2,277</td><td class=\"n\">565,152,800</td><td class=\"n\">17,518,727</td><td class=\"n\">547,634,073</td></tr></tbody></table>"
+    },
+    {
+      "name": "zero",
+      "summary": {
+        "merchant_id": "M002",
+        "period": "2026-07",
+        "transactions": 0,
+        "amount": 0,
+        "fee": 0,
+        "payout": 0
+      },
+      "html": "<table><tbody><tr><th>Transactions</th><th>Amount (KRW)</th><th>Fees (KRW)</th><th>Expected payout (KRW)</th></tr><tr><td class=\"n\">0</td><td class=\"n\">0</td><td class=\"n\">0</td><td class=\"n\">0</td></tr></tbody></table>"
+    },
+    {
+      "name": "beyond-2^53",
+      "summary": {
+        "merchant_id": "M001",
+        "period": "2026-07",
+        "transactions": 4,
+        "amount": 9007199254744993,
+        "fee": 135107988821174,
+        "payout": 8872091265923819
+      },
+      "html": "<table><tbody><tr><th>Transactions</th><th>Amount (KRW)</th><th>Fees (KRW)</th><th>Expected payout (KRW)</th></tr><tr><td class=\"n\">4</td><td class=\"n\">9,007,199,254,744,993</td><td class=\"n\">135,107,988,821,174</td><td class=\"n\">8,872,091,265,923,819</td></tr></tbody></table>"
+    },
+    {
+      "name": "i64-max",
+      "summary": {
+        "merchant_id": "M003",
+        "period": "2026-08",
+        "transactions": 4294967296,
+        "amount": 9223372036854775807,
+        "fee": 1,
+        "payout": 9223372036854775806
+      },
+      "html": "<table><tbody><tr><th>Transactions</th><th>Amount (KRW)</th><th>Fees (KRW)</th><th>Expected payout (KRW)</th></tr><tr><td class=\"n\">4,294,967,296</td><td class=\"n\">9,223,372,036,854,775,807</td><td class=\"n\">1</td><td class=\"n\">9,223,372,036,854,775,806</td></tr></tbody></table>"
+    }
+  ],
+  "dailies": [
+    {
+      "name": "M001-2026-07",
+      "days": [
+        {
+          "amount": 21494300,
+          "date": "2026-07-01",
+          "fee": 709280,
+          "payout": 20785020,
+          "settlement_date": "2026-07-03",
+          "transactions": 81
+        },
+        {
+          "amount": 6859700,
+          "date": "2026-07-02",
+          "fee": 226358,
+          "payout": 6633342,
+          "settlement_date": "2026-07-04",
+          "transactions": 26
+        },
+        {
+          "amount": 21576700,
+          "date": "2026-07-03",
+          "fee": 711992,
+          "payout": 20864708,
+          "settlement_date": "2026-07-05",
+          "transactions": 86
+        },
+        {
+          "amount": 4972000,
+          "date": "2026-07-04",
+          "fee": 164065,
+          "payout": 4807935,
+          "settlement_date": "2026-07-06",
+          "transactions": 21
+        },
+        {
+          "amount": 24935800,
+          "date": "2026-07-05",
+          "fee": 822836,
+          "payout": 24112964,
+          "settlement_date": "2026-07-07",
+          "transactions": 99
+        },
+        {
+          "amount": 22112200,
+          "date": "2026-07-06",
+          "fee": 729661,
+          "payout": 21382539,
+          "settlement_date": "2026-07-08",
+          "transactions": 91
+        },
+        {
+          "amount": 27088800,
+          "date": "2026-07-07",
+          "fee": 893880,
+          "payout": 26194920,
+          "settlement_date": "2026-07-09",
+          "transactions": 116
+        },
+        {
+          "amount": 22575200,
+          "date": "2026-07-08",
+          "fee": 744940,
+          "payout": 21830260,
+          "settlement_date": "2026-07-10",
+          "transactions": 97
+        },
+        {
+          "amount": 27753900,
+          "date": "2026-07-09",
+          "fee": 915824,
+          "payout": 26838076,
+          "settlement_date": "2026-07-11",
+          "transactions": 117
+        },
+        {
+          "amount": 13474000,
+          "date": "2026-07-10",
+          "fee": 444612,
+          "payout": 13029388,
+          "settlement_date": "2026-07-12",
+          "transactions": 64
+        },
+        {
+          "amount": 19720000,
+          "date": "2026-07-11",
+          "fee": 650725,
+          "payout": 19069275,
+          "settlement_date": "2026-07-13",
+          "transactions": 77
+        },
+        {
+          "amount": 10678700,
+          "date": "2026-07-12",
+          "fee": 352379,
+          "payout": 10326321,
+          "settlement_date": "2026-07-14",
+          "transactions": 41
+        },
+        {
+          "amount": 6820300,
+          "date": "2026-07-13",
+          "fee": 225058,
+          "payout": 6595242,
+          "settlement_date": "2026-07-15",
+          "transactions": 27
+        },
+        {
+          "amount": 15780100,
+          "date": "2026-07-14",
+          "fee": 520713,
+          "payout": 15259387,
+          "settlement_date": "2026-07-16",
+          "transactions": 69
+        },
+        {
+          "amount": 29301800,
+          "date": "2026-07-15",
+          "fee": 966910,
+          "payout": 28334890,
+          "settlement_date": "2026-07-17",
+          "transactions": 109
+        },
+        {
+          "amount": 4912900,
+          "date": "2026-07-16",
+          "fee": 162116,
+          "payout": 4750784,
+          "settlement_date": "2026-07-18",
+          "transactions": 21
+        },
+        {
+          "amount": 26767000,
+          "date": "2026-07-17",
+          "fee": 883267,
+          "payout": 25883733,
+          "settlement_date": "2026-07-19",
+          "transactions": 109
+        },
+        {
+          "amount": 14691400,
+          "date": "2026-07-18",
+          "fee": 484784,
+          "payout": 14206616,
+          "settlement_date": "2026-07-20",
+          "transactions": 59
+        },
+        {
+          "amount": 23013000,
+          "date": "2026-07-19",
+          "fee": 759385,
+          "payout": 22253615,
+          "settlement_date": "2026-07-21",
+          "transactions": 89
+        },
+        {
+          "amount": 17358200,
+          "date": "2026-07-20",
+          "fee": 572795,
+          "payout": 16785405,
+          "settlement_date": "2026-07-22",
+          "transactions": 61
+        },
+        {
+          "amount": 15656900,
+          "date": "2026-07-21",
+          "fee": 516646,
+          "payout": 15140254,
+          "settlement_date": "2026-07-23",
+          "transactions": 67
+        },
+        {
+          "amount": 6868000,
+          "date": "2026-07-22",
+          "fee": 226631,
+          "payout": 6641369,
+          "settlement_date": "2026-07-24",
+          "transactions": 26
+        },
+        {
+          "amount": 12167300,
+          "date": "2026-07-23",
+          "fee": 401499,
+          "payout": 11765801,
+          "settlement_date": "2026-07-25",
+          "transactions": 50
+        },
+        {
+          "amount": 18408800,
+          "date": "2026-07-24",
+          "fee": 607456,
+          "payout": 17801344,
+          "settlement_date": "2026-07-26",
+          "transactions": 75
+        },
+        {
+          "amount": 27477900,
+          "date": "2026-07-25",
+          "fee": 906715,
+          "payout": 26571185,
+          "settlement_date": "2026-07-27",
+          "transactions": 115
+        },
+        {
+          "amount": 9594500,
+          "date": "2026-07-26",
+          "fee": 316602,
+          "payout": 9277898,
+          "settlement_date": "2026-07-28",
+          "transactions": 38
+        },
+        {
+          "amount": 30711400,
+          "date": "2026-07-27",
+          "fee": 1013421,
+          "payout": 29697979,
+          "settlement_date": "2026-07-29",
+          "transactions": 118
+        },
+        {
+          "amount": 22404400,
+          "date": "2026-07-28",
+          "fee": 739302,
+          "payout": 21665098,
+          "settlement_date": "2026-07-30",
+          "transactions": 90
+        },
+        {
+          "amount": 26617000,
+          "date": "2026-07-29",
+          "fee": 878308,
+          "payout": 25738692,
+          "settlement_date": "2026-07-31",
+          "transactions": 112
+        },
+        {
+          "amount": 17721000,
+          "date": "2026-07-30",
+          "fee": 584758,
+          "payout": 17136242,
+          "settlement_date": "2026-08-01",
+          "transactions": 71
+        },
+        {
+          "amount": 23193500,
+          "date": "2026-07-31",
+          "fee": 765347,
+          "payout": 22428153,
+          "settlement_date": "2026-08-02",
+          "transactions": 94
+        }
+      ],
+      "html": "<table><tbody><tr><th>Date</th><th>Settles on</th><th>Transactions</th><th>Amount</th><th>Fees</th><th>Payout</th></tr><tr><td>2026-07-01</td><td>2026-07-03</td><td class=\"n\">81</td><td class=\"n\">21,494,300</td><td class=\"n\">709,280</td><td class=\"n\">20,785,020</td></tr><tr><td>2026-07-02</td><td>2026-07-04</td><td class=\"n\">26</td><td class=\"n\">6,859,700</td><td class=\"n\">226,358</td><td class=\"n\">6,633,342</td></tr><tr><td>2026-07-03</td><td>2026-07-05</td><td class=\"n\">86</td><td class=\"n\">21,576,700</td><td class=\"n\">711,992</td><td class=\"n\">20,864,708</td></tr><tr><td>2026-07-04</td><td>2026-07-06</td><td class=\"n\">21</td><td class=\"n\">4,972,000</td><td class=\"n\">164,065</td><td class=\"n\">4,807,935</td></tr><tr><td>2026-07-05</td><td>2026-07-07</td><td class=\"n\">99</td><td class=\"n\">24,935,800</td><td class=\"n\">822,836</td><td class=\"n\">24,112,964</td></tr><tr><td>2026-07-06</td><td>2026-07-08</td><td class=\"n\">91</td><td class=\"n\">22,112,200</td><td class=\"n\">729,661</td><td class=\"n\">21,382,539</td></tr><tr><td>2026-07-07</td><td>2026-07-09</td><td class=\"n\">116</td><td class=\"n\">27,088,800</td><td class=\"n\">893,880</td><td class=\"n\">26,194,920</td></tr><tr><td>2026-07-08</td><td>2026-07-10</td><td class=\"n\">97</td><td class=\"n\">22,575,200</td><td class=\"n\">744,940</td><td class=\"n\">21,830,260</td></tr><tr><td>2026-07-09</td><td>2026-07-11</td><td class=\"n\">117</td><td class=\"n\">27,753,900</td><td class=\"n\">915,824</td><td class=\"n\">26,838,076</td></tr><tr><td>2026-07-10</td><td>2026-07-12</td><td class=\"n\">64</td><td class=\"n\">13,474,000</td><td class=\"n\">444,612</td><td class=\"n\">13,029,388</td></tr><tr><td>2026-07-11</td><td>2026-07-13</td><td class=\"n\">77</td><td class=\"n\">19,720,000</td><td class=\"n\">650,725</td><td class=\"n\">19,069,275</td></tr><tr><td>2026-07-12</td><td>2026-07-14</td><td class=\"n\">41</td><td class=\"n\">10,678,700</td><td class=\"n\">352,379</td><td class=\"n\">10,326,321</td></tr><tr><td>2026-07-13</td><td>2026-07-15</td><td class=\"n\">27</td><td class=\"n\">6,820,300</td><td class=\"n\">225,058</td><td class=\"n\">6,595,242</td></tr><tr><td>2026-07-14</td><td>2026-07-16</td><td class=\"n\">69</td><td class=\"n\">15,780,100</td><td class=\"n\">520,713</td><td class=\"n\">15,259,387</td></tr><tr><td>2026-07-15</td><td>2026-07-17</td><td class=\"n\">109</td><td class=\"n\">29,301,800</td><td class=\"n\">966,910</td><td class=\"n\">28,334,890</td></tr><tr><td>2026-07-16</td><td>2026-07-18</td><td class=\"n\">21</td><td class=\"n\">4,912,900</td><td class=\"n\">162,116</td><td class=\"n\">4,750,784</td></tr><tr><td>2026-07-17</td><td>2026-07-19</td><td class=\"n\">109</td><td class=\"n\">26,767,000</td><td class=\"n\">883,267</td><td class=\"n\">25,883,733</td></tr><tr><td>2026-07-18</td><td>2026-07-20</td><td class=\"n\">59</td><td class=\"n\">14,691,400</td><td class=\"n\">484,784</td><td class=\"n\">14,206,616</td></tr><tr><td>2026-07-19</td><td>2026-07-21</td><td class=\"n\">89</td><td class=\"n\">23,013,000</td><td class=\"n\">759,385</td><td class=\"n\">22,253,615</td></tr><tr><td>2026-07-20</td><td>2026-07-22</td><td class=\"n\">61</td><td class=\"n\">17,358,200</td><td class=\"n\">572,795</td><td class=\"n\">16,785,405</td></tr><tr><td>2026-07-21</td><td>2026-07-23</td><td class=\"n\">67</td><td class=\"n\">15,656,900</td><td class=\"n\">516,646</td><td class=\"n\">15,140,254</td></tr><tr><td>2026-07-22</td><td>2026-07-24</td><td class=\"n\">26</td><td class=\"n\">6,868,000</td><td class=\"n\">226,631</td><td class=\"n\">6,641,369</td></tr><tr><td>2026-07-23</td><td>2026-07-25</td><td class=\"n\">50</td><td class=\"n\">12,167,300</td><td class=\"n\">401,499</td><td class=\"n\">11,765,801</td></tr><tr><td>2026-07-24</td><td>2026-07-26</td><td class=\"n\">75</td><td class=\"n\">18,408,800</td><td class=\"n\">607,456</td><td class=\"n\">17,801,344</td></tr><tr><td>2026-07-25</td><td>2026-07-27</td><td class=\"n\">115</td><td class=\"n\">27,477,900</td><td class=\"n\">906,715</td><td class=\"n\">26,571,185</td></tr><tr><td>2026-07-26</td><td>2026-07-28</td><td class=\"n\">38</td><td class=\"n\">9,594,500</td><td class=\"n\">316,602</td><td class=\"n\">9,277,898</td></tr><tr><td>2026-07-27</td><td>2026-07-29</td><td class=\"n\">118</td><td class=\"n\">30,711,400</td><td class=\"n\">1,013,421</td><td class=\"n\">29,697,979</td></tr><tr><td>2026-07-28</td><td>2026-07-30</td><td class=\"n\">90</td><td class=\"n\">22,404,400</td><td class=\"n\">739,302</td><td class=\"n\">21,665,098</td></tr><tr><td>2026-07-29</td><td>2026-07-31</td><td class=\"n\">112</td><td class=\"n\">26,617,000</td><td class=\"n\">878,308</td><td class=\"n\">25,738,692</td></tr><tr><td>2026-07-30</td><td>2026-08-01</td><td class=\"n\">71</td><td class=\"n\">17,721,000</td><td class=\"n\">584,758</td><td class=\"n\">17,136,242</td></tr><tr><td>2026-07-31</td><td>2026-08-02</td><td class=\"n\">94</td><td class=\"n\">23,193,500</td><td class=\"n\">765,347</td><td class=\"n\">22,428,153</td></tr></tbody></table>"
+    },
+    {
+      "name": "M009-2026-08",
+      "days": [
+        {
+          "amount": 22605900,
+          "date": "2026-08-01",
+          "fee": 700745,
+          "payout": 21905155,
+          "settlement_date": "2026-08-03",
+          "transactions": 88
+        },
+        {
+          "amount": 18126700,
+          "date": "2026-08-02",
+          "fee": 561892,
+          "payout": 17564808,
+          "settlement_date": "2026-08-04",
+          "transactions": 68
+        },
+        {
+          "amount": 9281900,
+          "date": "2026-08-03",
+          "fee": 287723,
+          "payout": 8994177,
+          "settlement_date": "2026-08-05",
+          "transactions": 37
+        },
+        {
+          "amount": 7809200,
+          "date": "2026-08-04",
+          "fee": 242069,
+          "payout": 7567131,
+          "settlement_date": "2026-08-06",
+          "transactions": 34
+        },
+        {
+          "amount": 9758000,
+          "date": "2026-08-05",
+          "fee": 302481,
+          "payout": 9455519,
+          "settlement_date": "2026-08-07",
+          "transactions": 37
+        },
+        {
+          "amount": 26134100,
+          "date": "2026-08-06",
+          "fee": 810108,
+          "payout": 25323992,
+          "settlement_date": "2026-08-08",
+          "transactions": 100
+        },
+        {
+          "amount": 4062500,
+          "date": "2026-08-07",
+          "fee": 125930,
+          "payout": 3936570,
+          "settlement_date": "2026-08-09",
+          "transactions": 17
+        },
+        {
+          "amount": 16851500,
+          "date": "2026-08-08",
+          "fee": 522368,
+          "payout": 16329132,
+          "settlement_date": "2026-08-10",
+          "transactions": 62
+        },
+        {
+          "amount": 10263300,
+          "date": "2026-08-09",
+          "fee": 318145,
+          "payout": 9945155,
+          "settlement_date": "2026-08-11",
+          "transactions": 41
+        },
+        {
+          "amount": 14963600,
+          "date": "2026-08-10",
+          "fee": 463847,
+          "payout": 14499753,
+          "settlement_date": "2026-08-12",
+          "transactions": 60
+        },
+        {
+          "amount": 13826100,
+          "date": "2026-08-11",
+          "fee": 428588,
+          "payout": 13397512,
+          "settlement_date": "2026-08-13",
+          "transactions": 53
+        },
+        {
+          "amount": 15065100,
+          "date": "2026-08-12",
+          "fee": 466991,
+          "payout": 14598109,
+          "settlement_date": "2026-08-14",
+          "transactions": 56
+        },
+        {
+          "amount": 22752700,
+          "date": "2026-08-13",
+          "fee": 705287,
+          "payout": 22047413,
+          "settlement_date": "2026-08-15",
+          "transactions": 96
+        },
+        {
+          "amount": 25608600,
+          "date": "2026-08-14",
+          "fee": 793814,
+          "payout": 24814786,
+          "settlement_date": "2026-08-16",
+          "transactions": 114
+        },
+        {
+          "amount": 12762300,
+          "date": "2026-08-15",
+          "fee": 395609,
+          "payout": 12366691,
+          "settlement_date": "2026-08-17",
+          "transactions": 53
+        },
+        {
+          "amount": 25653300,
+          "date": "2026-08-16",
+          "fee": 795215,
+          "payout": 24858085,
+          "settlement_date": "2026-08-18",
+          "transactions": 90
+        },
+        {
+          "amount": 17043700,
+          "date": "2026-08-17",
+          "fee": 528330,
+          "payout": 16515370,
+          "settlement_date": "2026-08-19",
+          "transactions": 62
+        },
+        {
+          "amount": 9570100,
+          "date": "2026-08-18",
+          "fee": 296661,
+          "payout": 9273439,
+          "settlement_date": "2026-08-20",
+          "transactions": 35
+        },
+        {
+          "amount": 27355200,
+          "date": "2026-08-19",
+          "fee": 847968,
+          "payout": 26507232,
+          "settlement_date": "2026-08-21",
+          "transactions": 105
+        },
+        {
+          "amount": 20785200,
+          "date": "2026-08-20",
+          "fee": 644301,
+          "payout": 20140899,
+          "settlement_date": "2026-08-22",
+          "transactions": 91
+        },
+        {
+          "amount": 5015900,
+          "date": "2026-08-21",
+          "fee": 155486,
+          "payout": 4860414,
+          "settlement_date": "2026-08-23",
+          "transactions": 20
+        },
+        {
+          "amount": 7082100,
+          "date": "2026-08-22",
+          "fee": 219531,
+          "payout": 6862569,
+          "settlement_date": "2026-08-24",
+          "transactions": 30
+        },
+        {
+          "amount": 19875500,
+          "date": "2026-08-23",
+          "fee": 616107,
+          "payout": 19259393,
+          "settlement_date": "2026-08-25",
+          "transactions": 85
+        },
+        {
+          "amount": 9639900,
+          "date": "2026-08-24",
+          "fee": 298818,
+          "payout": 9341082,
+          "settlement_date": "2026-08-26",
+          "transactions": 41
+        },
+        {
+          "amount": 19897500,
+          "date": "2026-08-25",
+          "fee": 616792,
+          "payout": 19280708,
+          "settlement_date": "2026-08-27",
+          "transactions": 73
+        },
+        {
+          "amount": 11351000,
+          "date": "2026-08-26",
+          "fee": 351864,
+          "payout": 10999136,
+          "settlement_date": "2026-08-28",
+          "transactions": 46
+        },
+        {
+          "amount": 14426700,
+          "date": "2026-08-27",
+          "fee": 447198,
+          "payout": 13979502,
+          "settlement_date": "2026-08-29",
+          "transactions": 63
+        },
+        {
+          "amount": 23788300,
+          "date": "2026-08-28",
+          "fee": 737392,
+          "payout": 23050908,
+          "settlement_date": "2026-08-30",
+          "transactions": 92
+        },
+        {
+          "amount": 14768600,
+          "date": "2026-08-29",
+          "fee": 457800,
+          "payout": 14310800,
+          "settlement_date": "2026-08-31",
+          "transactions": 61
+        },
+        {
+          "amount": 6501100,
+          "date": "2026-08-30",
+          "fee": 201522,
+          "payout": 6299578,
+          "settlement_date": "2026-09-01",
+          "transactions": 31
+        },
+        {
+          "amount": 29163100,
+          "date": "2026-08-31",
+          "fee": 904004,
+          "payout": 28259096,
+          "settlement_date": "2026-09-02",
+          "transactions": 113
+        }
+      ],
+      "html": "<table><tbody><tr><th>Date</th><th>Settles on</th><th>Transactions</th><th>Amount</th><th>Fees</th><th>Payout</th></tr><tr><td>2026-08-01</td><td>2026-08-03</td><td class=\"n\">88</td><td class=\"n\">22,605,900</td><td class=\"n\">700,745</td><td class=\"n\">21,905,155</td></tr><tr><td>2026-08-02</td><td>2026-08-04</td><td class=\"n\">68</td><td class=\"n\">18,126,700</td><td class=\"n\">561,892</td><td class=\"n\">17,564,808</td></tr><tr><td>2026-08-03</td><td>2026-08-05</td><td class=\"n\">37</td><td class=\"n\">9,281,900</td><td class=\"n\">287,723</td><td class=\"n\">8,994,177</td></tr><tr><td>2026-08-04</td><td>2026-08-06</td><td class=\"n\">34</td><td class=\"n\">7,809,200</td><td class=\"n\">242,069</td><td class=\"n\">7,567,131</td></tr><tr><td>2026-08-05</td><td>2026-08-07</td><td class=\"n\">37</td><td class=\"n\">9,758,000</td><td class=\"n\">302,481</td><td class=\"n\">9,455,519</td></tr><tr><td>2026-08-06</td><td>2026-08-08</td><td class=\"n\">100</td><td class=\"n\">26,134,100</td><td class=\"n\">810,108</td><td class=\"n\">25,323,992</td></tr><tr><td>2026-08-07</td><td>2026-08-09</td><td class=\"n\">17</td><td class=\"n\">4,062,500</td><td class=\"n\">125,930</td><td class=\"n\">3,936,570</td></tr><tr><td>2026-08-08</td><td>2026-08-10</td><td class=\"n\">62</td><td class=\"n\">16,851,500</td><td class=\"n\">522,368</td><td class=\"n\">16,329,132</td></tr><tr><td>2026-08-09</td><td>2026-08-11</td><td class=\"n\">41</td><td class=\"n\">10,263,300</td><td class=\"n\">318,145</td><td class=\"n\">9,945,155</td></tr><tr><td>2026-08-10</td><td>2026-08-12</td><td class=\"n\">60</td><td class=\"n\">14,963,600</td><td class=\"n\">463,847</td><td class=\"n\">14,499,753</td></tr><tr><td>2026-08-11</td><td>2026-08-13</td><td class=\"n\">53</td><td class=\"n\">13,826,100</td><td class=\"n\">428,588</td><td class=\"n\">13,397,512</td></tr><tr><td>2026-08-12</td><td>2026-08-14</td><td class=\"n\">56</td><td class=\"n\">15,065,100</td><td class=\"n\">466,991</td><td class=\"n\">14,598,109</td></tr><tr><td>2026-08-13</td><td>2026-08-15</td><td class=\"n\">96</td><td class=\"n\">22,752,700</td><td class=\"n\">705,287</td><td class=\"n\">22,047,413</td></tr><tr><td>2026-08-14</td><td>2026-08-16</td><td class=\"n\">114</td><td class=\"n\">25,608,600</td><td class=\"n\">793,814</td><td class=\"n\">24,814,786</td></tr><tr><td>2026-08-15</td><td>2026-08-17</td><td class=\"n\">53</td><td class=\"n\">12,762,300</td><td class=\"n\">395,609</td><td class=\"n\">12,366,691</td></tr><tr><td>2026-08-16</td><td>2026-08-18</td><td class=\"n\">90</td><td class=\"n\">25,653,300</td><td class=\"n\">795,215</td><td class=\"n\">24,858,085</td></tr><tr><td>2026-08-17</td><td>2026-08-19</td><td class=\"n\">62</td><td class=\"n\">17,043,700</td><td class=\"n\">528,330</td><td class=\"n\">16,515,370</td></tr><tr><td>2026-08-18</td><td>2026-08-20</td><td class=\"n\">35</td><td class=\"n\">9,570,100</td><td class=\"n\">296,661</td><td class=\"n\">9,273,439</td></tr><tr><td>2026-08-19</td><td>2026-08-21</td><td class=\"n\">105</td><td class=\"n\">27,355,200</td><td class=\"n\">847,968</td><td class=\"n\">26,507,232</td></tr><tr><td>2026-08-20</td><td>2026-08-22</td><td class=\"n\">91</td><td class=\"n\">20,785,200</td><td class=\"n\">644,301</td><td class=\"n\">20,140,899</td></tr><tr><td>2026-08-21</td><td>2026-08-23</td><td class=\"n\">20</td><td class=\"n\">5,015,900</td><td class=\"n\">155,486</td><td class=\"n\">4,860,414</td></tr><tr><td>2026-08-22</td><td>2026-08-24</td><td class=\"n\">30</td><td class=\"n\">7,082,100</td><td class=\"n\">219,531</td><td class=\"n\">6,862,569</td></tr><tr><td>2026-08-23</td><td>2026-08-25</td><td class=\"n\">85</td><td class=\"n\">19,875,500</td><td class=\"n\">616,107</td><td class=\"n\">19,259,393</td></tr><tr><td>2026-08-24</td><td>2026-08-26</td><td class=\"n\">41</td><td class=\"n\">9,639,900</td><td class=\"n\">298,818</td><td class=\"n\">9,341,082</td></tr><tr><td>2026-08-25</td><td>2026-08-27</td><td class=\"n\">73</td><td class=\"n\">19,897,500</td><td class=\"n\">616,792</td><td class=\"n\">19,280,708</td></tr><tr><td>2026-08-26</td><td>2026-08-28</td><td class=\"n\">46</td><td class=\"n\">11,351,000</td><td class=\"n\">351,864</td><td class=\"n\">10,999,136</td></tr><tr><td>2026-08-27</td><td>2026-08-29</td><td class=\"n\">63</td><td class=\"n\">14,426,700</td><td class=\"n\">447,198</td><td class=\"n\">13,979,502</td></tr><tr><td>2026-08-28</td><td>2026-08-30</td><td class=\"n\">92</td><td class=\"n\">23,788,300</td><td class=\"n\">737,392</td><td class=\"n\">23,050,908</td></tr><tr><td>2026-08-29</td><td>2026-08-31</td><td class=\"n\">61</td><td class=\"n\">14,768,600</td><td class=\"n\">457,800</td><td class=\"n\">14,310,800</td></tr><tr><td>2026-08-30</td><td>2026-09-01</td><td class=\"n\">31</td><td class=\"n\">6,501,100</td><td class=\"n\">201,522</td><td class=\"n\">6,299,578</td></tr><tr><td>2026-08-31</td><td>2026-09-02</td><td class=\"n\">113</td><td class=\"n\">29,163,100</td><td class=\"n\">904,004</td><td class=\"n\">28,259,096</td></tr></tbody></table>"
+    },
+    {
+      "name": "M018-2026-09",
+      "days": [
+        {
+          "amount": 9439800,
+          "date": "2026-09-01",
+          "fee": 292620,
+          "payout": 9147180,
+          "settlement_date": "2026-09-03",
+          "transactions": 34
+        },
+        {
+          "amount": 20273600,
+          "date": "2026-09-02",
+          "fee": 628444,
+          "payout": 19645156,
+          "settlement_date": "2026-09-04",
+          "transactions": 80
+        },
+        {
+          "amount": 7162000,
+          "date": "2026-09-03",
+          "fee": 222009,
+          "payout": 6939991,
+          "settlement_date": "2026-09-05",
+          "transactions": 28
+        },
+        {
+          "amount": 17270500,
+          "date": "2026-09-04",
+          "fee": 535359,
+          "payout": 16735141,
+          "settlement_date": "2026-09-06",
+          "transactions": 68
+        },
+        {
+          "amount": 12047600,
+          "date": "2026-09-05",
+          "fee": 373450,
+          "payout": 11674150,
+          "settlement_date": "2026-09-07",
+          "transactions": 55
+        },
+        {
+          "amount": 11761100,
+          "date": "2026-09-06",
+          "fee": 364574,
+          "payout": 11396526,
+          "settlement_date": "2026-09-08",
+          "transactions": 48
+        },
+        {
+          "amount": 29370700,
+          "date": "2026-09-07",
+          "fee": 910444,
+          "payout": 28460256,
+          "settlement_date": "2026-09-09",
+          "transactions": 109
+        },
+        {
+          "amount": 27809500,
+          "date": "2026-09-08",
+          "fee": 862050,
+          "payout": 26947450,
+          "settlement_date": "2026-09-10",
+          "transactions": 102
+        },
+        {
+          "amount": 18876800,
+          "date": "2026-09-09",
+          "fee": 585152,
+          "payout": 18291648,
+          "settlement_date": "2026-09-11",
+          "transactions": 72
+        },
+        {
+          "amount": 8693500,
+          "date": "2026-09-10",
+          "fee": 269483,
+          "payout": 8424017,
+          "settlement_date": "2026-09-12",
+          "transactions": 31
+        },
+        {
+          "amount": 18530600,
+          "date": "2026-09-11",
+          "fee": 574420,
+          "payout": 17956180,
+          "settlement_date": "2026-09-13",
+          "transactions": 71
+        },
+        {
+          "amount": 21147300,
+          "date": "2026-09-12",
+          "fee": 655528,
+          "payout": 20491772,
+          "settlement_date": "2026-09-14",
+          "transactions": 85
+        },
+        {
+          "amount": 23429400,
+          "date": "2026-09-13",
+          "fee": 726271,
+          "payout": 22703129,
+          "settlement_date": "2026-09-15",
+          "transactions": 93
+        },
+        {
+          "amount": 12747500,
+          "date": "2026-09-14",
+          "fee": 395145,
+          "payout": 12352355,
+          "settlement_date": "2026-09-16",
+          "transactions": 52
+        },
+        {
+          "amount": 20496300,
+          "date": "2026-09-15",
+          "fee": 635342,
+          "payout": 19860958,
+          "settlement_date": "2026-09-17",
+          "transactions": 96
+        },
+        {
+          "amount": 22825300,
+          "date": "2026-09-16",
+          "fee": 707546,
+          "payout": 22117754,
+          "settlement_date": "2026-09-18",
+          "transactions": 84
+        },
+        {
+          "amount": 8101300,
+          "date": "2026-09-17",
+          "fee": 251124,
+          "payout": 7850176,
+          "settlement_date": "2026-09-19",
+          "transactions": 37
+        },
+        {
+          "amount": 13381600,
+          "date": "2026-09-18",
+          "fee": 414806,
+          "payout": 12966794,
+          "settlement_date": "2026-09-20",
+          "transactions": 54
+        },
+        {
+          "amount": 22476000,
+          "date": "2026-09-19",
+          "fee": 696721,
+          "payout": 21779279,
+          "settlement_date": "2026-09-21",
+          "transactions": 86
+        },
+        {
+          "amount": 25428600,
+          "date": "2026-09-20",
+          "fee": 788244,
+          "payout": 24640356,
+          "settlement_date": "2026-09-22",
+          "transactions": 98
+        },
+        {
+          "amount": 16093600,
+          "date": "2026-09-21",
+          "fee": 498873,
+          "payout": 15594727,
+          "settlement_date": "2026-09-23",
+          "transactions": 65
+        },
+        {
+          "amount": 25578000,
+          "date": "2026-09-22",
+          "fee": 792867,
+          "payout": 24785133,
+          "settlement_date": "2026-09-24",
+          "transactions": 106
+        },
+        {
+          "amount": 28720100,
+          "date": "2026-09-23",
+          "fee": 890275,
+          "payout": 27829825,
+          "settlement_date": "2026-09-25",
+          "transactions": 115
+        },
+        {
+          "amount": 26608200,
+          "date": "2026-09-24",
+          "fee": 824808,
+          "payout": 25783392,
+          "settlement_date": "2026-09-26",
+          "transactions": 111
+        },
+        {
+          "amount": 16726000,
+          "date": "2026-09-25",
+          "fee": 518470,
+          "payout": 16207530,
+          "settlement_date": "2026-09-27",
+          "transactions": 74
+        },
+        {
+          "amount": 25692200,
+          "date": "2026-09-26",
+          "fee": 796407,
+          "payout": 24895793,
+          "settlement_date": "2026-09-28",
+          "transactions": 105
+        },
+        {
+          "amount": 14190600,
+          "date": "2026-09-27",
+          "fee": 439881,
+          "payout": 13750719,
+          "settlement_date": "2026-09-29",
+          "transactions": 59
+        },
+        {
+          "amount": 24604100,
+          "date": "2026-09-28",
+          "fee": 762689,
+          "payout": 23841411,
+          "settlement_date": "2026-09-30",
+          "transactions": 95
+        },
+        {
+          "amount": 16966500,
+          "date": "2026-09-29",
+          "fee": 525928,
+          "payout": 16440572,
+          "settlement_date": "2026-10-01",
+          "transactions": 71
+        },
+        {
+          "amount": 18704500,
+          "date": "2026-09-30",
+          "fee": 579797,
+          "payout": 18124703,
+          "settlement_date": "2026-10-02",
+          "transactions": 93
+        }
+      ],
+      "html": "<table><tbody><tr><th>Date</th><th>Settles on</th><th>Transactions</th><th>Amount</th><th>Fees</th><th>Payout</th></tr><tr><td>2026-09-01</td><td>2026-09-03</td><td class=\"n\">34</td><td class=\"n\">9,439,800</td><td class=\"n\">292,620</td><td class=\"n\">9,147,180</td></tr><tr><td>2026-09-02</td><td>2026-09-04</td><td class=\"n\">80</td><td class=\"n\">20,273,600</td><td class=\"n\">628,444</td><td class=\"n\">19,645,156</td></tr><tr><td>2026-09-03</td><td>2026-09-05</td><td class=\"n\">28</td><td class=\"n\">7,162,000</td><td class=\"n\">222,009</td><td class=\"n\">6,939,991</td></tr><tr><td>2026-09-04</td><td>2026-09-06</td><td class=\"n\">68</td><td class=\"n\">17,270,500</td><td class=\"n\">535,359</td><td class=\"n\">16,735,141</td></tr><tr><td>2026-09-05</td><td>2026-09-07</td><td class=\"n\">55</td><td class=\"n\">12,047,600</td><td class=\"n\">373,450</td><td class=\"n\">11,674,150</td></tr><tr><td>2026-09-06</td><td>2026-09-08</td><td class=\"n\">48</td><td class=\"n\">11,761,100</td><td class=\"n\">364,574</td><td class=\"n\">11,396,526</td></tr><tr><td>2026-09-07</td><td>2026-09-09</td><td class=\"n\">109</td><td class=\"n\">29,370,700</td><td class=\"n\">910,444</td><td class=\"n\">28,460,256</td></tr><tr><td>2026-09-08</td><td>2026-09-10</td><td class=\"n\">102</td><td class=\"n\">27,809,500</td><td class=\"n\">862,050</td><td class=\"n\">26,947,450</td></tr><tr><td>2026-09-09</td><td>2026-09-11</td><td class=\"n\">72</td><td class=\"n\">18,876,800</td><td class=\"n\">585,152</td><td class=\"n\">18,291,648</td></tr><tr><td>2026-09-10</td><td>2026-09-12</td><td class=\"n\">31</td><td class=\"n\">8,693,500</td><td class=\"n\">269,483</td><td class=\"n\">8,424,017</td></tr><tr><td>2026-09-11</td><td>2026-09-13</td><td class=\"n\">71</td><td class=\"n\">18,530,600</td><td class=\"n\">574,420</td><td class=\"n\">17,956,180</td></tr><tr><td>2026-09-12</td><td>2026-09-14</td><td class=\"n\">85</td><td class=\"n\">21,147,300</td><td class=\"n\">655,528</td><td class=\"n\">20,491,772</td></tr><tr><td>2026-09-13</td><td>2026-09-15</td><td class=\"n\">93</td><td class=\"n\">23,429,400</td><td class=\"n\">726,271</td><td class=\"n\">22,703,129</td></tr><tr><td>2026-09-14</td><td>2026-09-16</td><td class=\"n\">52</td><td class=\"n\">12,747,500</td><td class=\"n\">395,145</td><td class=\"n\">12,352,355</td></tr><tr><td>2026-09-15</td><td>2026-09-17</td><td class=\"n\">96</td><td class=\"n\">20,496,300</td><td class=\"n\">635,342</td><td class=\"n\">19,860,958</td></tr><tr><td>2026-09-16</td><td>2026-09-18</td><td class=\"n\">84</td><td class=\"n\">22,825,300</td><td class=\"n\">707,546</td><td class=\"n\">22,117,754</td></tr><tr><td>2026-09-17</td><td>2026-09-19</td><td class=\"n\">37</td><td class=\"n\">8,101,300</td><td class=\"n\">251,124</td><td class=\"n\">7,850,176</td></tr><tr><td>2026-09-18</td><td>2026-09-20</td><td class=\"n\">54</td><td class=\"n\">13,381,600</td><td class=\"n\">414,806</td><td class=\"n\">12,966,794</td></tr><tr><td>2026-09-19</td><td>2026-09-21</td><td class=\"n\">86</td><td class=\"n\">22,476,000</td><td class=\"n\">696,721</td><td class=\"n\">21,779,279</td></tr><tr><td>2026-09-20</td><td>2026-09-22</td><td class=\"n\">98</td><td class=\"n\">25,428,600</td><td class=\"n\">788,244</td><td class=\"n\">24,640,356</td></tr><tr><td>2026-09-21</td><td>2026-09-23</td><td class=\"n\">65</td><td class=\"n\">16,093,600</td><td class=\"n\">498,873</td><td class=\"n\">15,594,727</td></tr><tr><td>2026-09-22</td><td>2026-09-24</td><td class=\"n\">106</td><td class=\"n\">25,578,000</td><td class=\"n\">792,867</td><td class=\"n\">24,785,133</td></tr><tr><td>2026-09-23</td><td>2026-09-25</td><td class=\"n\">115</td><td class=\"n\">28,720,100</td><td class=\"n\">890,275</td><td class=\"n\">27,829,825</td></tr><tr><td>2026-09-24</td><td>2026-09-26</td><td class=\"n\">111</td><td class=\"n\">26,608,200</td><td class=\"n\">824,808</td><td class=\"n\">25,783,392</td></tr><tr><td>2026-09-25</td><td>2026-09-27</td><td class=\"n\">74</td><td class=\"n\">16,726,000</td><td class=\"n\">518,470</td><td class=\"n\">16,207,530</td></tr><tr><td>2026-09-26</td><td>2026-09-28</td><td class=\"n\">105</td><td class=\"n\">25,692,200</td><td class=\"n\">796,407</td><td class=\"n\">24,895,793</td></tr><tr><td>2026-09-27</td><td>2026-09-29</td><td class=\"n\">59</td><td class=\"n\">14,190,600</td><td class=\"n\">439,881</td><td class=\"n\">13,750,719</td></tr><tr><td>2026-09-28</td><td>2026-09-30</td><td class=\"n\">95</td><td class=\"n\">24,604,100</td><td class=\"n\">762,689</td><td class=\"n\">23,841,411</td></tr><tr><td>2026-09-29</td><td>2026-10-01</td><td class=\"n\">71</td><td class=\"n\">16,966,500</td><td class=\"n\">525,928</td><td class=\"n\">16,440,572</td></tr><tr><td>2026-09-30</td><td>2026-10-02</td><td class=\"n\">93</td><td class=\"n\">18,704,500</td><td class=\"n\">579,797</td><td class=\"n\">18,124,703</td></tr></tbody></table>"
+    },
+    {
+      "name": "no-days",
+      "days": [],
+      "html": "<table><tbody><tr><th>Date</th><th>Settles on</th><th>Transactions</th><th>Amount</th><th>Fees</th><th>Payout</th></tr></tbody></table>"
+    },
+    {
+      "name": "zero-day",
+      "days": [
+        {
+          "date": "2026-07-31",
+          "settlement_date": "2026-08-04",
+          "transactions": 0,
+          "amount": 0,
+          "fee": 0,
+          "payout": 0
+        }
+      ],
+      "html": "<table><tbody><tr><th>Date</th><th>Settles on</th><th>Transactions</th><th>Amount</th><th>Fees</th><th>Payout</th></tr><tr><td>2026-07-31</td><td>2026-08-04</td><td class=\"n\">0</td><td class=\"n\">0</td><td class=\"n\">0</td><td class=\"n\">0</td></tr></tbody></table>"
+    },
+    {
+      "name": "beyond-2^53",
+      "days": [
+        {
+          "date": "2026-07-01",
+          "settlement_date": "2026-07-03",
+          "transactions": 2,
+          "amount": 3000,
+          "fee": 45,
+          "payout": 2955
+        },
+        {
+          "date": "2026-07-02",
+          "settlement_date": "2026-07-06",
+          "transactions": 1,
+          "amount": 9007199254740993,
+          "fee": 135107988821114,
+          "payout": 8872091265919879
+        },
+        {
+          "date": "2026-07-03",
+          "settlement_date": "2026-07-07",
+          "transactions": 1,
+          "amount": 1000,
+          "fee": 15,
+          "payout": 985
+        }
+      ],
+      "html": "<table><tbody><tr><th>Date</th><th>Settles on</th><th>Transactions</th><th>Amount</th><th>Fees</th><th>Payout</th></tr><tr><td>2026-07-01</td><td>2026-07-03</td><td class=\"n\">2</td><td class=\"n\">3,000</td><td class=\"n\">45</td><td class=\"n\">2,955</td></tr><tr><td>2026-07-02</td><td>2026-07-06</td><td class=\"n\">1</td><td class=\"n\">9,007,199,254,740,993</td><td class=\"n\">135,107,988,821,114</td><td class=\"n\">8,872,091,265,919,879</td></tr><tr><td>2026-07-03</td><td>2026-07-07</td><td class=\"n\">1</td><td class=\"n\">1,000</td><td class=\"n\">15</td><td class=\"n\">985</td></tr></tbody></table>"
+    }
+  ],
+  "counters": [
+    {
+      "name": "pressed",
+      "merchant_id": "M001",
+      "counter": {
+        "total": 1234,
+        "by_merchant": {
+          "M001": 7
+        }
+      },
+      "clock": "2026-12-08 06:21:48 UTC",
+      "html": "<div class=\"counter\">This button has been pressed <strong>7</strong> times for this merchant,\n<strong>1,234</strong> times in total. <small>(Counted from the event log at 2026-12-08 06:21:48 UTC.)</small></div>"
+    },
+    {
+      "name": "never-pressed",
+      "merchant_id": "M005",
+      "counter": {
+        "total": 1234567,
+        "by_merchant": {
+          "M001": 1000,
+          "M018": 1234567
+        }
+      },
+      "clock": "2026-12-08 06:21:48 UTC",
+      "html": "<div class=\"counter\">This button has been pressed <strong>0</strong> times for this merchant,\n<strong>1,234,567</strong> times in total. <small>(Counted from the event log at 2026-12-08 06:21:48 UTC.)</small></div>"
+    },
+    {
+      "name": "nothing-pressed",
+      "merchant_id": "M018",
+      "counter": {
+        "total": 0,
+        "by_merchant": {}
+      },
+      "clock": "2026-12-08 06:21:48 UTC",
+      "html": "<div class=\"counter\">This button has been pressed <strong>0</strong> times for this merchant,\n<strong>0</strong> times in total. <small>(Counted from the event log at 2026-12-08 06:21:48 UTC.)</small></div>"
+    }
+  ]
+}

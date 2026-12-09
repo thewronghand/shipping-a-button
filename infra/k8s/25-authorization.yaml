@@ -83,11 +83,15 @@ spec:
         - source: { principals: [cluster.local/ns/acme/sa/portal-next, cluster.local/ns/acme/sa/api-edge] }
       to:
         - operation: { ports: ["8080", "8081"] }
+    # Chapter 5: portal-leptos reads the summary and daily figures for the
+    # portal's holes.
     - from:
-        - source: { principals: [cluster.local/ns/acme/sa/button] }
+        - source: { principals: [cluster.local/ns/acme/sa/button, cluster.local/ns/acme/sa/portal-leptos] }
       to:
         - operation: { ports: ["8080"] }
 ---
+# Chapter 5: portal-leptos reads the counter for the portal's counter hole;
+# portal-next no longer calls counter and only checks its readiness.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata: { name: counter-callers, namespace: acme }
@@ -97,7 +101,30 @@ spec:
   action: ALLOW
   rules:
     - from:
-        - source: { principals: [cluster.local/ns/acme/sa/portal-next, cluster.local/ns/acme/sa/api-edge] }
+        - source: { principals: [cluster.local/ns/acme/sa/api-edge] }
+      to:
+        - operation: { ports: ["8080", "8081"] }
+    - from:
+        - source: { principals: [cluster.local/ns/acme/sa/portal-next] }
+      to:
+        - operation: { ports: ["8081"] }
+    - from:
+        - source: { principals: [cluster.local/ns/acme/sa/portal-leptos] }
+      to:
+        - operation: { ports: ["8080"] }
+---
+# Chapter 5 (D1): portal-leptos renders the portal's three holes; only
+# portal-next calls it (and checks its readiness).
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: portal-leptos-callers, namespace: acme }
+spec:
+  selector:
+    matchLabels: { app: portal-leptos }
+  action: ALLOW
+  rules:
+    - from:
+        - source: { principals: [cluster.local/ns/acme/sa/portal-next] }
       to:
         - operation: { ports: ["8080", "8081"] }
 ---

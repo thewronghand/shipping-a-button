@@ -1,0 +1,24 @@
+load("@crates//:defs.bzl", "all_crate_deps")
+load("@rules_rust//rust:defs.bzl", "rust_test")
+load("//tools:image.bzl", "rust_service_image")
+load("//tools:rust.bzl", "rust_image_binary")
+
+exports_files(["Cargo.toml"])
+
+# interactions: the hover beacon endpoint (port of services/interactions).
+rust_image_binary(
+    name = "interactions",
+    srcs = glob(["src/**/*.rs"]),
+    deps = ["//rust/kernel:acme_kernel"] + all_crate_deps(normal = True),
+)
+
+# The unit tests in src/ (the ported TypeScript tests among them).
+rust_test(
+    name = "unit_test",
+    crate = ":interactions",
+    compile_data = ["//testdata/contract:sources"],
+    deps = all_crate_deps(normal_dev = True),
+)
+
+# acme/interactions:<TAG> (:image, loaded by :image_load).
+rust_service_image(service = "interactions")

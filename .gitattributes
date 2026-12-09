@@ -1,1 +1,2 @@
 golden/* -text
+testdata/contract/** -text

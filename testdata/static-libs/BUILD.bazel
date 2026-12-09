@@ -1,0 +1,18 @@
+load("//tools:rust.bzl", "static_libs_dir", "static_libs_dir_refusal_test")
+
+# Two archives of one file name, libsame.a: static_libs_dir must refuse them
+# rather than let one replace the other in its directory. Manual, as its
+# analysis fails by design.
+static_libs_dir(
+    name = "duplicate",
+    tags = ["manual"],
+    deps = [
+        "//testdata/static-libs/a:same",
+        "//testdata/static-libs/b:same",
+    ],
+)
+
+static_libs_dir_refusal_test(
+    name = "duplicate_test",
+    target = ":duplicate",
+)

@@ -22,14 +22,42 @@ diagnostics() {
   done
 }
 # >>> transition guard (tools/up-transition.test.ts runs this block)
-# Set while 35-transition.yaml is applied. No exit path (error, explicit exit,
-# SIGINT/SIGTERM/SIGHUP) may leave the gateway allowed to call button directly.
+# Set while a transition policy may be applied (24-transition-counter.yaml,
+# 35-transition.yaml). No exit path (error, explicit exit,
+# SIGINT/SIGTERM/SIGHUP) may leave the gateway allowed to call button directly,
+# or portal-next allowed to call counter's data port once no portal-next pod
+# runs an image that reads it.
 transition_applied=false
+transition_policies=(chapter-2-transition-button chapter-5-transition-counter)
+# Chapter 5's portal-next reads the counter through portal-leptos; earlier
+# images (Chapter 4's acme/portal-next:chapter-4) call counter's data port.
+portal_next_image=acme/portal-next:chapter-5
+# The running portal-next pods whose image may read counter's data port: any
+# but this chapter's, one per line. On a redeploy over Chapter 5 itself there
+# are none, before or after the rollout. Fails if they cannot be listed.
+old_portal_next_pods() {
+  local listed name phase image
+  listed=$(k --request-timeout=30s -n acme get pods -l app=portal-next -o 'jsonpath={range .items[*]}{.metadata.name}{"\t"}{.status.phase}{"\t"}{.spec.containers[?(@.name=="portal-next")].image}{"\n"}{end}') || return 1
+  while IFS=$'\t' read -r name phase image; do
+    [[ -n "$name" && "$phase" != Succeeded && "$phase" != Failed ]] || continue
+    [[ "$image" == "$portal_next_image" ]] || echo "$name"
+  done <<< "$listed"
+}
 remove_transition() {
   [[ "$transition_applied" == true ]] || return 0
   transition_applied=false
-  k --request-timeout=30s -n acme delete authorizationpolicy chapter-2-transition-button --ignore-not-found >&2 \
-    || echo 'Could not delete authorizationpolicy/chapter-2-transition-button in acme; delete it by hand' >&2
+  local policies=(chapter-2-transition-button) old
+  # counter's transition stays while a portal-next of an earlier image may
+  # still read counter's data port: 25-authorization.yaml is already narrowed,
+  # so those reads would get RBAC 403. The next successful run deletes it once
+  # those pods are gone, and its final gate checks that it did.
+  if old=$(old_portal_next_pods) && [[ -z "$old" ]]; then
+    policies+=(chapter-5-transition-counter)
+  else
+    echo "Kept authorizationpolicy chapter-5-transition-counter in acme: portal-next pods of an image other than $portal_next_image may still read counter's data port (${old:-they could not be listed}). The next successful infra/up.sh deletes it." >&2
+  fi
+  k --request-timeout=30s -n acme delete authorizationpolicy "${policies[@]}" --ignore-not-found >&2 \
+    || echo "Could not delete authorizationpolicy ${policies[*]} in acme; delete them by hand" >&2
 }
 failed() {
   trap - ERR
@@ -51,17 +79,18 @@ trap 'exit 129' HUP
 
 for tool in perl node bun bazel docker kind kubectl istioctl; do command -v "$tool" >/dev/null; done
 [[ $(node -p 'process.versions.node.split(".")[0]') == 24 ]] || { echo 'Node 24 is required' >&2; exit 1; }
-# D6: Bun is the package manager and script runner; services still run on Node.
+# D6: Bun is the package manager and script runner; the two Next apps still
+# run on Node (Chapter 5 rewrote the services in Rust).
 [[ $(bun --version) == 1.3.5 ]] || { echo 'Bun 1.3.5 is required' >&2; exit 1; }
 # Chapter 4: the Bazel .bazelversion names (Bazelisk honours it; a plain bazel
 # binary must be that version).
 [[ $(bazel --version) == "bazel $(cat .bazelversion)" ]] || { echo "Bazel $(cat .bazelversion) is required" >&2; exit 1; }
 # Chapter 4: the images build on macOS arm64 only (review r2 minor 2): Bazel
-# runs darwin arm64 binaries of Bun (button-worker's bundle) and shellcheck,
-# and next build runs on the host, whose traced sharp natives the Next trees
+# runs darwin arm64 binaries of shellcheck and (in a test) workerd, and next
+# build runs on the host, whose traced sharp natives the Next trees
 # swap for linux arm64 ones by their darwin arm64 names (tools/defs.bzl
 # MACOS_ARM64). The images themselves are linux arm64.
-[[ $(uname -sm) == "Darwin arm64" ]] || { echo "The images build on macOS arm64 only (darwin arm64 Bun and shellcheck, host-traced sharp natives); this host is $(uname -sm)" >&2; exit 1; }
+[[ $(uname -sm) == "Darwin arm64" ]] || { echo "The images build on macOS arm64 only (darwin arm64 shellcheck and workerd, host-traced sharp natives); this host is $(uname -sm)" >&2; exit 1; }
 
 assert_istio_version() {
   # JavaScript, not shell: its ${...} are template literals.
@@ -79,18 +108,20 @@ assert_istio_version() {
       }
     }
     if (process.argv[1] === "proxies") {
-      assert.ok(Array.isArray(version.dataPlaneVersion) && version.dataPlaneVersion.length >= 13, "Expected ingress, three store, seven application and two Knative proxies");
+      assert.ok(Array.isArray(version.dataPlaneVersion) && version.dataPlaneVersion.length >= 14, "Expected ingress, three store, eight application and two Knative proxies");
       for (const proxy of version.dataPlaneVersion) {
         assert.ok(supported(proxy.IstioVersion), `Proxy ${proxy.ID} must be exactly 1.31.2`);
       }
       const ids = version.dataPlaneVersion.map((proxy) => proxy.ID);
       // The Chapter 1 portal was removed; a leftover proxy means a stale pod.
-      assert.ok(!ids.some((id) => /^portal-(?!next-).*\.acme$/.test(id)), "Chapter 1 portal proxy still present");
+      // Exactly portal-<replicaset hash>-<pod suffix>, so neither portal-next
+      // nor the Chapter 5 portal-leptos counts.
+      assert.ok(!ids.some((id) => /^portal-[a-z0-9]+-[a-z0-9]+\.acme$/.test(id)), "Chapter 1 portal proxy still present");
       // Chapter 3: api-edge is a Knative revision that may be scaled to zero,
       // so its proxy is optional. A Chapter 2 Deployment pod is stale.
       assert.ok(!ids.some((id) => /^api-edge-[a-z0-9]+-[a-z0-9]+\.acme$/.test(id)), "Chapter 2 api-edge proxy still present");
       for (const store of ["kafka", "neo4j", "dgraph"]) assert.ok(ids.includes(`${store}-0.acme-data`), `Missing ${store} proxy`);
-      for (const service of ["hierarchy", "settlement", "button", "counter", "interactions", "portal-next", "button-worker", "istio-ingressgateway", "activator", "autoscaler"]) {
+      for (const service of ["hierarchy", "settlement", "button", "counter", "interactions", "portal-leptos", "portal-next", "button-worker", "istio-ingressgateway", "activator", "autoscaler"]) {
         const namespace = service === "istio-ingressgateway" ? "istio-system" : ["activator", "autoscaler"].includes(service) ? "knative-serving" : "acme";
         // Exactly <deployment>-<replicaset hash>-<pod suffix>: button- must not
         // be satisfied by a button-worker pod.
@@ -193,23 +224,30 @@ for image in docker.io/istio/pilot:1.31.2@sha256:cc1376dfd15b82c2e1a5dae72c30645
   registry_pin="${registry_repository%:*}@${image#*@}"
   docker exec --privileged "$cluster-control-plane" ctr --namespace=k8s.io images pull "$registry_pin"
 done
-# >>> Chapter 4 (S-05): Bazel builds the nine images (rules_oci, on the
+# >>> Chapter 4 (S-05): Bazel builds the ten images (rules_oci, on the
 # pinned bases it pulls itself); `bazel run` of each oci_load loads it into
-# Docker as acme/<name>:chapter-4, and load_image imports it into kind. The
+# Docker as acme/<name>:chapter-5, and load_image imports it into kind. The
 # list is //:images (BUILD.bazel), the only place that names them.
 bazel build //:images
 images=$(bazel query 'labels(srcs, //:images)')
-[[ $(wc -l <<< "$images") -eq 9 ]] || { echo 'Expected nine images in //:images' >&2; false; }
+[[ $(wc -l <<< "$images") -eq 10 ]] || { echo 'Expected ten images in //:images' >&2; false; }
 for label in $images; do
   bazel run "${label}_load"
   package=${label%:image}
-  load_image "acme/${package##*/}:chapter-4"
+  load_image "acme/${package##*/}:chapter-5"
 done
 # <<< Chapter 4
 
 k apply -f infra/k8s/00-namespaces.yaml
 k apply -f infra/k8s/05-identities.yaml
+# >>> policies (tools/up-transition.test.ts runs this block)
+# counter's transition goes first: 25-authorization.yaml narrows what the
+# portal-next pods of an earlier deployment still call (see
+# 24-transition-counter.yaml).
+transition_applied=true
+k apply -f infra/k8s/24-transition-counter.yaml
 k apply -f infra/k8s/25-authorization.yaml
+# <<< policies
 # Remove objects that a plain kubectl apply would leave from round 1. Auto
 # mTLS plus the mesh-wide STRICT policy now protect both namespaces.
 k -n acme delete destinationrule chapter-1-services chapter-1-kafka chapter-1-neo4j chapter-1-dgraph --ignore-not-found
@@ -270,16 +308,34 @@ done
 k -n acme delete job ingest --ignore-not-found --wait=true
 k apply -f infra/k8s/30-ingest.yaml
 k -n acme wait --for=condition=complete job/ingest --timeout=600s
+# >>> button transition (tools/up-transition.test.ts runs this block)
 # Keep ingress -> button allowed until the ingress routes statements to
-# button-worker (see 35-transition.yaml).
+# button-worker (see 35-transition.yaml). Not before: until 40-services.yaml
+# replaces them, button's pods of a Chapter 1 deployment keep the `public`
+# label that 25-authorization.yaml's public-callers admits.
 transition_applied=true
 k apply -f infra/k8s/35-transition.yaml
+# <<< button transition
 k apply -f infra/k8s/40-services.yaml
 # Fixed local tags require fresh Pods after an image rebuild.
-k -n acme rollout restart deployment/hierarchy deployment/settlement deployment/button deployment/counter deployment/interactions deployment/portal-next deployment/button-worker
-for service in hierarchy settlement button counter interactions portal-next button-worker; do
+k -n acme rollout restart deployment/hierarchy deployment/settlement deployment/button deployment/counter deployment/interactions deployment/portal-leptos deployment/portal-next deployment/button-worker
+for service in hierarchy settlement button counter interactions portal-leptos portal-next button-worker; do
   k -n acme rollout status "deployment/$service" --timeout=600s
 done
+# >>> counter transition (tools/up-transition.test.ts runs this block)
+# Chapter 5: portal-next reads the counter through portal-leptos and keeps
+# only counter's probe port. A portal-next of an earlier image may still
+# call counter's data port while it runs. portal-next's Recreate strategy
+# (40-services.yaml) starts the new pod only once the old ones stopped
+# running, so after rollout status none should be left. The wait stays as a
+# defence: under a RollingUpdate strategy rollout status returns while old
+# pods are still terminating, and the policy must outlive them.
+old=$(old_portal_next_pods)
+for pod in $old; do
+  k -n acme wait --for=delete "pod/$pod" --timeout=300s
+done
+k -n acme delete authorizationpolicy chapter-5-transition-counter --ignore-not-found
+# <<< counter transition
 # >>> Chapter 3: api-edge as a Knative Service
 # The Route needs the name api-edge for its own Service; Chapter 2's
 # Deployment and Service go first (apply does not prune). Until 50-ingress.yaml
@@ -290,8 +346,8 @@ if [[ -z $(k -n acme get service/api-edge --ignore-not-found -o 'jsonpath={.meta
 fi
 k apply -f infra/k8s/45-api-edge.yaml
 # A running revision Pod keeps the image it started with; replace it so a
-# rebuilt acme/api-edge:chapter-4 is used. A scaled-to-zero revision has none.
-k -n acme delete pod -l serving.knative.dev/revision=api-edge-r4 --ignore-not-found --wait=true
+# rebuilt acme/api-edge:chapter-5 is used. A scaled-to-zero revision has none.
+k -n acme delete pod -l serving.knative.dev/revision=api-edge-r5 --ignore-not-found --wait=true
 k -n acme wait ksvc/api-edge --for=condition=Ready --timeout=300s
 # <<< Chapter 3: api-edge as a Knative Service
 # >>> ingress switch (tools/up-transition.test.ts runs this block)
@@ -310,8 +366,8 @@ transition_applied=false
 # Chapter 3: return only once the gateway routes /api/ to the revision.
 for attempt in $(seq 1 60); do
   routes=$(istioctl proxy-config routes --context "$context" deploy/istio-ingressgateway.istio-system -o json)
-  if [[ "$routes" == *'outbound|80||api-edge-r4.acme.svc.cluster.local'* ]]; then break; fi
-  [[ "$attempt" != 60 ]] || { echo 'Ingress never received the api-edge-r4 route' >&2; false; }
+  if [[ "$routes" == *'outbound|80||api-edge-r5.acme.svc.cluster.local'* ]]; then break; fi
+  [[ "$attempt" != 60 ]] || { echo 'Ingress never received the api-edge-r5 route' >&2; false; }
   sleep 1
 done
 # Chapter 2 replaced portal with portal-next/api-edge; apply does not prune.
@@ -322,9 +378,10 @@ k -n acme delete deployment/portal --ignore-not-found --cascade=foreground --wai
 k -n acme delete service/portal serviceaccount/portal --ignore-not-found --wait=true
 istioctl version --context "$context" --output=json | assert_istio_version proxies
 # >>> transition gate (tools/up-transition.test.ts runs this block)
-# Final gate: only button-worker may call button. Fails closed: a failing
-# `kubectl get` trips errexit on its own assignment.
-present=$(k -n acme get authorizationpolicy chapter-2-transition-button --ignore-not-found -o name)
-[[ -z "$present" ]] || { echo 'authorizationpolicy/chapter-2-transition-button is still present' >&2; false; }
+# Final gate: only button-worker may call button, and only portal-leptos and
+# api-edge counter's data port. Fails closed: a failing `kubectl get` trips
+# errexit on its own assignment.
+present=$(k -n acme get authorizationpolicy "${transition_policies[@]}" --ignore-not-found -o name)
+[[ -z "$present" ]] || { echo "Transition policies still present: $present" >&2; false; }
 # <<< transition gate
-echo 'Chapter 4 ready: http://127.0.0.1:8098/'
+echo 'Chapter 5 ready: http://127.0.0.1:8098/'

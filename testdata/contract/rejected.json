@@ -1,0 +1,162 @@
+[
+  {
+    "topic": "hierarchy.nodes.v1",
+    "wire": "{\"schema_version\":2,\"event_id\":\"node:D01\",\"type\":\"DistributorRegistered\",\"distributor_id\":\"D01\",\"name\":\"Willow Distribution\"}",
+    "error": "Error: Unsupported event schema"
+  },
+  {
+    "topic": "hierarchy.nodes.v1",
+    "wire": "{\"schema_version\":1,\"event_id\":\"node:D01\",\"type\":\"DistributorRegistered\",\"distributor_id\":\"D01\"}",
+    "error": "Error: Expected a string"
+  },
+  {
+    "topic": "hierarchy.nodes.v1",
+    "wire": "{\"schema_version\":1,\"event_id\":\"node:D01\",\"type\":\"DistributorRegistered\",\"distributor_id\":\"D1\",\"name\":\"Willow Distribution\"}",
+    "error": "Error: Invalid identifier: D1"
+  },
+  {
+    "topic": "hierarchy.nodes.v1",
+    "wire": "{\"schema_version\":1,\"event_id\":\"node:A01\",\"type\":\"AgencyRegistered\",\"agency_id\":\"D01\",\"name\":\"Willow Agency\"}",
+    "error": "Error: Invalid identifier: D01"
+  },
+  {
+    "topic": "hierarchy.nodes.v1",
+    "wire": "{\"schema_version\":1,\"event_id\":\"node:M001\",\"type\":\"MerchantRegistered\",\"merchant_id\":\"m001\",\"name\":\"Cobalt Bicycles\",\"fee_bp\":330}",
+    "error": "Error: Invalid identifier: m001"
+  },
+  {
+    "topic": "hierarchy.nodes.v1",
+    "wire": "{\"schema_version\":1,\"event_id\":\"node:M001\",\"type\":\"MerchantRegistered\",\"merchant_id\":\"M001\",\"name\":\"Cobalt Bicycles\",\"fee_bp\":-1}",
+    "error": "Error: Expected a nonnegative safe integer"
+  },
+  {
+    "topic": "hierarchy.nodes.v1",
+    "wire": "{\"schema_version\":1,\"event_id\":\"node:M001\",\"type\":\"MerchantRegistered\",\"merchant_id\":\"M001\",\"name\":\"Cobalt Bicycles\",\"fee_bp\":1.5}",
+    "error": "Error: Expected a nonnegative safe integer"
+  },
+  {
+    "topic": "hierarchy.nodes.v1",
+    "wire": "{\"schema_version\":1,\"event_id\":\"node:M001\",\"type\":\"MerchantRegistered\",\"merchant_id\":\"M001\",\"name\":\"Cobalt Bicycles\",\"fee_bp\":\"330\"}",
+    "error": "Error: Expected a nonnegative safe integer"
+  },
+  {
+    "topic": "hierarchy.nodes.v1",
+    "wire": "{\"schema_version\":1,\"event_id\":\"node:M001\",\"type\":\"MerchantRenamed\",\"merchant_id\":\"M001\",\"name\":\"Cobalt Bicycles\",\"fee_bp\":330}",
+    "error": "Error: Unexpected event MerchantRenamed on hierarchy.nodes.v1"
+  },
+  {
+    "topic": "hierarchy.edges.v1",
+    "wire": "{\"schema_version\":1,\"event_id\":\"edge:D01:A01\",\"type\":\"EdgeAdded\",\"parent_id\":\"D01\",\"child_id\":\"M001\"}",
+    "error": "Error: Invalid hierarchy edge"
+  },
+  {
+    "topic": "hierarchy.edges.v1",
+    "wire": "{\"schema_version\":1,\"event_id\":\"edge:A01:M001\",\"type\":\"EdgeAdded\",\"parent_id\":\"A01\",\"child_id\":\"A02\"}",
+    "error": "Error: Invalid hierarchy edge"
+  },
+  {
+    "topic": "hierarchy.edges.v1",
+    "wire": "{\"schema_version\":1,\"event_id\":\"node:D01\",\"type\":\"DistributorRegistered\",\"distributor_id\":\"D01\",\"name\":\"Willow Distribution\"}",
+    "error": "Error: Unexpected event DistributorRegistered on hierarchy.edges.v1"
+  },
+  {
+    "topic": "ledger.transactions.v1",
+    "wire": "{\"tx_id\":\"T0000001\",\"merchant_id\":\"M001\",\"date\":\"2026-07-01\",\"time\":\"00:00:00\",\"method\":\"card\",\"status\":\"approved\",\"amount\":-1,\"schema_version\":1,\"event_id\":\"transaction:T0000001\",\"type\":\"TransactionRecorded\"}",
+    "error": "Error: Expected nonnegative BigInt money"
+  },
+  {
+    "topic": "ledger.transactions.v1",
+    "wire": "{\"tx_id\":\"T0000001\",\"merchant_id\":\"M001\",\"date\":\"2026-07-01\",\"time\":\"00:00:00\",\"method\":\"card\",\"status\":\"approved\",\"amount\":1.5,\"schema_version\":1,\"event_id\":\"x\",\"type\":\"TransactionRecorded\"}",
+    "error": "Error: Expected a JSON integer for amount"
+  },
+  {
+    "topic": "ledger.transactions.v1",
+    "wire": "{\"tx_id\":\"T0000001\",\"merchant_id\":\"M001\",\"date\":\"2026-07-01\",\"time\":\"00:00:00\",\"method\":\"card\",\"status\":\"approved\",\"amount\":\"100\",\"schema_version\":1,\"event_id\":\"transaction:T0000001\",\"type\":\"TransactionRecorded\"}",
+    "error": "Error: Expected a JSON integer for amount"
+  },
+  {
+    "topic": "ledger.transactions.v1",
+    "wire": "{\"tx_id\":\"T0000001\",\"merchant_id\":\"M001\",\"date\":\"2026-07-01\",\"time\":\"00:00:00\",\"method\":\"card\",\"status\":\"approved\",\"schema_version\":1,\"event_id\":\"transaction:T0000001\",\"type\":\"TransactionRecorded\"}",
+    "error": "Error: Expected nonnegative BigInt money"
+  },
+  {
+    "topic": "ledger.transactions.v1",
+    "wire": "{\"tx_id\":\"T0000001\",\"merchant_id\":\"M001\",\"date\":\"2026-07-01\",\"time\":\"00:00:00\",\"method\":\"cash\",\"status\":\"approved\",\"amount\":9007199254740993,\"schema_version\":1,\"event_id\":\"transaction:T0000001\",\"type\":\"TransactionRecorded\"}",
+    "error": "Error: Invalid method"
+  },
+  {
+    "topic": "ledger.transactions.v1",
+    "wire": "{\"tx_id\":\"T0000001\",\"merchant_id\":\"M001\",\"date\":\"2026-07-01\",\"time\":\"00:00:00\",\"method\":\"card\",\"status\":\"pending\",\"amount\":9007199254740993,\"schema_version\":1,\"event_id\":\"transaction:T0000001\",\"type\":\"TransactionRecorded\"}",
+    "error": "Error: Invalid status"
+  },
+  {
+    "topic": "ledger.transactions.v1",
+    "wire": "{\"tx_id\":\"T0000001\",\"merchant_id\":\"M001\",\"date\":\"2026-7-01\",\"time\":\"00:00:00\",\"method\":\"card\",\"status\":\"approved\",\"amount\":9007199254740993,\"schema_version\":1,\"event_id\":\"transaction:T0000001\",\"type\":\"TransactionRecorded\"}",
+    "error": "Error: Invalid identifier: 2026-7-01"
+  },
+  {
+    "topic": "ledger.transactions.v1",
+    "wire": "{\"tx_id\":\"T1\",\"merchant_id\":\"M001\",\"date\":\"2026-07-01\",\"time\":\"00:00:00\",\"method\":\"card\",\"status\":\"approved\",\"amount\":9007199254740993,\"schema_version\":1,\"event_id\":\"transaction:T0000001\",\"type\":\"TransactionRecorded\"}",
+    "error": "Error: Invalid identifier: T1"
+  },
+  {
+    "topic": "interaction.button-pressed.v1",
+    "wire": "{\"schema_version\":1,\"event_id\":\"00000000-0000-4000-8000-000000000001\",\"type\":\"ButtonPressed\",\"merchant_id\":\"M001\",\"period\":\"2026-7\",\"occurred_at\":\"2026-10-21T00:00:00.000Z\"}",
+    "error": "Error: Invalid identifier: 2026-7"
+  },
+  {
+    "topic": "interaction.button-pressed.v1",
+    "wire": "{\"schema_version\":1,\"event_id\":\"00000000-0000-4000-8000-000000000001\",\"type\":\"ButtonPressed\",\"merchant_id\":\"M001\",\"period\":\"2026-07\"}",
+    "error": "Error: Expected a string"
+  },
+  {
+    "topic": "interaction.button-pressed.v1",
+    "wire": "{\"schema_version\":1,\"event_id\":1,\"type\":\"ButtonPressed\",\"merchant_id\":\"M001\",\"period\":\"2026-07\",\"occurred_at\":\"2026-10-21T00:00:00.000Z\"}",
+    "error": "Error: Expected a string"
+  },
+  {
+    "topic": "interaction.button-pressed.v1",
+    "wire": "{\"schema_version\":1,\"event_id\":\"00000000-0000-4000-8000-000000000001\",\"type\":\"ButtonPressed\",\"merchant_id\":\"M001\",\"period\":\"2026-07\",\"occurred_at\":\"2026-10-21T00:00:00.000Z\",\"fee\":1.5}",
+    "error": "Error: Expected a JSON integer for fee"
+  },
+  {
+    "topic": "interaction.button-pressed.v1",
+    "wire": "{\"schema_version\":1,\"event_id\":\"00000000-0000-4000-8000-000000000001\",\"type\":\"PageViewed\",\"merchant_id\":\"M001\",\"period\":\"2026-07\",\"occurred_at\":\"2026-10-21T00:00:00.000Z\"}",
+    "error": "Error: Unexpected event PageViewed on interaction.button-pressed.v1"
+  },
+  {
+    "topic": "interaction.page-viewed.v1",
+    "wire": "{\"schema_version\":1,\"event_id\":\"00000000-0000-4000-8000-000000000001\",\"type\":\"ButtonPressed\",\"merchant_id\":\"M001\",\"period\":\"2026-07\",\"occurred_at\":\"2026-10-21T00:00:00.000Z\"}",
+    "error": "Error: Unexpected event ButtonPressed on interaction.page-viewed.v1"
+  },
+  {
+    "topic": "interaction.button-hovered.v1",
+    "wire": "{\"schema_version\":1,\"event_id\":\"00000000-0000-4000-8000-000000000001\",\"type\":\"ButtonHovered\",\"occurred_at\":\"2026-10-21T00:00:00.000Z\",\"merchant_id\":null}",
+    "error": "Error: Expected a string"
+  },
+  {
+    "topic": "interaction.button-hovered.v1",
+    "wire": "{\"schema_version\":1,\"event_id\":\"00000000-0000-4000-8000-000000000001\",\"type\":\"ButtonHovered\",\"occurred_at\":\"2026-10-21T00:00:00.000Z\",\"period\":\"2026-07-01\"}",
+    "error": "Error: Invalid identifier: 2026-07-01"
+  },
+  {
+    "topic": "interaction.button-hovered.v1",
+    "wire": "{\"schema_version\":1,\"event_id\":\"00000000-0000-4000-8000-000000000001\",\"type\":\"PageViewed\",\"occurred_at\":\"2026-10-21T00:00:00.000Z\"}",
+    "error": "Error: Unexpected event PageViewed on interaction.button-hovered.v1"
+  },
+  {
+    "topic": "interaction.button-pressed.v1",
+    "wire": "[]",
+    "error": "Error: Expected an object"
+  },
+  {
+    "topic": "interaction.button-pressed.v1",
+    "wire": "null",
+    "error": "Error: Expected an object"
+  },
+  {
+    "topic": "interaction.button-pressed.v1",
+    "wire": "{",
+    "error": "SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+  }
+]

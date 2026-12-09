@@ -1,7 +1,8 @@
 // Lint gate (Chapter 3). Not a style guide: only the stakeholder rules below,
 // plus the TypeScript parser they need. tools/lint-gate.test.ts proves each
 // rule still fires. Paths are relative to the repository root: the gate
-// covers services/ and tools/, so `bun run lint` runs ESLint from there with
+// covers services/, tools/ and the Rust Worker's JavaScript modules
+// (rust/button-worker/js), so `bun run lint` runs ESLint from there with
 // --config, which makes the working directory the base path.
 //
 // What the gate is: a filter on the ordinary spellings of a forbidden call,
@@ -173,7 +174,7 @@ export default [
     ignores: ["**/node_modules/", "**/.next/", "**/dist/", "**/storybook-static/", "**/next-env.d.ts", "baseline/", "golden/"],
   },
   {
-    files: ["services/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}", "tools/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"],
+    files: ["services/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}", "tools/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}", "rust/button-worker/js/**/*.{js,mjs,cjs}"],
     languageOptions: { parser: tseslint.parser, sourceType: "module" },
     // Inline configuration comments (eslint-disable, eslint-disable-next-line,
     // /* eslint rule: off */) would switch the gate off for a file or a line.

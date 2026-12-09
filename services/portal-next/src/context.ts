@@ -5,7 +5,8 @@ import type { Merchant } from "@acme/kernel";
 // lives on globalThis and is keyed by a per-request id the front server sets.
 export const contextHeader = "x-acme-portal-request";
 
-export interface Origins { settlement: string; counter: string }
+// The holes read their fragments from portal-leptos (Chapter 5, D1).
+export interface Origins { leptos: string }
 export type PageData =
   | { type: "index"; merchants: Merchant[] }
   | { type: "merchant"; periods: string[] }

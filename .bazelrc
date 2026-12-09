@@ -8,6 +8,12 @@ common --repo_env=DO_NOT_TRACK=1
 # to each target's rustc_flags (infra/envoy/BUILD.bazel).
 common --@rules_rust//rust/settings:lto=manual
 
+# Chapter 5 (S-06): the deployment target of macOS binaries (the desktop
+# client, //desktop/dashboard). Without it rules_cc links them for the
+# build host's own macOS version; 11.0 is the first macOS on arm64 and
+# rustc's default for aarch64-apple-darwin, as a cargo build has it.
+common --macos_minimum_os=11.0
+
 # Show the log of a failing test, not only its name.
 test --test_output=errors
 

@@ -1,7 +1,7 @@
 load("@aspect_rules_js//js:defs.bzl", "js_library")
 load("@npm//:defs.bzl", "npm_link_all_packages")
 load("@npm//services:typescript/package_json.bzl", typescript_bin = "bin")
-load("//tools:defs.bzl", "IMAGE_EXCLUDE", "LINTABLE", "LOCAL_OUTPUTS", "node_tests")
+load("//tools:defs.bzl", "LINTABLE", "LOCAL_OUTPUTS", "node_tests")
 load("//tools:image.bzl", "next_app_image")
 load("//tools:next_app.bzl", "next_app")
 
@@ -19,6 +19,8 @@ js_library(
     name = "lib",
     srcs = ["package.json"] + glob(["src/**/*.ts"], exclude = ["src/**/*.test.ts"]),
     deps = [":node_modules/@acme/kernel"],
+    # tools/contract-golden.ts builds the page beacons with front.ts.
+    visibility = ["//tools:__pkg__"],
 )
 
 next_app(
@@ -30,7 +32,8 @@ next_app(
 )
 
 # next-render.test.ts renders through the real build (it skips without one,
-# as `bun run test` does in a fresh checkout).
+# as `bun run test` does in a fresh checkout), with the markup contract's
+# fragments in place of portal-leptos.
 node_tests(
     name = "test",
     srcs = glob(["src/*.test.ts"]),
@@ -38,6 +41,7 @@ node_tests(
         ":lib",
         ":next_build",
         ":node_modules/next",
+        "//testdata/contract:files",
         "//tools:srcs",
     ],
 )
@@ -66,13 +70,6 @@ typescript_bin.tsc_test(
     ],
 )
 
-# This workspace's files in the Node images (//services:runtime_sources_layer).
-filegroup(
-    name = "image_srcs",
-    srcs = glob(["**"], exclude = IMAGE_EXCLUDE),
-    visibility = ["//services:__pkg__"],
-)
-
-# acme/portal-next:chapter-4 (:image, loaded by :image_load): :app_tree as a
+# acme/portal-next:chapter-5 (:image, loaded by :image_load): :app_tree as a
 # node_modules layer and an application layer.
 next_app_image(app = "portal-next")

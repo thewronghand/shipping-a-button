@@ -66,6 +66,8 @@ test("S-03: console.log is the only console method the gate admits, in services 
     assert.deepEqual(lint(`console.${method}("x");`, "services/kernel/src/probe.ts"), ["no-console"], method);
     assert.deepEqual(lint(`console.${method}("x");`, "tools/probe.ts"), ["no-console"], method);
   }
+  // The Rust Worker's JavaScript modules (T5 review).
+  for (const method of ["error", "warn"]) assert.deepEqual(lint(`console.${method}("x");`, "rust/button-worker/js/probe.js"), ["no-console"], method);
   assert.deepEqual(lint('console.log("x");', "services/kernel/src/probe.ts"), []);
   // Reaching another method without writing console.<method>.
   const indirect: [string, string[]][] = [

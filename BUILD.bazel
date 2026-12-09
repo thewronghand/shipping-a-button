@@ -38,12 +38,22 @@ output_files(
     name = "baseline_data",
     paths = ["baseline/data"],
     target = ":baseline_fixtures",
-    visibility = ["//services/ingest:__pkg__"],
+    visibility = [
+        "//rust/ingest:__pkg__",
+    ],
 )
 
 exports_files(
     ["golden/data.sha256"],
-    visibility = ["//services/ingest:__pkg__"],
+    visibility = [
+        "//rust/ingest:__pkg__",
+    ],
+)
+
+# The desktop client's fee rate test derives every screen's rate from it.
+exports_files(
+    ["golden/summary.tsv"],
+    visibility = ["//desktop/dashboard:__pkg__"],
 )
 
 js_library(
@@ -63,6 +73,7 @@ js_library(
     name = "infra",
     srcs = [
         "infra/k8s/20-mesh.yaml",
+        "infra/k8s/40-services.yaml",
         "infra/up.sh",
     ],
     visibility = ["//visibility:public"],
@@ -83,23 +94,31 @@ write_source_files(
     files = {"infra/k8s/20-mesh.yaml": "//infra/envoy:http1_guard_yaml"},
 )
 
-# Chapter 4 (S-05): the nine images infra/up.sh deploys. Each is
-# //services/<name>:image, loaded into Docker as acme/<name>:chapter-4 by
-# `bazel run //services/<name>:image_load`. The one list of them: infra/up.sh
-# and tools/determinism.sh read it with `bazel query 'labels(srcs, //:images)'`.
-IMAGES = [
+# Chapter 4 (S-05): the images infra/up.sh deploys, each loaded into Docker as
+# acme/<name>:chapter-5 by `bazel run <image>_load`. From Chapter 5 (S-06) the
+# six services are Rust (//rust/<name>:image), and so is portal-leptos, the
+# tenth image (D1), and the Worker (D2); the Next apps stay
+# //services/<name>:image.
+# The one list of them: infra/up.sh and tools/determinism.sh read it with
+# `bazel query 'labels(srcs, //:images)'` and name each image after its
+# package.
+RUST_IMAGES = [
     "ingest",
     "hierarchy",
     "settlement",
     "button",
     "counter",
     "interactions",
+    "portal-leptos",
+    "button-worker",
+]
+
+TYPESCRIPT_IMAGES = [
     "portal-next",
     "api-edge",
-    "button-worker",
 ]
 
 filegroup(
     name = "images",
-    srcs = ["//services/%s:image" % image for image in IMAGES],
+    srcs = ["//rust/%s:image" % image for image in RUST_IMAGES] + ["//services/%s:image" % image for image in TYPESCRIPT_IMAGES],
 )

@@ -114,6 +114,8 @@ The workspace `postinstall` applies an exact, idempotent patch: do not schedule 
 
 *Chapter 4: there is no Dockerfile. Bun's install still applies this patch through the workspace `postinstall`; the images take KafkaJS from Bazel's rules_js tree, which applies the same change from `services/patches/kafkajs@2.2.4.patch`, and `tools/kafkajs-patch.test.ts` requires the two to give identical bytes. See [Chapter 4](chapter-4.md#two-lockfiles).*
 
+*Chapter 5: the Rust services no longer run KafkaJS; they use librdkafka through rdkafka. portal-next still publishes its beacons (`PageViewed`, `PeriodSelected`) with KafkaJS through the TypeScript kernel, so the patch and its test stay; `tools/contract-golden.ts` also writes the kernel's topic settings into the contract both kernels are checked against. See [Chapter 5](chapter-5.md#the-kernel-and-the-services).*
+
 ## What a press means now
 
 Application code assigns ButtonPressed publication only to button; Kafka topic authorization does not enforce that ownership (see the identity table below). Button obtains the complete statement from settlement before writing a public 200 with the baseline CSV content type and attachment filename. Listeners precede `writeHead`/`end`; `error`, destroyed response or premature `close` means no event. Only `finish` with `writableFinished` and no stream error permits one UUID event keyed by merchant. Node's [HTTP finish event](https://nodejs.org/docs/latest-v24.x/api/http.html#event-finish_2) means bytes reached the OS, not that the client read them. `end()` alone is insufficient. Graceful shutdown drains active handlers/publications before disconnecting producers, subject to the deadline below.
@@ -214,6 +216,8 @@ Requires Node 24, npm, core Perl, a running Docker daemon, kind, kubectl and **i
 The following registry manifest/index digests were resolved and SHA-256 checked against Docker Hub on 2026-10-22. The same pins appear in manifests, bootstrap pulls and the Dockerfile as applicable; version tags are labels and cannot change the selected bytes. Locally built `acme/*:chapter-1` images are rebuilt/loaded by bootstrap with pull policy Never.
 
 *Chapter 4: the Dockerfile is gone; rules_oci pulls the `node:24.11.1-slim` base by the same digest (`MODULE.bazel`), as its linux/arm64/v8 image, and Bazel builds the images. See [Image layers](chapter-4.md#image-layers).*
+
+*Chapter 5: only portal-next and api-edge still use the `node:24.11.1-slim` base. The six services are Rust binaries on `debian:bookworm-slim`, pinned by digest in `MODULE.bazel` as for button-worker. See [Image layers](chapter-5.md#image-layers).*
 
 | Upstream image | Digest |
 |---|---|

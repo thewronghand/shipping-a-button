@@ -3,7 +3,7 @@
 | Document control | |
 |---|---|
 | Document ID | `SAB-SEC-001` |
-| Status | In force from Chapter 3; revised for Chapter 4 |
+| Status | In force from Chapter 3; revised for Chapters 4 and 5 |
 | Classification | PUBLIC (necessarily) |
 
 ## 1. Scope and supported versions
@@ -20,7 +20,7 @@ Authentication does not exist yet. Real authentication arrives in Chapter 7 as S
 
 `services/bun.lock` is authoritative and records the integrity hash of every package; a change to the dependency set is a reviewed change to that file. From Chapter 4 Bazel builds the images and runs the tests from `services/pnpm-lock.yaml`, which `tools/pnpm-lock.sh write` derives from `bun.lock` and `tools/pnpm-lock.sh check` (an `up.sh` gate) cross-checks against it: the same packages, versions and integrity hashes, dependency and peer edges, and overrides (README §6, C-02). `bun audit` reads `bun.lock`, so it covers the npm packages in both lockfiles.
 
-It covers nothing else. What Bazel downloads besides npm packages is pinned by hash and audited by no gate: the Bazel modules, the Node, Bun and Rust toolchains, shellcheck and the other helper binaries, the two base images, and the Debian packages of §2.6. The hashes are in `MODULE.bazel` and `MODULE.bazel.lock`, except the Node and Rust toolchains', which are pinned transitively: `MODULE.bazel` names their versions, and the hashes are in the version tables of rules_nodejs and rules_rust, whose own hashes `MODULE.bazel.lock` records. Updating any of them is a reviewed change to those files.
+It covers nothing else. What Bazel downloads besides npm packages is pinned by hash and audited by no gate: the Bazel modules, the Node and Rust toolchains, shellcheck and the other helper binaries, the two base images, and the Debian packages of §2.6; from Chapter 5 also the Rust crates (§2.8), the zig C toolchain, CPython 3.11 (for the desktop client's build) and librdkafka's sources. Bun is no longer among them: Chapter 4 fetched it for the Worker bundle, which Chapter 5 removed. The hashes are in `MODULE.bazel` and `MODULE.bazel.lock`, except the Node and Rust toolchains', which are pinned transitively: `MODULE.bazel` names their versions, and the hashes are in the version tables of rules_nodejs and rules_rust, whose own hashes `MODULE.bazel.lock` records. Updating any of them is a reviewed change to those files.
 
 ### 2.2 Lifecycle scripts
 
@@ -31,7 +31,7 @@ Three locked packages are on Bun's default list (Bun 1.3.5, checked against ever
 | Package | Locked version | Install script | Pulled in by | Runs |
 |---|---|---|---|---|
 | `esbuild` | 0.28.2 | `postinstall: node install.js` | `storybook` (dev dependency of `@acme/design-system`) | Yes |
-| `workerd` | 1.20261202.1 | `postinstall: node install.js` | `@acme/button-worker` (dev dependency; the statement Worker runtime, C-09) | Yes |
+| `workerd` | 1.20261202.1 | `postinstall: node install.js` | the `services` workspace root (dev dependency; the statement Worker runtime, C-09; until Chapter 5 `@acme/button-worker`'s, whose TypeScript Worker the Rust one replaced) | Yes |
 | `sharp` | 0.35.6 | none | `next` (optional) | Nothing to run |
 
 Both scripts run on every full `bun install` on the host (the `./infra/up.sh` gate). Until Chapter 3 they also ran in the `build` stage of `services/Dockerfile`; from Chapter 4 there is no Dockerfile, and no image is built from Bun's install (see below). Each script checks or links its platform binary, which `bun.lock` pins by integrity hash with the rest of the package. The workspace root's own `postinstall` also runs and applies the KafkaJS timer patch in `services/kernel/src/patch-kafkajs.ts`. No other script runs: no locked package carries a `binding.gyp`, and the platform-specific binary packages that were not installed on the host are not on the default list either, so a script in one of them would be blocked.
@@ -81,10 +81,20 @@ Behaviour change: **when anything inspects the Worker image's package database**
 - The secret is 32 random bytes, in hex, at `~/.config/shipping-a-button/next-build-secret` (under `$XDG_CONFIG_HOME` if set), outside the repository and every Bazel output base. The first build on a machine writes it with mode 0600 and prints its path with a reminder to back it up. A file that gives group or others any permission (read, write or execute) fails the build.
 - `--repo_env=SAB_NEXT_BUILD_SECRET=<absolute path>` (for example in the git-ignored `.bazelrc.user`) points Bazel at a kept copy instead. A path there that does not exist fails the build rather than writing a new secret.
 - Only the sandboxed action that derives the keys reads the secret, as a declared input; Bazel watches the file. Its contents are never copied into `bazel-out` or into an image; the derived keys are.
-- **Back the secret up.** A build without it, on another machine or after it is lost, writes a new one: the portal-next and api-edge images then carry other keys and other digests (the other seven images do not change), and builds are deterministic only against the same secret.
+- **Back the secret up.** A build without it, on another machine or after it is lost, writes a new one: the portal-next and api-edge images then carry other keys and other digests (the other images, seven in Chapter 4 and eight from Chapter 5, do not change), and builds are deterministic only against the same secret.
 - The build ID is not secret: it is derived from the input digest alone and appears in every page.
 
 Before review round 1 the keys were derived from the input digest alone, so anyone with the public repository could compute them. As in Chapter 3, anyone with the image can read them from those manifests. Neither app has a server action, so the server actions key protects nothing today; a server action added later would need its key injected at deployment instead. The preview ID is the value of Next's `__prerender_bypass` cookie, which makes a prerendered page render on request; with no draft content, knowing it exposes nothing, but it lets a client force dynamic rendering. Nothing in this repository is deployed beyond a local cluster (§1).
+
+### 2.8 Rust crates and native code (from Chapter 5)
+
+The Rust code depends on crates.io crates locked in four `Cargo.lock` files: the server workspace (`rust/`, 274 crates), the Worker (`rust/button-worker/`, 81), the wasm-bindgen command-line tool that builds the Worker (187) and the desktop client (`desktop/`, 571). Bazel's crate_universe reads those lockfiles as they are and fetches each crate by the checksum `Cargo.lock` records; a change to the dependency set is a reviewed change to a `Cargo.toml` and its lockfile. Direct dependencies are pinned to exact versions (`=x.y.z`).
+
+**No gate audits the crates.** `bun audit` reads only `bun.lock`, and there is no `cargo audit` or `cargo deny` step. A known vulnerability in a crate fails nothing. The same holds for the C code compiled into the services: librdkafka 2.16.0, built by Bazel from its release sources (pinned by integrity in `MODULE.bazel`) with five patches in `third_party/librdkafka/`, with TLS and HTTP turned off, and the compression libraries it links. The librdkafka module also brings boringssl, curl, mbedtls, openssl, lz4 and zstd into the module graph.
+
+**Build scripts and procedural macros run at build time**, on the build host, inside Bazel's sandbox: crate_universe runs every crate's `build.rs` and every procedural macro the build uses. Three are configured by hand in `MODULE.bazel`: rdkafka-sys's build script is turned off (it compiled librdkafka for the wrong platform without saying so), `vello_shaders`'s is told where its sources are, and `stylo`'s runs rules_python's CPython 3.11 instead of the host's `python3`. None of them is reviewed beyond that.
+
+The Rust service images are `debian:bookworm-slim` with one stripped binary added (ingest also its seeded input data) and nothing else; they run it as user 65532:65532, unprivileged, as the Node images ran as `node`. The Worker image keeps Chapter 4's packages (§2.6).
 
 ## 3. Reporting a vulnerability
 

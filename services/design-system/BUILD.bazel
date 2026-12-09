@@ -2,9 +2,19 @@ load("@aspect_rules_js//js:defs.bzl", "js_library", "js_run_binary")
 load("@npm//:defs.bzl", "npm_link_all_packages")
 load("@npm//services:typescript/package_json.bzl", typescript_bin = "bin")
 load("@npm//services/design-system:storybook/package_json.bzl", storybook_bin = "bin")
-load("//tools:defs.bzl", "FINDER_FILES", "IMAGE_EXCLUDE", "LINTABLE", "LOCAL_OUTPUTS", "node_tests")
+load("//tools:defs.bzl", "FINDER_FILES", "LINTABLE", "LOCAL_OUTPUTS", "node_tests")
 
 npm_link_all_packages(name = "node_modules")
+
+# The style sheet as files: the desktop client (//desktop/dashboard) includes
+# it in its binary.
+exports_files(
+    [
+        "styles/components.css",
+        "styles/tokens.css",
+    ],
+    visibility = ["//desktop/dashboard:__pkg__"],
+)
 
 # Everything lint and typecheck read in this workspace.
 js_library(
@@ -103,11 +113,4 @@ typescript_bin.tsc_test(
         ":node_modules/storybook",
         ":node_modules/vite",
     ],
-)
-
-# This workspace's files in the Node images (//services:runtime_sources_layer).
-filegroup(
-    name = "image_srcs",
-    srcs = glob(["**"], exclude = IMAGE_EXCLUDE),
-    visibility = ["//services:__pkg__"],
 )

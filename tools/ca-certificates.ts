@@ -1,4 +1,4 @@
-// Bazel action behind //services/button-worker:ca_certificates (Chapter 4,
+// Bazel action behind //rust/button-worker:ca_certificates (Chapter 4,
 // S-05): what the ca-certificates package's postinst and
 // update-ca-certificates write when apt installs it on a fresh system, made
 // from the package's own certificates without running either.

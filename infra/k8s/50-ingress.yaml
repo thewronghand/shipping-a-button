@@ -39,7 +39,7 @@ spec:
         request:
           set:
             Knative-Serving-Namespace: acme
-            Knative-Serving-Revision: api-edge-r4
+            Knative-Serving-Revision: api-edge-r5
           # Knative's proxies answer these themselves instead of forwarding:
           # a K-Network-Probe header, a K-Kubelet-Probe header or a probe
           # User-Agent (kube-probe/, Knative-Activator-Probe,
@@ -51,7 +51,7 @@ spec:
             - k-kubelet-probe
             - user-agent
       route:
-        - destination: { host: api-edge-r4.acme.svc.cluster.local, port: { number: 80 } }
+        - destination: { host: api-edge-r5.acme.svc.cluster.local, port: { number: 80 } }
     - name: beacons
       match:
         - uri: { prefix: /i/ }

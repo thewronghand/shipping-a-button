@@ -1,0 +1,184 @@
+{
+  "topics": [
+    {
+      "topic": "hierarchy.nodes.v1",
+      "configuration": [
+        {
+          "name": "retention.ms",
+          "value": "-1"
+        },
+        {
+          "name": "retention.bytes",
+          "value": "-1"
+        },
+        {
+          "name": "cleanup.policy",
+          "value": "delete"
+        },
+        {
+          "name": "segment.ms",
+          "value": "3600000"
+        },
+        {
+          "name": "segment.bytes",
+          "value": "16777216"
+        }
+      ]
+    },
+    {
+      "topic": "hierarchy.edges.v1",
+      "configuration": [
+        {
+          "name": "retention.ms",
+          "value": "-1"
+        },
+        {
+          "name": "retention.bytes",
+          "value": "-1"
+        },
+        {
+          "name": "cleanup.policy",
+          "value": "delete"
+        },
+        {
+          "name": "segment.ms",
+          "value": "3600000"
+        },
+        {
+          "name": "segment.bytes",
+          "value": "16777216"
+        }
+      ]
+    },
+    {
+      "topic": "ledger.transactions.v1",
+      "configuration": [
+        {
+          "name": "retention.ms",
+          "value": "-1"
+        },
+        {
+          "name": "retention.bytes",
+          "value": "-1"
+        },
+        {
+          "name": "cleanup.policy",
+          "value": "delete"
+        },
+        {
+          "name": "segment.ms",
+          "value": "3600000"
+        },
+        {
+          "name": "segment.bytes",
+          "value": "16777216"
+        }
+      ]
+    },
+    {
+      "topic": "interaction.button-pressed.v1",
+      "configuration": [
+        {
+          "name": "retention.ms",
+          "value": "-1"
+        },
+        {
+          "name": "retention.bytes",
+          "value": "-1"
+        },
+        {
+          "name": "cleanup.policy",
+          "value": "delete"
+        },
+        {
+          "name": "segment.ms",
+          "value": "3600000"
+        },
+        {
+          "name": "segment.bytes",
+          "value": "16777216"
+        }
+      ]
+    },
+    {
+      "topic": "interaction.page-viewed.v1",
+      "configuration": [
+        {
+          "name": "retention.ms",
+          "value": "86400000"
+        },
+        {
+          "name": "retention.bytes",
+          "value": "268435456"
+        },
+        {
+          "name": "cleanup.policy",
+          "value": "delete"
+        },
+        {
+          "name": "segment.ms",
+          "value": "3600000"
+        },
+        {
+          "name": "segment.bytes",
+          "value": "16777216"
+        }
+      ]
+    },
+    {
+      "topic": "interaction.period-selected.v1",
+      "configuration": [
+        {
+          "name": "retention.ms",
+          "value": "86400000"
+        },
+        {
+          "name": "retention.bytes",
+          "value": "268435456"
+        },
+        {
+          "name": "cleanup.policy",
+          "value": "delete"
+        },
+        {
+          "name": "segment.ms",
+          "value": "3600000"
+        },
+        {
+          "name": "segment.bytes",
+          "value": "16777216"
+        }
+      ]
+    },
+    {
+      "topic": "interaction.button-hovered.v1",
+      "configuration": [
+        {
+          "name": "retention.ms",
+          "value": "86400000"
+        },
+        {
+          "name": "retention.bytes",
+          "value": "268435456"
+        },
+        {
+          "name": "cleanup.policy",
+          "value": "delete"
+        },
+        {
+          "name": "segment.ms",
+          "value": "3600000"
+        },
+        {
+          "name": "segment.bytes",
+          "value": "16777216"
+        }
+      ]
+    }
+  ],
+  "input_counts": {
+    "hierarchy.nodes.v1": 27,
+    "hierarchy.edges.v1": 24,
+    "ledger.transactions.v1": 116796
+  }
+}

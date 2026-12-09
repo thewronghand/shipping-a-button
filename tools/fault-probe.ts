@@ -9,7 +9,21 @@ import { connect } from "node:net";
 //
 // With `--repeat N` it sends N requests per version and prints how many ended
 // each way (`outcome`): a failure before the head is Chapter 1's 502, after the
-// head a truncated 200 (README C-15).
+// head a truncated 200 (README C-15). With `--expect` it exits 1 unless every
+// response ended that way (`meets`).
+//
+// Since Chapter 5 (D1) a period page's holes cross one more hop: portal-next
+// reads each hole's markup from portal-leptos, which reads settlement and
+// counter. Each failure ends as before:
+//   - settlement or counter failing for portal-leptos (Istio abort on their
+//     data port for source app portal-leptos): portal-leptos answers the
+//     kernel's mapped status (an abort's 503 stays 503, 404 stays 404, any
+//     other failure is 502) and the hole fails after the head:
+//     `--expect truncated`;
+//   - portal-leptos failing, or answering after getJson's 10 s (Istio abort or
+//     delay on its port 8080): `--expect truncated`;
+//   - portal-leptos not ready (scaled to zero): the route's readiness gate
+//     answers before Next renders: `--expect 503`.
 
 export interface ProbeResult {
   version: "1.0" | "1.1";
@@ -90,6 +104,24 @@ export function outcome(result: ProbeResult): string {
   return `200 ${result.framing} ${complete ? "complete" : "truncated"} ${result.ending}`;
 }
 
+// `--expect`: `truncated` or `complete` (a 200, and how its page ended) or a
+// status code. `truncated` is the failure README C-15 describes and nothing
+// else: the server closed the connection (FIN) after part of the page, in the
+// framing that lets a client tell, HTTP/1.1 chunked without the terminating
+// chunk or HTTP/1.0 close-delimited without `</html>`. A hang the probe gave up
+// on, a reset or a short Content-Length body is not that.
+export function meets(result: ProbeResult, expect: string): boolean {
+  const line = outcome(result);
+  if (expect === "truncated") {
+    const framed = result.version === "1.1"
+      ? result.framing === "chunked" && result.terminatingChunk === false
+      : result.framing === "close-delimited" && !result.htmlEnd;
+    return line.startsWith("200 ") && result.ending === "FIN" && framed;
+  }
+  if (expect === "complete") return line.startsWith("200 ") && line.includes(" complete ");
+  return /^\d{3}$/.test(expect) && line.startsWith(`${expect} `);
+}
+
 export function tally(results: readonly ProbeResult[]): Map<string, number> {
   const counts = new Map<string, number>();
   for (const result of results) counts.set(outcome(result), (counts.get(outcome(result)) ?? 0) + 1);
@@ -99,7 +131,7 @@ export function tally(results: readonly ProbeResult[]): Map<string, number> {
 function option(name: string, fallback?: string): string {
   const index = process.argv.indexOf(name);
   const value = index < 0 ? fallback : process.argv[index + 1];
-  if (value === undefined) throw new Error(`Usage: node tools/fault-probe.ts --base-url http://127.0.0.1:8098 --path /m/M001/2026-07.html [--repeat N]`);
+  if (value === undefined) throw new Error(`Usage: node tools/fault-probe.ts --base-url http://127.0.0.1:8098 --path /m/M001/2026-07.html [--repeat N] [--expect truncated|complete|<status>]`);
   return value;
 }
 
@@ -107,11 +139,15 @@ if (import.meta.main) {
   const base = option("--base-url", "http://127.0.0.1:8098");
   const path = option("--path", "/m/M001/2026-07.html");
   const repeat = Number(option("--repeat", "1"));
+  const expect = process.argv.includes("--expect") ? option("--expect") : undefined;
   if (new URL(base).protocol !== "http:") throw new Error("A direct HTTP ingress URL is required");
   if (!Number.isInteger(repeat) || repeat < 1) throw new Error("--repeat must be a positive integer");
+  if (expect !== undefined && !/^(truncated|complete|\d{3})$/.test(expect)) throw new Error("--expect must be truncated, complete or a status code");
+  const all: ProbeResult[] = [];
   for (const version of ["1.0", "1.1"] as const) {
     if (repeat === 1) {
       const result = await probe(base, path, version);
+      all.push(result);
       console.log(`HTTP/${version} ${path}`);
       for (const [key, value] of Object.entries(result)) if (key !== "version") console.log(`  ${key}: ${String(value)}`);
       console.log(`  outcome: ${outcome(result)}`);
@@ -120,7 +156,13 @@ if (import.meta.main) {
     const results: ProbeResult[] = [];
     // Sequential, one connection at a time, like every other probe.
     for (let index = 0; index < repeat; index++) results.push(await probe(base, path, version));
+    all.push(...results);
     console.log(`HTTP/${version} ${path} x${repeat}`);
     for (const [line, count] of tally(results)) console.log(`  ${count} x ${line}`);
+  }
+  if (expect !== undefined) {
+    const missed = all.filter((result) => !meets(result, expect)).length;
+    console.log(missed === 0 ? `PASS: all ${all.length} responses ${expect}` : `FAIL: ${missed} of ${all.length} responses not ${expect}`);
+    if (missed !== 0) process.exitCode = 1;
   }
 }

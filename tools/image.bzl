@@ -1,6 +1,7 @@
 """Container image layers and images (Chapter 4, S-05).
 
-Bazel builds the nine images that services/Dockerfile built through Chapter 3.
+Bazel builds the ten images: the nine that services/Dockerfile built through
+Chapter 3 and Chapter 5's portal-leptos.
 Each image is its pinned base plus layers split so that a source change does
 not rebuild a dependency layer: dependencies (node_modules, Debian packages,
 workerd) apart from the application's own files.
@@ -8,12 +9,14 @@ workerd) apart from the application's own files.
 
 load("@aspect_rules_js//js:providers.bzl", "JsInfo")
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load")
+load("//tools:rust.bzl", "linux_arm64_release")
 
 _TAR_TOOLCHAIN = "@tar.bzl//tar/toolchain:type"
 _ZSTD_TOOLCHAIN = "@bazel_lib//lib:zstd_toolchain_type"
 
-# The tag every Chapter 4 image is loaded under (Chapter 3's stay as they were).
-TAG = "chapter-4"
+# The tag every image is loaded under, one per chapter (Chapter 5: chapter-5;
+# a new tag makes every Deployment and the Knative revision change).
+TAG = "chapter-5"
 
 def _npm_package_dirs(deps):
     """rules_js package store directories (…/.aspect_rules_js/<key>/node_modules/<name>)."""
@@ -116,7 +119,7 @@ image_layer = rule(
 )
 
 def acme_image(name, image, layers, **kwargs):
-    """oci_image `name` and oci_load `name + "_load"` tagged acme/<image>:chapter-4.
+    """oci_image `name` and oci_load `name + "_load"` tagged acme/<image>:<TAG>.
 
     Args:
         name: the oci_image target.
@@ -138,29 +141,36 @@ def acme_image(name, image, layers, **kwargs):
     )
 
 
-def node_service_image(service, extra_layers = []):
-    """A Node service's image, as Chapter 3's runtime stage built it.
+def rust_service_image(service, extra_layers = []):
+    """A Rust service's image (Chapter 5, S-06): the pinned Debian base and the binary.
+
+    The binary links its crates and C libraries (librdkafka, ring) statically
+    and takes glibc from the base, so there is no dependency layer to split
+    off: one layer holds the stripped linux arm64 release binary.
 
     Args:
-        service: the workspace directory name under services/.
-        extra_layers: layers above the shared ones (ingest's data).
+        service: the binary target in this package, and the image's name.
+        extra_layers: layers above the binary's (ingest's data).
     """
+    linux_arm64_release(
+        name = service + "_linux_arm64",
+        srcs = [":" + service],
+    )
+    binary = "/usr/local/bin/" + service
+    image_layer(
+        name = "app_layer",
+        attrs = {binary: "0755 0 0"},
+        file_map = {":" + service + "_linux_arm64": binary},
+    )
     acme_image(
         name = "image",
         image = service,
-        base = "@node_slim_linux_arm64_v8",
-        layers = [
-            "//services:runtime_node_modules_layer",
-            "//services:runtime_sources_layer",
-        ] + extra_layers,
-        env = {
-            "NODE_ENV": "production",
-            "NODE_OPTIONS": "--max-old-space-size=160",
-        },
-        workdir = "/app/services/" + service,
-        user = "node",
+        base = "@debian_slim_linux_arm64_v8",
+        layers = [":app_layer"] + extra_layers,
+        # Unprivileged, as the Node images' `node` user was.
+        user = "65532:65532",
         exposed_ports = ["8080/tcp", "8081/tcp"],
-        cmd = ["node", "src/main.ts"],
+        cmd = [binary],
     )
 
 def next_app_image(app):

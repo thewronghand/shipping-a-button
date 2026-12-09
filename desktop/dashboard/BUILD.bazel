@@ -1,0 +1,37 @@
+load("@crates_desktop//:defs.bzl", "aliases", "all_crate_deps")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_test")
+load("//tools:defs.bzl", "MACOS_ARM64")
+
+exports_files(["Cargo.toml"])
+
+# The design system's style sheet, which app.rs includes as it is.
+STYLES = [
+    "//services/design-system:styles/components.css",
+    "//services/design-system:styles/tokens.css",
+]
+
+# The desktop client (D6), for the build host only: macOS on arm64.
+# `bazel run -c opt //desktop/dashboard -- /m/M001/2026-07.html` opens a
+# window. Build it for use with `-c opt`: the default fastbuild keeps debug
+# assertions on, and with them the dev-server client the forced `hot-reload`
+# feature brings (Cargo.toml).
+rust_binary(
+    name = "dashboard",
+    srcs = glob(["src/**/*.rs"]),
+    aliases = aliases(),
+    compile_data = STYLES,
+    edition = "2021",
+    proc_macro_deps = all_crate_deps(proc_macro = True),
+    target_compatible_with = MACOS_ARM64,
+    deps = all_crate_deps(normal = True),
+)
+
+# The unit tests in src/: the serializer, the seam and the press (a cancel
+# sends no request), the fee rate over golden/summary.tsv's 54 screens.
+rust_test(
+    name = "unit_test",
+    compile_data = STYLES + ["//:golden/summary.tsv"],
+    crate = ":dashboard",
+    target_compatible_with = MACOS_ARM64,
+    deps = all_crate_deps(normal_dev = True),
+)

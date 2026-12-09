@@ -1,0 +1,102 @@
+{
+  "error_bodies": [
+    {
+      "status": 200,
+      "body": "request failed"
+    },
+    {
+      "status": 204,
+      "body": "request failed"
+    },
+    {
+      "status": 400,
+      "body": "bad request"
+    },
+    {
+      "status": 404,
+      "body": "not found"
+    },
+    {
+      "status": 405,
+      "body": "GET only"
+    },
+    {
+      "status": 408,
+      "body": "request timeout"
+    },
+    {
+      "status": 413,
+      "body": "request too large"
+    },
+    {
+      "status": 500,
+      "body": "internal error"
+    },
+    {
+      "status": 502,
+      "body": "bad gateway"
+    },
+    {
+      "status": 503,
+      "body": "unavailable"
+    },
+    {
+      "status": 504,
+      "body": "request failed"
+    },
+    {
+      "status": 418,
+      "body": "request failed"
+    }
+  ],
+  "upstream_statuses": [
+    {
+      "status": 200,
+      "mapped": 502
+    },
+    {
+      "status": 204,
+      "mapped": 502
+    },
+    {
+      "status": 400,
+      "mapped": 502
+    },
+    {
+      "status": 404,
+      "mapped": 404
+    },
+    {
+      "status": 405,
+      "mapped": 502
+    },
+    {
+      "status": 408,
+      "mapped": 502
+    },
+    {
+      "status": 413,
+      "mapped": 502
+    },
+    {
+      "status": 500,
+      "mapped": 502
+    },
+    {
+      "status": 502,
+      "mapped": 502
+    },
+    {
+      "status": 503,
+      "mapped": 503
+    },
+    {
+      "status": 504,
+      "mapped": 502
+    },
+    {
+      "status": 418,
+      "mapped": 502
+    }
+  ]
+}

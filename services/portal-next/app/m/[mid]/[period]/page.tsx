@@ -1,53 +1,50 @@
 import { Fragment, Suspense } from "react";
-import type { Counter as CounterFigures, Day, Summary } from "@acme/kernel";
-import { getJson, utcTimestamp } from "@acme/kernel/http";
-import { commify, percent } from "@acme/kernel/presentation";
-import { Button, Counter, Crumb, DailyChart, DataTable, Heading, Nav } from "@acme/design-system/components";
+import type { Day } from "@acme/kernel";
+import { getJson } from "@acme/kernel/http";
+import { percent } from "@acme/kernel/presentation";
+import { Button, Crumb, DailyChart, Heading, Nav } from "@acme/design-system/components";
 import { barHeights } from "@acme/design-system/scale";
 import { Beacon } from "../../../beacon.tsx";
 import { admitted, hole } from "../../../request.ts";
 
 type Period = Awaited<ReturnType<typeof admitted<"period">>>;
-const path = ({ data }: Period): string => `/internal/m/${data.merchant.merchant_id}/${data.period}`;
 
-const summaryColumns = [
-  { label: "Transactions", numeric: true }, { label: "Amount (KRW)", numeric: true },
-  { label: "Fees (KRW)", numeric: true }, { label: "Expected payout (KRW)", numeric: true },
-];
-const dailyColumns = [
-  { label: "Date" }, { label: "Settles on" }, { label: "Transactions", numeric: true },
-  { label: "Amount", numeric: true }, { label: "Fees", numeric: true }, { label: "Payout", numeric: true },
-];
+// Chapter 5 (D1): portal-leptos renders the three holes' markup with Leptos
+// SSR from the same settlement and counter reads, and the markup contract
+// (testdata/contract/markup.json) pins it to what the design system's
+// DataTable and Counter rendered here. A failed read is the hole's failure
+// as before (README C-15).
+interface Rendered { html: string }
+const fragment = (context: Period, name: "summary" | "daily" | "counter") =>
+  `/internal/m/${context.data.merchant.merchant_id}/${context.data.period}/${name}`;
 
-async function SummaryHole({ context }: { context: Period }) {
-  const s = await hole(context, () => getJson<Summary>(context.origins.settlement, path(context) + "/summary"));
-  return <DataTable columns={summaryColumns} rows={[{ key: "total", cells: [commify(s.transactions), commify(s.amount), commify(s.fee), commify(s.payout)] }]} />;
+// The fragment goes in as it is; `display: contents` keeps the wrapper out of
+// the layout.
+function Markup({ html }: Rendered) {
+  return <div style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
-// FR-2's table and, beside it, the payout chart. Payouts are scaled to
-// integer pixel heights here on the server; only those reach the client.
+async function SummaryHole({ context }: { context: Period }) {
+  const { html } = await hole(context, () => getJson<Rendered>(context.origins.leptos, fragment(context, "summary")));
+  return <Markup html={html} />;
+}
+
+// FR-2's table and, beside it, the payout chart, which stays a React client
+// component (D1). Payouts are scaled to integer pixel heights here on the
+// server; only those reach the client.
 async function DailyHole({ context }: { context: Period }) {
-  const days = await hole(context, () => getJson<Day[]>(context.origins.settlement, path(context) + "/daily"));
+  const { html, days } = await hole(context, () => getJson<Rendered & { days: Pick<Day, "payout">[] }>(context.origins.leptos, fragment(context, "daily")));
   return (
     <>
       <DailyChart heights={barHeights(days.map((d) => d.payout))} />
-      <DataTable columns={dailyColumns} rows={days.map((d) => ({
-        key: d.date,
-        cells: [d.date, d.settlement_date, commify(d.transactions), commify(d.amount), commify(d.fee), commify(d.payout)],
-      }))} />
+      <Markup html={html} />
     </>
   );
 }
 
 async function CounterHole({ context }: { context: Period }) {
-  const counter = await hole(context, () => getJson<CounterFigures>(context.origins.counter, "/internal/counter"));
-  const mine = counter.by_merchant[context.data.merchant.merchant_id] ?? 0;
-  return (
-    <Counter>
-      This button has been pressed <strong>{commify(mine)}</strong>{" times for this merchant,\n"}
-      <strong>{commify(counter.total)}</strong>{" times in total. "}<small>{`(Counted from the event log at ${utcTimestamp()}.)`}</small>
-    </Counter>
-  );
+  const { html } = await hole(context, () => getJson<Rendered>(context.origins.leptos, fragment(context, "counter")));
+  return <Markup html={html} />;
 }
 
 export default async function PeriodPage() {

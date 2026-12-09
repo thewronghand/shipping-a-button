@@ -19,6 +19,7 @@ use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
 use serde_json::{json, Map, Value};
+use tokio::sync::Semaphore;
 use tokio::time::Instant;
 
 use crate::retry::{retry_store, StoreRetry};
@@ -78,11 +79,25 @@ pub trait GraphDriver: Send + Sync + 'static {
 }
 
 /// The real Neo4j driver.
+///
+/// neo4rs puts a query's connection back in its pool when the query's future
+/// is dropped, even with the answer still unread (the bound below drops it,
+/// and so does a readiness probe that hangs up). The pool's RESET check on
+/// reuse reads the first unread message; when that is a stale SUCCESS the
+/// check passes, and the next queries read other queries' answers. So each
+/// operation borrows a whole client holding at most one connection, and
+/// returns it only once its query was read to the end; the client of an
+/// operation that failed or was dropped is discarded with its connection.
 pub struct Neo4j {
-    /// None once closed.
-    graph: Mutex<Option<neo4rs::Graph>>,
+    config: neo4rs::Config,
+    /// Clients ready for the next query; None once closed.
+    idle: Mutex<Option<Vec<neo4rs::Graph>>>,
+    /// One per client in use: neo4j-driver's `maxConnectionPoolSize`.
+    slots: Semaphore,
     timeout: Duration,
 }
+
+const POOL_SIZE: usize = 5;
 
 // neo4j-driver `connectionTimeout`: it fails a connection not established
 // within 10 s, so a black-holed Neo4j cannot hold an operation (and with it
@@ -106,27 +121,48 @@ impl Neo4j {
             .uri(url)
             .user("")
             .password("")
-            .max_connections(5)
+            .max_connections(1)
             .build()
             .map_err(neo4j_error)?;
-        let graph = neo4rs::Graph::connect(config).await.map_err(neo4j_error)?;
+        // The first client, which also checks the URL now.
+        let graph = neo4rs::Graph::connect(config.clone())
+            .await
+            .map_err(neo4j_error)?;
         Ok(Self {
-            graph: Mutex::new(Some(graph)),
+            config,
+            idle: Mutex::new(Some(vec![graph])),
+            slots: Semaphore::new(POOL_SIZE),
             timeout: CONNECTION_TIMEOUT,
         })
     }
 
-    fn graph(&self) -> Option<neo4rs::Graph> {
-        self.graph
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+    fn idle(&self) -> std::sync::MutexGuard<'_, Option<Vec<neo4rs::Graph>>> {
+        self.idle.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     async fn query(&self, query: &str, parameters: Parameters) -> Result<Vec<Record>> {
-        let graph = self
-            .graph()
-            .ok_or_else(|| Error::new("Pool is closed, it is no more able to serve requests."))?;
+        let closed = || Error::new("Pool is closed, it is no more able to serve requests.");
+        let _slot = self.slots.acquire().await.map_err(|_| closed())?;
+        let idle = self.idle().as_mut().ok_or_else(closed)?.pop();
+        let graph = match idle {
+            Some(graph) => graph,
+            None => neo4rs::Graph::connect(self.config.clone())
+                .await
+                .map_err(neo4j_error)?,
+        };
+        // An error or a drop before the end discards `graph`.
+        let records = Self::read(&graph, query, parameters).await?;
+        if let Some(idle) = self.idle().as_mut() {
+            idle.push(graph);
+        }
+        Ok(records)
+    }
+
+    async fn read(
+        graph: &neo4rs::Graph,
+        query: &str,
+        parameters: Parameters,
+    ) -> Result<Vec<Record>> {
         let mut statement = neo4rs::query(query);
         for (key, value) in parameters {
             statement = statement.param(key, bolt(value));
@@ -187,10 +223,8 @@ impl GraphDriver for Neo4j {
     /// Drops the pool: its idle connections close now, a query in progress
     /// keeps its own until it ends (neo4rs has no `close`).
     async fn close(&self) {
-        self.graph
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        self.idle().take();
+        self.slots.close();
     }
 }
 
@@ -902,6 +936,157 @@ mod tests {
                 .to_string(),
             "Pool is closed, it is no more able to serve requests."
         );
+    }
+
+    /// PackStream text of up to 255 bytes.
+    fn pack_string(text: &str) -> Vec<u8> {
+        let length = u8::try_from(text.len()).unwrap();
+        let mut packed = if length < 16 {
+            vec![0x80 | length]
+        } else {
+            vec![0xD0, length]
+        };
+        packed.extend_from_slice(text.as_bytes());
+        packed
+    }
+
+    fn unpack_string(bytes: &[u8]) -> String {
+        let (length, start) = match bytes[0] {
+            marker @ 0x80..=0x8F => (usize::from(marker & 0x0F), 1),
+            0xD0 => (usize::from(bytes[1]), 2),
+            marker => panic!("not a short string marker {marker:#x}"),
+        };
+        String::from_utf8(bytes[start..start + length].to_vec()).unwrap()
+    }
+
+    /// One connection of `fake_bolt`, answering every message in order as
+    /// Neo4j does.
+    async fn bolt_connection(
+        mut socket: tokio::net::TcpStream,
+        slow: Duration,
+    ) -> std::io::Result<()> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        const SUCCESS: [u8; 3] = [0xB1, 0x70, 0xA0];
+        let mut handshake = [0; 20];
+        socket.read_exact(&mut handshake).await?;
+        // Bolt 4.0.
+        socket.write_all(&[0, 0, 0, 4]).await?;
+        let mut query = String::new();
+        loop {
+            // A message is its chunks up to an empty one.
+            let mut message = Vec::new();
+            loop {
+                let size = usize::from(socket.read_u16().await?);
+                if size == 0 {
+                    break;
+                }
+                let start = message.len();
+                message.resize(start + size, 0);
+                socket.read_exact(&mut message[start..]).await?;
+            }
+            let replies = match message[1] {
+                // RUN: the query text is its first field.
+                0x10 => {
+                    query = unpack_string(&message[2..]);
+                    if query.contains("slow") {
+                        tokio::time::sleep(slow).await;
+                    }
+                    let mut fields = vec![0xB1, 0x70, 0xA1];
+                    fields.extend(pack_string("fields"));
+                    fields.push(0x91);
+                    fields.extend(pack_string("q"));
+                    vec![fields]
+                }
+                // PULL: one record, the query text.
+                0x3F => {
+                    let mut record = vec![0xB1, 0x71, 0x91];
+                    record.extend(pack_string(&query));
+                    vec![record, SUCCESS.to_vec()]
+                }
+                // GOODBYE.
+                0x02 => return Ok(()),
+                // HELLO, RESET, DISCARD.
+                _ => vec![SUCCESS.to_vec()],
+            };
+            for reply in replies {
+                socket
+                    .write_u16(u16::try_from(reply.len()).unwrap())
+                    .await?;
+                socket.write_all(&reply).await?;
+                socket.write_all(&[0, 0]).await?;
+            }
+        }
+    }
+
+    /// A Bolt server answering RUN with the field `q`, PULL with one record
+    /// holding the query's text, and a query containing "slow" only after
+    /// `slow`. It counts the connections it accepted.
+    async fn fake_bolt(slow: Duration) -> (String, Arc<AtomicUsize>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("bolt://{}", listener.local_addr().unwrap());
+        let accepted = Arc::new(AtomicUsize::new(0));
+        tokio::spawn({
+            let accepted = Arc::clone(&accepted);
+            async move {
+                while let Ok((socket, _)) = listener.accept().await {
+                    accepted.fetch_add(1, Ordering::SeqCst);
+                    tokio::spawn(bolt_connection(socket, slow));
+                }
+            }
+        });
+        (url, accepted)
+    }
+
+    async fn answers(neo4j: &Neo4j, query: &str) -> Vec<Record> {
+        neo4j.execute_query(query, Vec::new()).await.unwrap()
+    }
+
+    fn own_answer(query: &str) -> Vec<Record> {
+        vec![Record::from([(
+            "q".to_owned(),
+            Cell::String(query.to_owned()),
+        )])]
+    }
+
+    // On the starved host a query outlived its bound (or a readiness probe
+    // hung up on it) and was dropped with its answer unread; neo4rs put the
+    // connection back in its pool, the pool's RESET check read the stale
+    // SUCCESS and passed, and later queries read other queries' answers. A
+    // dropped query's connection is closed instead: the next query gets its
+    // own answer.
+    #[tokio::test]
+    async fn a_dropped_query_leaves_no_answer_for_the_next_one() {
+        let (url, accepted) = fake_bolt(Duration::from_millis(300)).await;
+        let mut neo4j = Neo4j::connect(&url).await.unwrap();
+        neo4j.timeout = Duration::from_millis(100);
+        let first = "RETURN 'first' AS q";
+        assert_eq!(answers(&neo4j, first).await, own_answer(first));
+        let second = "RETURN 'second' AS q";
+        assert_eq!(answers(&neo4j, second).await, own_answer(second));
+        // Queries that end cleanly share a connection.
+        assert_eq!(accepted.load(Ordering::SeqCst), 1);
+        // Dropped by the bound; its answer arrives meanwhile.
+        let failed = neo4j.execute_query("RETURN 'slow' AS q", Vec::new()).await;
+        assert_eq!(
+            failed.unwrap_err().to_string(),
+            "The Neo4j operation exceeded 100ms"
+        );
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let third = "RETURN 'third' AS q";
+        assert_eq!(answers(&neo4j, third).await, own_answer(third));
+        // Dropped by its caller, as by a probe that hung up.
+        neo4j.timeout = CONNECTION_TIMEOUT;
+        let dropped = tokio::time::timeout(
+            Duration::from_millis(100),
+            neo4j.execute_query("RETURN 'slow, dropped' AS q", Vec::new()),
+        )
+        .await;
+        assert!(dropped.is_err());
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let fourth = "RETURN 'fourth' AS q";
+        assert_eq!(answers(&neo4j, fourth).await, own_answer(fourth));
+        // One new connection for each dropped query.
+        assert_eq!(accepted.load(Ordering::SeqCst), 3);
     }
 
     // graphs.test.ts "graph initialization and a half-applied event retry

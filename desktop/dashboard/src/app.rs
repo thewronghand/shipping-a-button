@@ -24,6 +24,10 @@ use crate::save::{self, Outcome, Seam};
 const STYLE: &str = concat!(
     include_str!("../../../services/design-system/styles/tokens.css"),
     include_str!("../../../services/design-system/styles/components.css"),
+    // Blitz 0.2.4 lays an inline element out as a run of styled text and
+    // ignores its margin, so `nav a { margin-right: .8em }` left the period
+    // links run together ("2026-082026-09"). An inline-block's margin counts.
+    "nav a { display: inline-block; }\n",
 );
 
 const FOOTER: &str = "Acme Payments merchant portal · fictional data · Chapter 5: a Dioxus Native desktop client.";
@@ -484,7 +488,7 @@ mod tests {
     use tokio::sync::watch;
 
     /// A response of the stand-in ingress for `path`: FR-5's JSON for one
-    /// fictional merchant with two periods, and the button's route.
+    /// fictional merchant with three periods, and the button's route.
     fn answer(path: &str) -> Option<(&'static str, &'static str)> {
         const JSON: &str = "application/json";
         Some(match path {
@@ -492,7 +496,7 @@ mod tests {
                 JSON,
                 r#"[{"merchant_id":"M001","merchant_name":"Test Merchant","agency_name":"Test Agency","distributor_name":"Test Distributor"}]"#,
             ),
-            "/api/periods.json" => (JSON, r#"{"periods":["2026-07","2026-08"]}"#),
+            "/api/periods.json" => (JSON, r#"{"periods":["2026-07","2026-08","2026-09"]}"#),
             "/api/m/M001/2026-07/summary.json" | "/api/m/M001/2026-08/summary.json" => {
                 (JSON, r#"{"transactions":1,"amount":10000,"fee":330,"payout":9670}"#)
             }
@@ -655,6 +659,36 @@ mod tests {
             .block_on(run_until(&mut doc, |doc| html::document(doc).contains(&saved), "second outcome"))
             .unwrap();
         assert_eq!(requests(), 2, "{seen:?}");
+    }
+
+    #[test]
+    fn the_period_links_do_not_run_together() {
+        let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        let _entered = runtime.enter();
+        let (_open, gate) = watch::channel(true);
+        let (origin, _seen) = runtime.block_on(ingress(gate));
+        let probe = Probe::default();
+        let doc = loaded_july_screen(&runtime, &origin, &probe, Seam::Cancel);
+        let id = |selector: &str| doc.query_selector(selector).unwrap().expect(selector);
+        let (august, september) = (id("nav a[href='2026-08.html']"), id("nav a[href='2026-09.html']"));
+        let nav = doc.get_node(id("nav")).unwrap();
+        let (top_left, size) = (nav.absolute_position(0.0, 0.0), nav.final_layout.size);
+        // In the first row through both links: from the last point that hits
+        // 2026-08 to the first that hits 2026-09.
+        let gap = (0..size.height as u32)
+            .map(|y| top_left.y + y as f32 + 0.5)
+            .find_map(|y| {
+                let xs = |link| {
+                    (0..size.width as u32)
+                        .map(|x| top_left.x + x as f32 + 0.5)
+                        .filter(|&x| hits(&doc, x, y, link))
+                        .collect::<Vec<_>>()
+                };
+                Some(xs(september).first()? - xs(august).last()?)
+            })
+            .expect("a row through both links");
+        // components.css parts them by `margin-right: .8em`, 12.8 px at 16 px.
+        assert!(gap > 10.0, "2026-08 and 2026-09 are {gap} px apart");
     }
 
     #[test]

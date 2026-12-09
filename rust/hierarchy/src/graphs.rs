@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use acme_kernel::events::{input_count, topics, Event};
@@ -97,6 +97,8 @@ pub struct Neo4j {
     timeout: Duration,
 }
 
+/// The most clients in use at once, one connection each: neo4j-driver's
+/// `maxConnectionPoolSize: 5`.
 const POOL_SIZE: usize = 5;
 
 // neo4j-driver `connectionTimeout`: it fails a connection not established
@@ -136,7 +138,7 @@ impl Neo4j {
         })
     }
 
-    fn idle(&self) -> std::sync::MutexGuard<'_, Option<Vec<neo4rs::Graph>>> {
+    fn idle(&self) -> MutexGuard<'_, Option<Vec<neo4rs::Graph>>> {
         self.idle.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -221,7 +223,9 @@ impl GraphDriver for Neo4j {
     }
 
     /// Drops the pool: its idle connections close now, a query in progress
-    /// keeps its own until it ends (neo4rs has no `close`).
+    /// keeps its own until it ends (neo4rs has no `close`). A query still
+    /// waiting for a free connection fails, as does any later one, with
+    /// "Pool is closed".
     async fn close(&self) {
         self.idle().take();
         self.slots.close();
@@ -984,6 +988,10 @@ mod tests {
                 message.resize(start + size, 0);
                 socket.read_exact(&mut message[start..]).await?;
             }
+            // A NOOP (an empty chunk alone) is no message and gets no reply.
+            if message.is_empty() {
+                continue;
+            }
             let replies = match message[1] {
                 // RUN: the query text is its first field.
                 0x10 => {
@@ -997,10 +1005,16 @@ mod tests {
                     fields.extend(pack_string("q"));
                     vec![fields]
                 }
-                // PULL: one record, the query text.
+                // PULL: one record, the query text, or for a "broken" query
+                // one holding 0xC4, no PackStream marker, which neo4rs
+                // cannot parse.
                 0x3F => {
                     let mut record = vec![0xB1, 0x71, 0x91];
-                    record.extend(pack_string(&query));
+                    if query.contains("broken") {
+                        record.push(0xC4);
+                    } else {
+                        record.extend(pack_string(&query));
+                    }
                     vec![record, SUCCESS.to_vec()]
                 }
                 // GOODBYE.
@@ -1019,8 +1033,9 @@ mod tests {
     }
 
     /// A Bolt server answering RUN with the field `q`, PULL with one record
-    /// holding the query's text, and a query containing "slow" only after
-    /// `slow`. It counts the connections it accepted.
+    /// holding the query's text (an unparsable one for a query containing
+    /// "broken"), and a query containing "slow" only after `slow`. It counts
+    /// the connections it accepted.
     async fn fake_bolt(slow: Duration) -> (String, Arc<AtomicUsize>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("bolt://{}", listener.local_addr().unwrap());
@@ -1058,15 +1073,17 @@ mod tests {
     async fn a_dropped_query_leaves_no_answer_for_the_next_one() {
         let (url, accepted) = fake_bolt(Duration::from_millis(300)).await;
         let mut neo4j = Neo4j::connect(&url).await.unwrap();
-        neo4j.timeout = Duration::from_millis(100);
         let first = "RETURN 'first' AS q";
         assert_eq!(answers(&neo4j, first).await, own_answer(first));
         let second = "RETURN 'second' AS q";
         assert_eq!(answers(&neo4j, second).await, own_answer(second));
         // Queries that end cleanly share a connection.
         assert_eq!(accepted.load(Ordering::SeqCst), 1);
-        // Dropped by the bound; its answer arrives meanwhile.
+        // Dropped by the bound, shortened for this query only; its answer
+        // arrives meanwhile.
+        neo4j.timeout = Duration::from_millis(100);
         let failed = neo4j.execute_query("RETURN 'slow' AS q", Vec::new()).await;
+        neo4j.timeout = CONNECTION_TIMEOUT;
         assert_eq!(
             failed.unwrap_err().to_string(),
             "The Neo4j operation exceeded 100ms"
@@ -1075,7 +1092,6 @@ mod tests {
         let third = "RETURN 'third' AS q";
         assert_eq!(answers(&neo4j, third).await, own_answer(third));
         // Dropped by its caller, as by a probe that hung up.
-        neo4j.timeout = CONNECTION_TIMEOUT;
         let dropped = tokio::time::timeout(
             Duration::from_millis(100),
             neo4j.execute_query("RETURN 'slow, dropped' AS q", Vec::new()),
@@ -1087,6 +1103,29 @@ mod tests {
         assert_eq!(answers(&neo4j, fourth).await, own_answer(fourth));
         // One new connection for each dropped query.
         assert_eq!(accepted.load(Ordering::SeqCst), 3);
+    }
+
+    // neo4rs could not parse a query's record (`BoltResponse::parse`), so
+    // the query failed with its SUCCESS still unread. Its connection is
+    // closed, not reused: a reused one would pass the RESET check on that
+    // SUCCESS and shift every later answer by one.
+    #[tokio::test]
+    async fn a_failed_query_leaves_no_answer_for_the_next_one() {
+        let (url, accepted) = fake_bolt(Duration::ZERO).await;
+        let neo4j = Neo4j::connect(&url).await.unwrap();
+        let first = "RETURN 'first' AS q";
+        assert_eq!(answers(&neo4j, first).await, own_answer(first));
+        let failed = neo4j
+            .execute_query("RETURN 'broken' AS q", Vec::new())
+            .await;
+        assert!(failed
+            .unwrap_err()
+            .to_string()
+            .starts_with("unexpected response for PULL: Err(UnknownType("));
+        let second = "RETURN 'second' AS q";
+        assert_eq!(answers(&neo4j, second).await, own_answer(second));
+        // One new connection for the failed query.
+        assert_eq!(accepted.load(Ordering::SeqCst), 2);
     }
 
     // graphs.test.ts "graph initialization and a half-applied event retry

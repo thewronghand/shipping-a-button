@@ -141,7 +141,7 @@ dashboard --dump-html PATH [--press]      the screen at PATH as HTML, no window;
 - **The headless dump** resolves the document with Stylo and Taffy and serializes it with its own serializer (`html.rs`), dropping every Dioxus event listener attribute by the event names dioxus-html lists, so parity's extractor reads it as it reads a web page.
 - **Under Bazel**: `vello_shaders`'s build script reads its sources through `UNSTABLE_BAZEL_VELLO_SHADERS_CRATE_MANIFEST_PATH`, and `stylo`'s runs rules_python's CPython 3.11 (`@@//desktop:python3`) instead of the host's `python3`. 0.7.10 compiles only with its `hot-reload` feature, which in the default `fastbuild` mode links a development-server client that connects to `DIOXUS_DEVSERVER_IP`/`PORT` if set; `-c opt` compiles it out, so the app is built with `-c opt` (22,976,384 bytes; fastbuild 73,597,736). The tests and `tools/desktop-check.ts` work with either build.
 
-`tools/desktop-check.ts --binary <dashboard>` checks the client against Chapter 0: ① every one of the 73 baseline pages, dumped headless, gives the same `pageFigures` as `baseline/out` (parity's extractor, unchanged); ② through the seam, one press per distributor saves the golden statement byte for byte and raises that merchant's counter by one, a cancel shows nothing and sends nothing, and the directory then holds exactly the saved statements. `--no-press` runs ① alone. <!-- D6-3-PENDING --> **The real save dialog (D6 ③) is pending: it has been exercised only through the seam, headlessly, and has not yet been opened and captured on screen.**
+`tools/desktop-check.ts --binary <dashboard>` checks the client against Chapter 0: ① every one of the 73 baseline pages, dumped headless, gives the same `pageFigures` as `baseline/out` (parity's extractor, unchanged); ② through the seam, one press per distributor saves the golden statement byte for byte and raises that merchant's counter by one, a cancel shows nothing and sends nothing, and the directory then holds exactly the saved statements. `--no-press` runs ① alone. ③, the real save dialog, was checked by hand on 2026-12-09, after the measurement, with a `fastbuild` binary wrapped in a local app bundle: on `/m/M001/2026-07.html` its "Download settlement statement (CSV)" button opened the real macOS save panel, proposing `acme-statement-M001-2026-07` in Documents (Finder hides the `.csv` extension by default); Cancel closed it, no file was written, and the counter read 33,805 (M001: 33,782) before and after.
 
 ## Image layers
 
@@ -163,7 +163,7 @@ The Next images' digests changed at the first Chapter 5 commit, as Chapter 4's d
 
 ## Build host
 
-Still **macOS arm64 only**, now also because the desktop client is a macOS app and its tests run on the host. The images remain linux arm64. Bazel no longer runs Bun (the Worker has no bundle); it runs the host's builds of shellcheck, workerd (in the Worker's test), zig's compiler driver, CPython 3.11 (in `stylo`'s build script) and every crate's build scripts and procedural macros. A cold build of `//:images` compiles each server crate twice, for linux arm64 and for the host's build scripts and macros, and on this laptop drove the load average to 50–100, enough to time out the probes of the cluster running beside it.
+Still **macOS arm64 only**, now also because the desktop client is a macOS app and its tests run on the host. The images remain linux arm64. Bazel no longer runs Bun (the Worker has no bundle); it runs the host's builds of shellcheck, workerd (in the Worker's test), zig's compiler driver, CPython 3.11 (in `stylo`'s build script) and every crate's build scripts and procedural macros. A cold build of `//:images` compiles server crates for linux arm64 (191) and for the host's build scripts and macros (130), 73 of them for both, and on this laptop drove the load average to 50–100, enough to time out the probes of the cluster running beside it.
 
 ## Deployment flow
 
@@ -181,7 +181,7 @@ Still **macOS arm64 only**, now also because the desktop client is a macOS app a
 
 ## What changed in the images
 
-- The six service images are Rust: `debian:bookworm-slim` and one binary, user 65532:65532, where they were `node:24.11.1-slim` with the sources, `node_modules` and user `node`. The same ports and probes.
+- The six service images are Rust: `debian:bookworm-slim` and one binary (ingest also its seeded input data), user 65532:65532, where they were `node:24.11.1-slim` with the sources, `node_modules` and user `node`. The same ports and probes.
 - `portal-leptos` is new.
 - button-worker serves the Rust Worker's Wasm, glue and shims instead of `worker.js` and `probes.js`; its Debian packages, system files and workerd are Chapter 4's.
 - portal-next and api-edge carry new build IDs and keys (their inputs include `MODULE.bazel`); portal-next's period page inserts `portal-leptos`'s fragments.
@@ -204,12 +204,11 @@ node tools/desktop-check.ts --binary bazel-bin/desktop/dashboard/dashboard   # p
 ## Not satisfied literally / open items
 
 1. **Own framework and operating system**: excluded and deferred (README §5, §10), not attempted.
-2. <!-- D6-3-PENDING --> **The real save dialog has not been checked on screen** (D6 ③).
-3. **`tools/` imports the kernel and portal-next by relative path**, an open exception to the workspace convention, pending the project owner's decision.
-4. **No formatter or linter gates the Rust code.** The server crates were formatted with rustfmt once (`a5a9bbc`); nothing keeps them so, and the desktop and Worker crates were not.
-5. **The kubelet's own probe timeout was not reproduced** against the fixed hierarchy.
-6. **zig's caches live outside Bazel**; only `--clear-zig-caches` empties them.
-7. **Bazel fetches what nothing uses**: zig for a desktop-only build, a nightly rustfmt, and boringssl, curl, lz4, mbedtls, openssl and zstd modules through librdkafka's.
-8. **A cold build starves the cluster beside it** on this laptop.
-9. **The desktop client is macOS arm64 only and is not an app bundle**; `bazel run -c opt //desktop/dashboard` starts it.
-10. **`up.sh` sends all ten images twice on every run** (490 MB), and revisions `api-edge-r1` to `api-edge-r4` remain.
+2. **`tools/` imports the kernel and portal-next by relative path**, an open exception to the workspace convention, pending the project owner's decision.
+3. **No formatter or linter gates the Rust code.** The server crates were formatted with rustfmt once (`a5a9bbc`); nothing keeps them so, and the desktop and Worker crates were not.
+4. **The kubelet's own probe timeout was not reproduced** against the fixed hierarchy.
+5. **zig's caches live outside Bazel**; only `--clear-zig-caches` empties them.
+6. **Bazel fetches what nothing uses**: zig for a desktop-only build, a nightly rustfmt, and boringssl, curl, lz4, mbedtls, openssl and zstd modules through librdkafka's.
+7. **A cold build starves the cluster beside it** on this laptop.
+8. **The desktop client is macOS arm64 only and is not an app bundle**; `bazel run -c opt //desktop/dashboard` starts it.
+9. **`up.sh` sends all ten images twice on every run** (490 MB), and revisions `api-edge-r1` to `api-edge-r4` remain.

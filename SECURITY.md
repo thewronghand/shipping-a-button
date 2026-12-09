@@ -94,7 +94,7 @@ The Rust code depends on crates.io crates locked in four `Cargo.lock` files: the
 
 **Build scripts and procedural macros run at build time**, on the build host, inside Bazel's sandbox: crate_universe runs every crate's `build.rs` and every procedural macro the build uses. Three are configured by hand in `MODULE.bazel`: rdkafka-sys's build script is turned off (it compiled librdkafka for the wrong platform without saying so), `vello_shaders`'s is told where its sources are, and `stylo`'s runs rules_python's CPython 3.11 instead of the host's `python3`. None of them is reviewed beyond that.
 
-The Rust service images are `debian:bookworm-slim` with one stripped binary added and nothing else; they run it as user 65532:65532, unprivileged, as the Node images ran as `node`. The Worker image keeps Chapter 4's packages (§2.6).
+The Rust service images are `debian:bookworm-slim` with one stripped binary added (ingest also its seeded input data) and nothing else; they run it as user 65532:65532, unprivileged, as the Node images ran as `node`. The Worker image keeps Chapter 4's packages (§2.6).
 
 ## 3. Reporting a vulnerability
 

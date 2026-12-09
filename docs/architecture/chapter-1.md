@@ -114,7 +114,7 @@ The workspace `postinstall` applies an exact, idempotent patch: do not schedule 
 
 *Chapter 4: there is no Dockerfile. Bun's install still applies this patch through the workspace `postinstall`; the images take KafkaJS from Bazel's rules_js tree, which applies the same change from `services/patches/kafkajs@2.2.4.patch`, and `tools/kafkajs-patch.test.ts` requires the two to give identical bytes. See [Chapter 4](chapter-4.md#two-lockfiles).*
 
-*Chapter 5: no service runs KafkaJS any more; the Rust services use librdkafka through rdkafka. KafkaJS stays a dependency of the TypeScript kernel, whose topic settings `tools/contract-golden.ts` writes into the contract both kernels are checked against, so the patch and its test stay. See [Chapter 5](chapter-5.md#the-kernel-and-the-services).*
+*Chapter 5: the Rust services no longer run KafkaJS; they use librdkafka through rdkafka. portal-next still publishes its beacons (`PageViewed`, `PeriodSelected`) with KafkaJS through the TypeScript kernel, so the patch and its test stay; `tools/contract-golden.ts` also writes the kernel's topic settings into the contract both kernels are checked against. See [Chapter 5](chapter-5.md#the-kernel-and-the-services).*
 
 ## What a press means now
 

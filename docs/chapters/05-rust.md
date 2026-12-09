@@ -130,10 +130,12 @@ The fixes after `2f6b1c1`, of the load script and of the desktop client (§5.4),
 
 **The desktop client ran the period links together.** On screen (check ③, §4) M001's 2026-07 screen read `2026-082026-09` where the web page parts the two links. The headless checks compare text and figures, not positions, so none of them could see it.
 
-- **Cause.** components.css parts the links with `nav a { margin-right: .8em; }`. Blitz 0.2.4 lays an inline element out as a run of styled text and ignores its margin; an inline-block is a box, and its margin counts. Measured headless by hit-testing the two links: 1 px apart as shipped, 14 px with `display: inline-block` added, 1 px again with that and `margin-right: 0`.
-- **Fix** (`4ffe914`). One rule of the desktop client's own after the design system's style sheets, `nav a { display: inline-block; }`. The design system's CSS and the web pages are unchanged.
-- **Test.** On a stand-in screen with three periods, the 2026-08 and 2026-09 links must be more than 10 px apart. Without the rule the test fails, at 1 px.
-- **Gates after the fix.** `bazel test //...` 48 / 48; `tools/desktop-check.ts --no-press` on the `fastbuild` binary: 73 / 73 screens, the counter unchanged at 33,805. Lines of code: Rust +34, of which 30 are the test (README §9).
+- **Cause.** components.css parts the links with `nav a { margin-right: .8em; }`. Blitz 0.2.4 lays an inline element out as a run of styled text and ignores its margin. Measured headless by hit-testing the two links: 1 px apart as shipped.
+- **First fix** (`4ffe914`): `nav a { display: inline-block; }`. An inline-block is a box and its margin counts (14 px apart), but parley sets an inline box on the line by its bottom, not by its text's baseline, so every link rose by the face's descent, 4 px at 16 px. Checked by hand, the bold current period and the link after it then read as one (`2026-072026-08`). Measured on screen captures, the gap between them was 4 px, one space, before `4ffe914`, at `4ffe914` and in Chrome alike; what had changed was the link's height.
+- **Fix** (`88bb9b6`). The links stay inline, and an empty inline-block after each stands in for the margin: `nav a::after { content: ""; display: inline-block; width: .8em; }`. With no height, it moves nothing but what follows. The design system's CSS and the web pages are unchanged. On screen, the 2026-07 screen's gaps came within 2 px of Chrome's at the same width (6, 4, 13, 18 and 6 px against 6, 4, 13, 17 and 4), every item on one line.
+- **Test.** On a stand-in screen at the first, middle and last periods, read from the layout Blitz paints: each gap between two drawn pieces must be what a browser leaves there, a space where the markup has whitespace and `.8em` after a link, to within 1 px, and every piece must sit on one baseline. With `4ffe914`'s rule alone it fails on the baseline (the links 4 px above the text); with no rule, on the gap between two links (0 px).
+- **Behaviour.** A click in the blank between two period links opens the link on its right: Blitz gives a point between two items to the text after it. In a browser, and at `4ffe914`, the blank does nothing; before `4ffe914` there was none.
+- **Gates after the fix.** `bazel test //...` 48 / 48; `tools/desktop-check.ts --no-press` on the `fastbuild` binary: 73 / 73 screens, the counter unchanged at 33,805. Lines of code: Rust +34 at `4ffe914` and +73 at `88bb9b6`, of which 30 and 70 are tests (README §9).
 
 ### 5.5 What changed in behaviour
 
@@ -182,7 +184,7 @@ The period page shows the merchant's fee rate. The public API does not expose it
 
 ### 6.6 One design system, two renderers
 
-The design system stays React (its Storybook documents the React components). The holes are now rendered by Leptos, so the same markup has two implementations, held together by `testdata/contract/markup.json`: generated from the React components, compared byte for byte by `portal-leptos`'s test. A class name changed on one side fails a test until the other agrees. The desktop client draws the same style sheets with Stylo, without the React components, and parity's extractor reads its DOM. The same style sheet is not the same rendering: Blitz ignores an inline element's margin, so the client needed one rule of its own (§5.4), and only the on-screen check found it.
+The design system stays React (its Storybook documents the React components). The holes are now rendered by Leptos, so the same markup has two implementations, held together by `testdata/contract/markup.json`: generated from the React components, compared byte for byte by `portal-leptos`'s test. A class name changed on one side fails a test until the other agrees. The desktop client draws the same style sheets with Stylo, without the React components, and parity's extractor reads its DOM. The same style sheet is not the same rendering: Blitz ignores an inline element's margin and sets an inline-block on the line by its bottom, so the client needed one rule of its own (§5.4), and only checks on screen found either.
 
 ## 7. Open items
 

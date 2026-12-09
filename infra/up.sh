@@ -79,7 +79,8 @@ trap 'exit 129' HUP
 
 for tool in perl node bun bazel docker kind kubectl istioctl; do command -v "$tool" >/dev/null; done
 [[ $(node -p 'process.versions.node.split(".")[0]') == 24 ]] || { echo 'Node 24 is required' >&2; exit 1; }
-# D6: Bun is the package manager and script runner; services still run on Node.
+# D6: Bun is the package manager and script runner; the two Next apps still
+# run on Node (Chapter 5 rewrote the services in Rust).
 [[ $(bun --version) == 1.3.5 ]] || { echo 'Bun 1.3.5 is required' >&2; exit 1; }
 # Chapter 4: the Bazel .bazelversion names (Bazelisk honours it; a plain bazel
 # binary must be that version).

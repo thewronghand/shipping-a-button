@@ -2,43 +2,34 @@
 # Runs one load step from a k6 pod inside the cluster, bypassing the laptop's
 # VM port forwarder (which collapsed at 1,000 users from the host).
 # Usage: tools/load/in-cluster.sh <label> <stages-json> <out-dir>
-# Runs with the same label must not overlap: each deletes any Job of its
-# label, whichever run created it.
+# Runs with the same label must not overlap: each deletes any Job of its label.
 # When it returns, none of its load is left running, unless it said on stderr
-# that it could not delete the Job or its pods. Every request kubectl sends
-# gives up after 10 s (one call may send several), each wait for a delete
-# after 120 s, and a failed delete is tried once more. In all the script
-# returns within about 38 minutes: the 960 s wait for the Job, up to about
-# 9 minutes of deletes before it and 9 after it, and about 4 minutes of other
-# reads and pauses.
+# that it could not delete the Job or its pods, or that a create which timed
+# out may still start it. Every request kubectl sends gives up after 10 s (one
+# call may send several), each wait for a delete after 120 s, and a failed
+# delete is tried once more: in all it returns within about 38 minutes.
 # Exit codes, and what each leaves behind:
 #   0  the Job completed and k6's SUMMARY was read from its log. The Job and
-#      its finished pod are kept.
+#      its pod are kept.
 #   1  the Job failed: k6 failed, or it ran past its 900 s activeDeadlineSeconds
-#      and Kubernetes stopped it (the result line's job= gives the reason). The
-#      Job is kept and its pod has ended. At the deadline Kubernetes removes the
-#      pod as well, so k6_end=no-pod and k6's log and SUMMARY are lost.
+#      (job= gives the reason). The Job is kept, and its ended pod, except at
+#      the deadline: then Kubernetes removes the pod and k6's log is lost.
 #   2  the Job did neither within 960 s.
 #   4  the Job was deleted while waiting, or the last read of it before the
-#      960 s ran out failed (failed reads are retried: the API server shares
-#      the node with the load).
+#      960 s ran out failed (failed reads are retried).
 #      On 2 and 4 the script saves what log there is, then deletes the Job and
-#      its pods and waits until they are gone.
-#      Also 4 when the Job completed but k6's SUMMARY could not be read from
-#      its log (stderr says so). Then nothing is deleted.
-#   3  the Job could not be created: an old Job of this label could not be
-#      deleted (it may still be running), the namespace or k6's script could not
-#      be applied, the label is no DNS-1123 name, the stages break the YAML, or
-#      a Job of this label exists again. Any Job of this label is deleted
-#      again, whichever run created it.
-#   64 it was not given three arguments.
-#   130, 143  it was interrupted (INT, TERM). From the Job's creation until
-#      the Job completes or fails, it first deletes the Job and its pods (as
-#      above, it says on stderr if it could not). At any other time it stops
-#      at once: before the Job's creation nothing of its load runs, and after
-#      the Job has ended the Job is kept.
+#      its pods.
+#   5  the Job completed, but k6's SUMMARY could not be read. The Job is kept.
+#   3  the Job was not created: an old Job of this label could not be deleted
+#      (it may still be running), the namespace or k6's script could not be
+#      applied, the stages break the YAML, or a Job of this label exists again.
+#      After a failed create it deletes any Job of this label.
+#   64 not three arguments, or the label is not a DNS-1123 label.
+#   129, 130, 143  interrupted (HUP, INT, TERM). While its Job may be running,
+#      it first deletes the Job and its pods; otherwise it stops at once.
 set -uo pipefail
-[ $# -eq 3 ] || { echo "usage: tools/load/in-cluster.sh <label> <stages-json> <out-dir>" >&2; exit 64; }
+dns1123='^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$'
+[[ $# -eq 3 && $1 =~ $dns1123 ]] || { echo "usage: tools/load/in-cluster.sh <label> <stages-json> <out-dir> (label: a DNS-1123 label)" >&2; exit 64; }
 label=$1; stages=$2; out=$3
 mkdir -p "$out"
 kube() { kubectl --request-timeout=10s "$@"; }
@@ -66,10 +57,12 @@ fi
 counter() { curl -s -m 10 http://127.0.0.1:8098/api/counter.json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).total)}catch{console.log("NA")}})'; }
 restarts() { kube get pods -n acme -n acme-data -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}={range .status.containerStatuses[*]}{.restartCount},{end}{"\n"}{end}' 2>/dev/null | grep -E "^(acme|acme-data|istio-system)/" | sort; }
 before=$(counter); restarts > "$out/$label.restarts-before"
-# From here until the Job ends, an interrupt deletes the Job and its pods.
+# From here until the Job ends or is deleted, an interrupt deletes the Job and
+# its pods.
 trap 'stop_load; exit 130' INT
 trap 'stop_load; exit 143' TERM
-cat <<YAML | kube create -f - >/dev/null || { echo "in-cluster.sh: could not create job/$label" >&2; stop_load; exit 3; }
+trap 'stop_load; exit 129' HUP
+cat <<YAML | kube create -f - >/dev/null || { echo "in-cluster.sh: could not create job/$label; if the create timed out, the Job may still appear and start its load: check with kubectl -n loadtest get job $label" >&2; stop_load; exit 3; }
 apiVersion: batch/v1
 kind: Job
 metadata: { name: $label, namespace: loadtest }
@@ -117,8 +110,9 @@ while [ "$SECONDS" -lt "$deadline" ]; do
   sleep 2
 done
 # An ended Job has no load left, so an interrupt from here keeps it.
-case $ended in complete | failed*) trap - INT TERM ;; esac
-# Reads after the wait are tried three times, 2 s apart, like the wait's.
+case $ended in complete | failed*) trap - INT TERM HUP ;; esac
+# The pod list and log are read up to three times, 2 s apart, like the wait's
+# reads; k6's end reason, only informative, once.
 read3() { local try got; for try in 1 2 3; do got=$(kube "$@") && { printf '%s\n' "$got"; return 0; }; [ "$try" = 3 ] || sleep 2; done; return 1; }
 if ! pod=$(read3 -n loadtest get pods -l job-name="$label" -o name); then
   reason=unreadable
@@ -128,18 +122,18 @@ elif [ -z "$pod" ]; then
   echo "in-cluster.sh: found no pod of job/$label (Kubernetes removes it at the 900 s deadline, or with the Job), so its log is unavailable" | tee "$out/$label.log" >&2
 else
   pod=${pod%%$'\n'*}
-  reason=$(read3 -n loadtest get "$pod" -o jsonpath='{.status.containerStatuses[0].state.terminated.reason}') || reason=unreadable
+  reason=$(kube -n loadtest get "$pod" -o jsonpath='{.status.containerStatuses[0].state.terminated.reason}') || reason=unreadable
   read3 -n loadtest logs "$pod" > "$out/$label.log" ||
     echo "in-cluster.sh: could not read the log of $pod" | tee "$out/$label.log" >&2
 fi
-case $ended in complete | failed*) ;; *) stop_load ;; esac
+case $ended in complete | failed*) ;; *) stop_load; trap - INT TERM HUP ;; esac
 sleep 15; after=$(counter); restarts > "$out/$label.restarts-after"
 summary=$(grep -o 'SUMMARY .*' "$out/$label.log" | tail -1)
 echo "label=$label job=$ended k6_end=$reason counter_before=$before counter_after=$after $summary" | tee "$out/$label.result"
 diff "$out/$label.restarts-before" "$out/$label.restarts-after" >/dev/null || { echo "  restarts changed:"; diff "$out/$label.restarts-before" "$out/$label.restarts-after" | grep '^>' ; }
 case $ended in
   complete) [ -n "$summary" ] && exit 0
-    echo "in-cluster.sh: job/$label completed, but k6's SUMMARY could not be read from its log, so the step's result is lost" >&2; exit 4 ;;
+    echo "in-cluster.sh: job/$label completed, but k6's SUMMARY could not be read from its log, so the step's result is lost" >&2; exit 5 ;;
   failed*) exit 1 ;;
   deleted | unreadable) exit 4 ;;
   *) exit 2 ;;

@@ -5,9 +5,10 @@
 # Runs with the same label must not overlap: each deletes any Job of its label.
 # When it returns, none of its load is left running, unless it said on stderr
 # that it could not delete the Job or its pods, or that a create which timed
-# out may still start it. Every request kubectl sends gives up after 10 s (one
-# call may send several), each wait for a delete after 120 s, and a failed
-# delete is tried once more: in all it returns within about 38 minutes.
+# out or was interrupted may still start it. Every request kubectl sends gives
+# up after 10 s (one call may send several), each wait for a delete after
+# 120 s, and a failed delete is tried once more: in all it returns within about
+# 38 minutes, or about 48 if an interrupt starts a delete over.
 # Exit codes, and what each leaves behind:
 #   0  the Job completed and k6's SUMMARY was read from its log. The Job and
 #      its pod are kept.
@@ -20,19 +21,28 @@
 #      On 2 and 4 the script saves what log there is, then deletes the Job and
 #      its pods.
 #   5  the Job completed, but k6's SUMMARY could not be read. The Job is kept.
-#   3  the Job was not created: an old Job of this label could not be deleted
+#   3  the Job was not started: an old Job of this label could not be deleted
 #      (it may still be running), the namespace or k6's script could not be
-#      applied, the stages break the YAML, or a Job of this label exists again.
-#      After a failed create it deletes any Job of this label.
+#      applied, or the create failed (the stages break the YAML, a Job of this
+#      label exists again, or the request failed or timed out). After a failed
+#      create it deletes any Job of this label.
 #   64 not three arguments, or the label is not a DNS-1123 label.
-#   129, 130, 143  interrupted (HUP, INT, TERM). While its Job may be running,
-#      it first deletes the Job and its pods; otherwise it stops at once.
+#   129, 130, 143  interrupted (HUP, INT, TERM). From the create until the Job
+#      has ended or the script has tried to delete it, it first deletes the Job
+#      and its pods; otherwise it stops at once, also while deleting an old Job
+#      of this label, which may then still run.
 set -uo pipefail
 dns1123='^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$'
 [[ $# -eq 3 && $1 =~ $dns1123 ]] || { echo "usage: tools/load/in-cluster.sh <label> <stages-json> <out-dir> (label: a DNS-1123 label)" >&2; exit 64; }
 label=$1; stages=$2; out=$3
 mkdir -p "$out"
 kube() { kubectl --request-timeout=10s "$@"; }
+# Makes INT, TERM and HUP run the given command with 130, 143 or 129. They are
+# trapped throughout: kubectl exits 1 on a signal while it waits for a delete,
+# and bash without a trap would then carry on.
+# shellcheck disable=SC2064 # expands now on purpose
+trap_signals() { trap "$1 130" INT; trap "$1 143" TERM; trap "$1 129" HUP; }
+trap_signals exit
 # Deletes the Job, then any pod of it still there (a Job deleted by hand can
 # leave its pod stopping, or orphaned, and a Job the garbage collector cannot
 # remove keeps its pod), and waits until they are gone. Both deletes run each
@@ -58,11 +68,13 @@ counter() { curl -s -m 10 http://127.0.0.1:8098/api/counter.json | node -e 'let 
 restarts() { kube get pods -n acme -n acme-data -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}={range .status.containerStatuses[*]}{.restartCount},{end}{"\n"}{end}' 2>/dev/null | grep -E "^(acme|acme-data|istio-system)/" | sort; }
 before=$(counter); restarts > "$out/$label.restarts-before"
 # From here until the Job ends or is deleted, an interrupt deletes the Job and
-# its pods.
-trap 'stop_load; exit 130' INT
-trap 'stop_load; exit 143' TERM
-trap 'stop_load; exit 129' HUP
-cat <<YAML | kube create -f - >/dev/null || { echo "in-cluster.sh: could not create job/$label; if the create timed out, the Job may still appear and start its load: check with kubectl -n loadtest get job $label" >&2; stop_load; exit 3; }
+# its pods; one during the create also warns that the Job may still appear.
+late="the Job may still appear and start its load: check with kubectl -n loadtest get job $label"
+creating=1
+# shellcheck disable=SC2329 # run by the traps
+interrupted() { [ -z "$creating" ] || echo "in-cluster.sh: interrupted while creating job/$label; $late" >&2; stop_load; exit "$1"; }
+trap_signals interrupted
+cat <<YAML | kube create -f - >/dev/null || { creating=; echo "in-cluster.sh: could not create job/$label; if the create timed out, $late" >&2; stop_load; exit 3; }
 apiVersion: batch/v1
 kind: Job
 metadata: { name: $label, namespace: loadtest }
@@ -89,6 +101,7 @@ spec:
           volumeMounts: [{ name: script, mountPath: /scripts }]
       volumes: [{ name: script, configMap: { name: k6-script } }]
 YAML
+creating=
 # Wait until the Job completes or fails: by its deadline, plus a minute for
 # Kubernetes to stop the pod (it sets Failed once the pod has ended). kubectl
 # ANDs repeated --for flags, so the Job's name, true conditions and failure
@@ -110,7 +123,7 @@ while [ "$SECONDS" -lt "$deadline" ]; do
   sleep 2
 done
 # An ended Job has no load left, so an interrupt from here keeps it.
-case $ended in complete | failed*) trap - INT TERM HUP ;; esac
+case $ended in complete | failed*) trap_signals exit ;; esac
 # The pod list and log are read up to three times, 2 s apart, like the wait's
 # reads; k6's end reason, only informative, once.
 read3() { local try got; for try in 1 2 3; do got=$(kube "$@") && { printf '%s\n' "$got"; return 0; }; [ "$try" = 3 ] || sleep 2; done; return 1; }
@@ -126,7 +139,7 @@ else
   read3 -n loadtest logs "$pod" > "$out/$label.log" ||
     echo "in-cluster.sh: could not read the log of $pod" | tee "$out/$label.log" >&2
 fi
-case $ended in complete | failed*) ;; *) stop_load; trap - INT TERM HUP ;; esac
+case $ended in complete | failed*) ;; *) stop_load; trap_signals exit ;; esac
 sleep 15; after=$(counter); restarts > "$out/$label.restarts-after"
 summary=$(grep -o 'SUMMARY .*' "$out/$label.log" | tail -1)
 echo "label=$label job=$ended k6_end=$reason counter_before=$before counter_after=$after $summary" | tee "$out/$label.result"

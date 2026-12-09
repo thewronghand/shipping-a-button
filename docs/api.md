@@ -6,7 +6,7 @@
 | Requirement | FR-5: an API serving FR-1 to FR-4 |
 | Implementation | `services/api-edge` (Chapter 2 onwards) |
 | Reference implementation | `baseline/button.pl` (Chapter 0, frozen) |
-| Status | Describes the code as of Chapter 4 |
+| Status | Describes the code as of Chapter 5 |
 
 The API is read-only, unauthenticated and small. It has five routes. Its figures are identical in every chapter (P-5); only the machinery behind them changes.
 
@@ -16,11 +16,13 @@ The API is read-only, unauthenticated and small. It has five routes. Its figures
 |---|---|---|
 | 0 | `http://127.0.0.1:8097` | `perl baseline/button.pl serve`, from files written by `build` |
 | 2 | `http://127.0.0.1:8098` | Istio ingress gateway, route prefix `/api/` → `api-edge` (Deployment) |
-| 3 onwards | `http://127.0.0.1:8098` | Istio ingress gateway, route prefix `/api/` → Knative activator → `queue-proxy` → `api-edge` (Knative Service, revision `api-edge-r3` in Chapter 3 and `api-edge-r4` from Chapter 4, scales to zero) |
+| 3 onwards | `http://127.0.0.1:8098` | Istio ingress gateway, route prefix `/api/` → Knative activator → `queue-proxy` → `api-edge` (Knative Service, revision `api-edge-r3` in Chapter 3, `api-edge-r4` in Chapter 4 and `api-edge-r5` from Chapter 5, scales to zero) |
 
 From Chapter 3 (S-03, serverless), `api-edge` runs as a Knative Service (`infra/k8s/45-api-edge.yaml`). The ingress sends every `/api/` request to the revision's public Service, whose endpoints are always Knative's activator (`target-burst-capacity: -1`); the activator starts a Pod if there is none (a cold start adds several seconds to that request), then proxies to the Pod's `queue-proxy` on port 8012, which forwards to `api-edge`. The ingress removes Knative's probe headers (`K-Network-Probe`, `K-Network-Hash`, `K-Kubelet-Probe`) and `User-Agent` first, so a client cannot get a Knative probe reply instead of the API's.
 
 Chapter 4 (S-05) changed how the `api-edge` image is built (by Bazel, from the same sources), not what it serves. Its revision is renamed `api-edge-r4` because Knative needs a new name when the template changes, here the image tag. Every request and response below is as in Chapter 3; Chapter 4's parity run passed all 256 cases ([PDR-004](chapters/04-build.md)).
+
+Chapter 5 (S-06) rewrote the services behind the API in Rust: `hierarchy`, `settlement` and `counter` are Rust binaries. `api-edge` itself is unchanged, still Next.js, now as revision `api-edge-r5`. Every request and response below is as in Chapter 4; Chapter 5's final parity run passed all 256 cases ([PDR-005](chapters/05-rust.md)). The API also has its first consumer besides the portal: the desktop client (README C-04) reads `merchants.json`, `periods.json`, `counter.json` and each period's `summary.json` and `daily.json`, and downloads statements through the Button's route (§5).
 
 From Chapter 2, `api-edge` is a Next.js 16.5.0 app whose route handlers run with `runtime = 'edge'` (C-02). A Node front server in the same process checks method and path before Next sees the request, and buffers the response so that it is framed with `Content-Length` (see `services/api-edge/src/front.ts`). The handlers read from three internal services: `hierarchy` (merchants), `settlement` (periods and figures) and `counter` (presses).
 
@@ -80,7 +82,11 @@ const value = JSON.parse(text, (key, entry, context) =>
 
 With the seeded data every value fits comfortably in a double. The encoding exists so that correctness does not depend on that.
 
+From Chapter 5 the services that compute the figures (`settlement` and the kernel it uses) are Rust and hold money as 64-bit integers with checked arithmetic: a sum or fee beyond 2^63 − 1 is an error, where `BigInt` would carry on. `api-edge`, which writes the responses, still uses `BigInt` as above. The seeded figures are far below either limit.
+
 Rates are integers in basis points; they are used to compute fees and are not exposed by the API (`fee_bp` is removed from merchant records). The fee on each approved transaction is `amount × fee_bp / 10000`, truncated; a day's `fee` is the sum of its transactions' fees, and `payout = amount − fee`. Cancelled transactions are excluded from every figure.
+
+From Chapter 5 the desktop client shows a period's rate, as the portal's period page does, by deriving it from this API: with `amount` A, `fee` F and `transactions` N from §4.4, the rate lies between 10000·F / A and (10000·F + 9999·N) / A basis points, and the client shows it only when exactly one whole number lies in that range (true of every seeded period). A period with no transactions gives no range, and the client says the rate cannot be derived. This is a client-side inference, not part of the API.
 
 `transactions` (a count) is an ordinary JSON integer.
 
@@ -184,11 +190,11 @@ These are part of the dashboard but not of FR-5. They are listed so that the pre
 
 | Route | Purpose | Served by (Chapter 2) |
 |---|---|---|
-| `GET /m/{merchant_id}/{period}.csv` | **The Button** (FR-3): the settlement statement. `200` with `Content-Type: text/csv; charset=utf-8`, `Content-Length` and `Content-Disposition`; each `200` is one press. | `button-worker` (workerd, C-09) |
-| `POST /i/button-hovered` | Hover beacon (C-11). `204`; not a press. | `interactions` |
+| `GET /m/{merchant_id}/{period}.csv` | **The Button** (FR-3): the settlement statement. `200` with `Content-Type: text/csv; charset=utf-8`, `Content-Length` and `Content-Disposition`; each `200` is one press. | `button-worker` (workerd, C-09; the Worker is Rust from Chapter 5) |
+| `POST /i/button-hovered` | Hover beacon (C-11). `204`; not a press. | `interactions` (Rust from Chapter 5) |
 
 The statement CSV has the columns `date,settlement_date,transactions,amount,fee,payout`, one row per day as in §4.5, and a final `TOTAL` row whose figures equal §4.4. Its bytes are checked against `golden/statements.sha256`.
 
 ## 6. Verification
 
-`node tools/parity.ts` (README §11) fetches every API route for every merchant and period through the ingress and compares the parsed values with Chapter 0's files, ignoring `counted_at`. It also checks the `404` and `405` cases, the path variants of `/api/periods.json` and `/api/m/M001/2026-07/summary.json` listed under Path (each `404` `not found`, as measured on Chapter 0), the activator's C-14 `400`, and the press delta of every request it makes.
+`node tools/parity.ts` (README §11) fetches every API route for every merchant and period through the ingress and compares the parsed values with Chapter 0's files, ignoring `counted_at`. It also checks the `404` and `405` cases, the path variants of `/api/periods.json` and `/api/m/M001/2026-07/summary.json` listed under Path (each `404` `not found`, as measured on Chapter 0), the activator's C-14 `400`, and the press delta of every request it makes. From Chapter 5 `node tools/desktop-check.ts` (README §11) also reads every page's figures through the desktop client, which gets them from this API, and compares them with Chapter 0's.

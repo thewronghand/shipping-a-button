@@ -24,10 +24,13 @@ use crate::save::{self, Outcome, Seam};
 const STYLE: &str = concat!(
     include_str!("../../../services/design-system/styles/tokens.css"),
     include_str!("../../../services/design-system/styles/components.css"),
-    // Blitz 0.2.4 lays an inline element out as a run of styled text and
-    // ignores its margin, so `nav a { margin-right: .8em }` left the period
-    // links run together ("2026-082026-09"). An inline-block's margin counts.
-    "nav a { display: inline-block; }\n",
+    // Blitz 0.2.4 ignores an inline element's margin, so `nav a {
+    // margin-right: .8em }` left the period links run together. Making the
+    // links inline-blocks parted them but raised them off the line: an inline
+    // box sits on the baseline by its bottom, not by its text's baseline. So
+    // the links stay inline and an empty inline-block after each one stands
+    // in for the margin; with no height it changes nothing but the spacing.
+    "nav a::after { content: \"\"; display: inline-block; width: .8em; }\n",
 );
 
 const FOOTER: &str = "Acme Payments merchant portal · fictional data · Chapter 5: a Dioxus Native desktop client.";
@@ -497,10 +500,14 @@ mod tests {
                 r#"[{"merchant_id":"M001","merchant_name":"Test Merchant","agency_name":"Test Agency","distributor_name":"Test Distributor"}]"#,
             ),
             "/api/periods.json" => (JSON, r#"{"periods":["2026-07","2026-08","2026-09"]}"#),
-            "/api/m/M001/2026-07/summary.json" | "/api/m/M001/2026-08/summary.json" => {
+            "/api/m/M001/2026-07/summary.json"
+            | "/api/m/M001/2026-08/summary.json"
+            | "/api/m/M001/2026-09/summary.json" => {
                 (JSON, r#"{"transactions":1,"amount":10000,"fee":330,"payout":9670}"#)
             }
-            "/api/m/M001/2026-07/daily.json" | "/api/m/M001/2026-08/daily.json" => (JSON, "[]"),
+            "/api/m/M001/2026-07/daily.json" | "/api/m/M001/2026-08/daily.json" | "/api/m/M001/2026-09/daily.json" => {
+                (JSON, "[]")
+            }
             "/api/counter.json" => (JSON, r#"{"total":0,"by_merchant":{},"counted_at":"2026-12-09T00:00:00Z"}"#),
             "/m/M001/2026-07.csv" => ("text/csv; charset=utf-8", "a,b\n1,2\n"),
             _ => return None,
@@ -558,8 +565,13 @@ mod tests {
 
     /// M001's 2026-07 screen, loaded and laid out, with `seam` as its prop.
     fn loaded_july_screen(runtime: &Runtime, origin: &str, probe: &Probe, seam: Seam) -> DioxusDocument {
+        loaded_screen(runtime, origin, probe, seam, "2026-07")
+    }
+
+    /// M001's `period` screen, loaded and laid out, with `seam` as its prop.
+    fn loaded_screen(runtime: &Runtime, origin: &str, probe: &Probe, seam: Seam, period: &str) -> DioxusDocument {
         let mut doc = document(AppProps {
-            start: Route::parse("/m/M001/2026-07.html").unwrap(),
+            start: Route::parse(&format!("/m/M001/{period}.html")).unwrap(),
             api: Api::new(origin).unwrap(),
             probe: probe.clone(),
             follow_refresh: false,
@@ -661,34 +673,95 @@ mod tests {
         assert_eq!(requests(), 2, "{seen:?}");
     }
 
+    /// What the nav draws on its line, left to right: each piece of its own
+    /// text ("Period:", "·") and each element in it, as (node, left, right,
+    /// baseline) in document pixels, spaces left out; and how wide a space
+    /// is. Read from the layout Blitz paints from, since a hit test gives a
+    /// point between two items to the next one.
+    fn nav_line(doc: &DioxusDocument) -> (Vec<(usize, f32, f32, f32)>, f32) {
+        let nav_id = doc.query_selector("nav").unwrap().expect("nav");
+        let nav = doc.get_node(nav_id).unwrap();
+        let at = nav.absolute_position(0.0, 0.0);
+        let (padding, border) = (nav.final_layout.padding, nav.final_layout.border);
+        let (x, y) = (at.x + padding.left + border.left, at.y + padding.top + border.top);
+        let text = nav.element_data().unwrap().inline_layout_data.as_ref().unwrap();
+        let (scale, line) = (text.layout.scale(), text.layout.lines().next().expect("a line"));
+        let baseline = y + line.metrics().baseline / scale;
+        let (mut drawn, mut space) = (Vec::new(), None);
+        for run in line.runs() {
+            for cluster in run.visual_clusters() {
+                if text.text[cluster.text_range()].trim().is_empty() {
+                    space.get_or_insert(cluster.advance() / scale);
+                    continue;
+                }
+                let left = x + cluster.visual_offset().unwrap() / scale;
+                drawn.push((cluster.first_style().brush.id, left, left + cluster.advance() / scale, baseline));
+            }
+        }
+        // An element laid out as an inline box (4ffe914 made the links so)
+        // draws its own line.
+        for &id in &nav.children {
+            let child = doc.get_node(id).unwrap();
+            let Some(own) = child.element_data().and_then(|data| data.inline_layout_data.as_ref()) else {
+                continue;
+            };
+            let (at, own_line) = (child.absolute_position(0.0, 0.0), own.layout.lines().next().unwrap());
+            let own_baseline = at.y + own_line.metrics().baseline / own.layout.scale();
+            drawn.push((id, at.x, at.x + child.final_layout.size.width, own_baseline));
+        }
+        drawn.sort_by(|a, b| a.1.total_cmp(&b.1));
+        // One piece per run of clusters of the same node.
+        drawn.dedup_by(|next, piece| {
+            let same = next.0 == piece.0;
+            if same {
+                piece.2 = next.2;
+            }
+            same
+        });
+        (drawn, space.expect("a space"))
+    }
+
     #[test]
-    fn the_period_links_do_not_run_together() {
+    fn the_period_nav_is_spaced_and_aligned_as_on_the_web() {
         let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
         let _entered = runtime.enter();
         let (_open, gate) = watch::channel(true);
         let (origin, _seen) = runtime.block_on(ingress(gate));
-        let probe = Probe::default();
-        let doc = loaded_july_screen(&runtime, &origin, &probe, Seam::Cancel);
-        let id = |selector: &str| doc.query_selector(selector).unwrap().expect(selector);
-        let (august, september) = (id("nav a[href='2026-08.html']"), id("nav a[href='2026-09.html']"));
-        let nav = doc.get_node(id("nav")).unwrap();
-        let (top_left, size) = (nav.absolute_position(0.0, 0.0), nav.final_layout.size);
-        // In the first row through both links: from the last point that hits
-        // 2026-08 to the first that hits 2026-09.
-        let gap = (0..size.height as u32)
-            .map(|y| top_left.y + y as f32 + 0.5)
-            .find_map(|y| {
-                let xs = |link| {
-                    (0..size.width as u32)
-                        .map(|x| top_left.x + x as f32 + 0.5)
-                        .filter(|&x| hits(&doc, x, y, link))
-                        .collect::<Vec<_>>()
-                };
-                Some(xs(september).first()? - xs(august).last()?)
-            })
-            .expect("a row through both links");
-        // components.css parts them by `margin-right: .8em`, 12.8 px at 16 px.
-        assert!(gap > 10.0, "2026-08 and 2026-09 are {gap} px apart");
+        // components.css's `nav a { margin-right: .8em }` at 16 px.
+        let margin = 12.8;
+        let (current, all) = ("nav strong", "nav a[href='../../']");
+        let (july, august, september) =
+            ("nav a[href='2026-07.html']", "nav a[href='2026-08.html']", "nav a[href='2026-09.html']");
+        // The web's markup, which the window copies, on the first period:
+        // `Period: <strong>2026-07</strong> <a>2026-08</a><a>2026-09</a> ·
+        // <a>all merchants</a>`, the current period moving along on the
+        // others. Each gap between two drawn pieces, as the margins and
+        // spaces a browser leaves there: a space where the markup has
+        // whitespace (a run of it collapses to one), a margin after a link.
+        let pages = [
+            ("2026-07", [current, august, september], [(0., 1.), (0., 1.), (1., 0.), (1., 1.), (0., 1.)]),
+            ("2026-08", [july, current, september], [(0., 1.), (1., 0.), (0., 1.), (1., 1.), (0., 1.)]),
+            ("2026-09", [july, august, current], [(0., 1.), (1., 0.), (1., 0.), (0., 1.), (0., 1.)]),
+        ];
+        for (period, periods, gaps) in pages {
+            let probe = Probe::default();
+            let doc = loaded_screen(&runtime, &origin, &probe, Seam::Cancel, period);
+            let id = |selector: &str| doc.query_selector(selector).unwrap().expect(selector);
+            let nav = id("nav");
+            let order = [nav, id(periods[0]), id(periods[1]), id(periods[2]), nav, id(all)];
+            let (line, space) = nav_line(&doc);
+            assert_eq!(line.iter().map(|piece| piece.0).collect::<Vec<_>>(), order, "{period}: {line:?}");
+            for (i, (margins, spaces)) in gaps.into_iter().enumerate() {
+                let gap = line[i + 1].1 - line[i].2;
+                let want = margins * margin + spaces * space;
+                assert!((gap - want).abs() < 1.0, "{period}: gap {i} is {gap} px, not {want}: {line:?}");
+            }
+            // And on one line: a link raised off it reads as run into the
+            // bold period before it.
+            for piece in &line {
+                assert!((piece.3 - line[0].3).abs() < 0.5, "{period}: not on one baseline: {line:?}");
+            }
+        }
     }
 
     #[test]
